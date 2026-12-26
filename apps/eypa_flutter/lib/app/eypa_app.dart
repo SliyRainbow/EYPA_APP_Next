@@ -33,6 +33,9 @@ class _EypaAppState extends State<EypaApp> with WidgetsBindingObserver {
     _setMessageForeground(WidgetsBinding.instance.lifecycleState);
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     unawaited(widget.dependencies.settings.restore());
+    if (!widget.dependencies.demo) {
+      unawaited(widget.dependencies.media.warmUp());
+    }
     if (widget.restoreSession && !widget.dependencies.demo) {
       unawaited(_restore());
     }

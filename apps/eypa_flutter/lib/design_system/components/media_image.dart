@@ -141,7 +141,7 @@ class _MediaImageState extends State<MediaImage> {
         if (synchronous || disableAnim) return child;
         return TweenAnimationBuilder<double>(
           tween: Tween(begin: 0, end: 1),
-          duration: const Duration(milliseconds: 140),
+          duration: const Duration(milliseconds: 60),
           curve: Curves.easeOut,
           builder: (context, opacity, content) =>
               Opacity(opacity: opacity, child: content),

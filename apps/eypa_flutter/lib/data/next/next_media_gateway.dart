@@ -14,7 +14,11 @@ import 'next_response.dart';
 // ignore_for_file: prefer_initializing_formals
 
 class NextMediaGateway
-    implements MediaGateway, ImageMediaGateway, DownloadGateway {
+    implements
+        MediaGateway,
+        ImageMediaGateway,
+        WarmableMediaGateway,
+        DownloadGateway {
   NextMediaGateway(this.client, {http.Client? transport})
     : _transport = transport;
   final NextClient client;
@@ -266,6 +270,9 @@ class NextMediaGateway
     );
     return DownloadGrant(target, headers);
   }
+
+  @override
+  Future<void> warmUp() => _session().catchError((Object _) {});
 
   @override
   void clear() {

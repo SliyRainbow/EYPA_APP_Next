@@ -42,7 +42,7 @@ class NextResourceRepository
             'GET',
             '/api/v1/recommendations',
             query: {
-              'size': '20',
+              'size': cursor == null ? '12' : '20',
               'cursor': ?cursor,
               if (cursor == null) 'seed': '$seed',
             },

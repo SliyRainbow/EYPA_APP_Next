@@ -8,10 +8,12 @@ class UserAvatar extends StatelessWidget {
     required this.source,
     required this.images,
     this.size = 40,
+    this.priority = ImageLoadPriority.background,
   });
   final String source;
   final MediaImageCache images;
   final double size;
+  final ImageLoadPriority priority;
   @override
   Widget build(BuildContext context) => ClipOval(
     child: SizedBox.square(
@@ -25,6 +27,7 @@ class UserAvatar extends StatelessWidget {
               source: source,
               cache: images,
               decodeWidth: (size * 3).round(),
+              priority: priority,
             ),
     ),
   );

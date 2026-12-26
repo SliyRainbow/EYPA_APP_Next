@@ -4,7 +4,7 @@
     "vendor": "EYPA Team",
     "versionCode": 10,
     "versionName": "0.6.1012A",
-    "icon": "$media:eypa_launcher",
+    "icon": "$media:layered_image",
     "label": "$string:app_name"
   }
 }

@@ -30,6 +30,7 @@ class ResourceCard extends StatelessWidget {
     required this.images,
     required this.onTap,
     this.decodeWidth = 640,
+    this.coverPriority = ImageLoadPriority.normal,
     this.showReasonSlot = false,
     this.allowReason = true,
   });
@@ -38,6 +39,7 @@ class ResourceCard extends StatelessWidget {
   final MediaImageCache images;
   final VoidCallback onTap;
   final int decodeWidth;
+  final ImageLoadPriority coverPriority;
   final bool showReasonSlot;
   final bool allowReason;
 
@@ -137,6 +139,7 @@ class ResourceCard extends StatelessWidget {
                       source: resource.cover,
                       cache: images,
                       decodeWidth: decodeWidth,
+                      priority: coverPriority,
                     )
                   else
                     _buildNeutralCoverPlaceholder(
@@ -350,6 +353,7 @@ class ResourceCard extends StatelessWidget {
                       source: resource.cover,
                       cache: images,
                       decodeWidth: decodeWidth,
+                      priority: coverPriority,
                     )
                   else
                     DecoratedBox(
@@ -446,6 +450,7 @@ class ResourceCard extends StatelessWidget {
                       source: resource.cover,
                       cache: images,
                       decodeWidth: 180,
+                      priority: coverPriority,
                     ),
                   ),
                 ),
@@ -476,6 +481,7 @@ class ResourceCard extends StatelessWidget {
                               source: resource.cover,
                               cache: images,
                               decodeWidth: decodeWidth,
+                              priority: coverPriority,
                             )
                           else
                             _buildNeutralCoverPlaceholder(
@@ -605,6 +611,7 @@ class ResourceCard extends StatelessWidget {
                     source: resource.cover,
                     cache: images,
                     decodeWidth: decodeWidth,
+                    priority: coverPriority,
                   )
                 else
                   DecoratedBox(
@@ -844,6 +851,7 @@ class ResourceCard extends StatelessWidget {
                               source: resource.cover,
                               cache: images,
                               decodeWidth: decodeWidth,
+                              priority: coverPriority,
                             )
                           : _buildNeutralCoverPlaceholder(
                               scheme,
@@ -1066,6 +1074,7 @@ class ResourceCard extends StatelessWidget {
                         source: resource.cover,
                         cache: images,
                         decodeWidth: 256,
+                        priority: coverPriority,
                       ),
                     ),
                   ],
@@ -1121,6 +1130,7 @@ class ResourceCard extends StatelessWidget {
                     source: resource.cover,
                     cache: images,
                     decodeWidth: decodeWidth,
+                    priority: coverPriority,
                   ),
                 ),
               ),

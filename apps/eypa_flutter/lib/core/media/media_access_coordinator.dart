@@ -76,6 +76,12 @@ class MediaAccessCoordinator {
     return !_disposed && lease != null && lease.$2 > _now();
   }
 
+  Future<void> warmUp() {
+    final provider = gateway;
+    if (_disposed || provider is! WarmableMediaGateway) return Future.value();
+    return provider.warmUp();
+  }
+
   Future<AuthorizedMedia> authorize(String source, {bool force = false}) =>
       _authorize(source, force: force);
 

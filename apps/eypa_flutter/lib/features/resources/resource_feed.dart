@@ -180,6 +180,9 @@ class _ResourceFeedState extends State<ResourceFeed> {
                         resource: resource,
                         images: widget.images,
                         allowReason: widget.allowReasons,
+                        coverPriority: index < columns * 3
+                            ? ImageLoadPriority.foreground
+                            : ImageLoadPriority.normal,
                         decodeWidth:
                             (cardWidth * MediaQuery.devicePixelRatioOf(context))
                                 .ceil()

@@ -281,4 +281,39 @@ void main() {
       expect(fixture.requests, hasLength(1));
     },
   );
+
+  test(
+    'warmUp pre-establishes media session once for image previews',
+    () async {
+      var sessions = 0;
+      final fixture = NextFixture((request) {
+        if (request.url.path == '/api/v1/media/session') {
+          sessions++;
+          return jsonResponse(
+            null,
+            headers: {
+              'set-cookie':
+                  'euframe_media=warm; Path=/; Max-Age=600; Secure; HttpOnly',
+            },
+          );
+        }
+        return {
+          'url': 'https://next.example/api/v1/media/71/content',
+          'expiresAt': DateTime.now()
+              .toUtc()
+              .add(const Duration(minutes: 5))
+              .toIso8601String(),
+          'credentials': 'include',
+        };
+      });
+      addTearDown(fixture.dispose);
+      final gateway = NextMediaGateway(fixture.client);
+      final access = MediaAccessCoordinator(gateway, fixture.session);
+      addTearDown(access.dispose);
+      await access.warmUp();
+      final grant = await gateway.imagePreview('eypa-asset:71', '');
+      expect(sessions, 1);
+      expect(grant.headers['Cookie'], 'euframe_media=warm');
+    },
+  );
 }

@@ -15,7 +15,7 @@
         "name": "EntryAbility",
         "srcEntry": "./ets/entryability/EntryAbility.ets",
         "description": "$string:EntryAbility_desc",
-        "icon": "$media:eypa_launcher",
+        "icon": "$media:layered_image",
         "label": "$string:EntryAbility_label",
         "startWindow": "$profile:start_window",
         "startWindowIcon": "$media:eypa_start_window_legacy",

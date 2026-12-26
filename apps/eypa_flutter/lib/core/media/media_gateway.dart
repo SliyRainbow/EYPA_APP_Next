@@ -9,6 +9,10 @@ abstract interface class ImageMediaGateway implements MediaGateway {
   Future<MediaGrant> imagePreview(String source, String credential);
 }
 
+abstract interface class WarmableMediaGateway implements MediaGateway {
+  Future<void> warmUp();
+}
+
 class MediaGrant {
   const MediaGrant(
     this.uri,
