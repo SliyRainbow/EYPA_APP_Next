@@ -1,58 +1,96 @@
-# EYPA
+<p align="center">
+  <img src="apps/eypa_flutter/assets/brand/eypa-logo.webp" width="108" alt="EYPA Logo" />
+</p>
 
-EYPA 使用一套 Flutter 页面和业务逻辑部署安卓与鸿蒙。当前版本为 0.6.1012A / versionCode 10，默认连接 https://next.eqmemory.cn；浏览器仅用于显式启用的离线界面评审，iOS 宿主保留预开发代码。
+<h1 align="center">EYPA · 马国记忆</h1>
 
-## 从这里开始
+<p align="center">
+  马国记忆（<a href="https://eqmemory.cn">eqmemory.cn</a>）跨平台官方客户端<br />
+  基于 Flutter 与 Material 3 构建，支持 Android 与 HarmonyOS
+</p>
 
-- [源码、IDE 与构建目录：先看这一篇](docs/WORKSPACE.md)
-- [架构与代码边界](docs/ARCHITECTURE.md)
-- [NEXT 接口契约与安全边界](docs/API_CONTRACT.md)
-- [Material 3 设计规范](docs/DESIGN.md)
-- [能力范围与迁移记录](docs/MIGRATION_STATUS.md)
-- [验证方法与结果](docs/TESTING.md)
-- [鸿蒙构建、签名与设备验收](docs/HARMONYOS.md)
+<p align="center">
+  <a href="https://github.com/SliyRainbow/EYPA_APP_Next/actions/workflows/flutter.yml">
+    <img src="https://github.com/SliyRainbow/EYPA_APP_Next/actions/workflows/flutter.yml/badge.svg" alt="CI Status" />
+  </a>
+</p>
 
-| 路径 | 职责 |
-| --- | --- |
-| apps/eypa_flutter/lib/app | 应用组装、导航、全局外观 |
-| apps/eypa_flutter/lib/domain | 不可变模型、Repository 接口；不依赖 Flutter 或后台协议 |
-| apps/eypa_flutter/lib/data/next | 当前站点的路由、字段映射、分页、权限响应 |
-| apps/eypa_flutter/lib/data/demo | 明确标识的离线样例；账号写操作始终拒绝 |
-| apps/eypa_flutter/lib/features | 各功能的 View / ViewModel |
-| apps/eypa_flutter/lib/core | 会话、HTTP、分页、媒体授权、流式下载 |
-| apps/eypa_flutter/lib/platform | 安全存储、文件保存、播放的 Dart 平台接口与适配 |
-| apps/eypa_flutter/android、ohos、ios | 各宿主的配置和原生平台能力 |
-| docs | 当前设计、契约、架构与验收说明 |
-| tools | 固定工具链、构建和签名工具 |
-| artifacts | 忽略提交的当前构建交付、预览与验证输出 |
+<p align="center">
+  <a href="https://eqmemory.cn">官方网站</a> ·
+  <a href="#下载与安装">下载体验</a> ·
+  <a href="https://github.com/SliyRainbow/EYPA_APP_Next/issues">反馈问题</a> ·
+  <a href="#本地构建与开发">本地构建</a>
+</p>
 
-旧 Java 客户端通过 Git 标签 archive/android-native-v0.6.1011B 保存，不再保留第二套工作树。需要查阅历史时使用 git show / git archive 或单独 checkout；当前 Flutter 工程没有 Java 业务依赖。
+---
 
-## 固定工具链与构建
+## 应用简介
 
-遵循 [tools/toolchains.json](tools/toolchains.json)、Flutter 的 `pubspec.lock` / `pubspec.ohos.lock` 和鸿蒙工程根 `oh-package-lock.json5`。普通平台使用官方 SDK 与 `pubspec.lock`，HarmonyOS 脚本临时选择 `pubspec.ohos.lock`，命令结束后恢复普通锁文件。不要升级 Flutter 分支或插件来绕过构建问题。
+**EYPA** 是马国记忆社区的移动端应用，方便你在手机或平板上浏览社区作品、观看视频与弹幕、收听音乐、阅读图文与文学内容、参与社区讨论，并与好友实时交流。
 
-Windows 示例：
+应用基于 Material 3 设计，支持浅色、深色与跟随系统主题切换，并针对不同屏幕尺寸和系统字体缩放进行了适配。
 
-~~~powershell
-./tools/flutter.ps1 check
-./tools/flutter.ps1 android
-./tools/flutter.ps1 harmony
-./tools/flutter.ps1 preview
-~~~
+## 主要功能
 
-check 顺序运行 formatter 检查、flutter analyze 和 flutter test。Android 使用 JDK 21；鸿蒙使用已锁定的 DevEco 配套环境。原生构建与设备测试串行运行，允许 Flutter CLI 重新生成对应模式的插件注册文件。
+- **首页与内容发现**：涵盖视频、图集、音乐、文学、游戏与文章分区，支持多级分类筛选、搜索联想与热门搜索。
+- **视频与弹幕播放**：支持分集切换、实时弹幕收发、弹幕开关与在线观看人数显示。
+- **音乐与后台播放**：离开页面后可继续播放，并接入系统媒体控制（Android MediaSession / HarmonyOS AVSession）。
+- **图文、文学与下载**：支持图集高清缩放浏览、文章与文学排版阅读、社区表情显示，以及在允许下载的作品中保存资源到本地。
+- **社区互动**：支持按最新、热门、精华浏览帖子，提供板块关注、发帖与编辑、投票、求助帖最佳回复、楼中楼评论与系统分享。
+- **实时消息与通知**：支持实时私信聊天（含社区表情）、系统通知分类查看、未读红点提醒与一键已读。
+- **商城与个人中心**：支持商品选购、购物车、地址簿与订单管理；个人中心提供作品/帖子/商品收藏、浏览历史、内容通行证、个性装扮及隐私与黑名单设置。
 
-普通 Android、Web 和共享检查默认使用 `%USERPROFILE%\flutter` 中锁定的官方 Flutter 3.47.7。HarmonyOS 命令默认使用两个项目共用的 `%USERPROFILE%\flutter-ohos`，当前锁定 Flutter OH 3.44.9+ohos-1.0.0。可用 `EYPA_OFFICIAL_FLUTTER_SDK`、`EYPA_FLUTTER_SDK` 或 `-FlutterSdk` 覆盖。Hvigor 要求模块使用同盘真实路径，跨盘的 SDK 内置原生测试插件会自动暂存到项目 `.cache/harmony-sdk-plugins`，SDK 实体仍只有 C 盘的一份。
+## 支持平台
 
-Pub 与 Gradle 依赖/构建缓存分别位于项目 `.cache/pub`、`.cache/gradle`，已被 Git 忽略，可重新生成。Windows 的 Pub 缓存因此与工程同盘。Gradle Wrapper 发行包通过目录联接共用 `%USERPROFILE%\.gradle\wrapper`，各项目继续使用自己的 Wrapper 版本。无需每次手工设置环境变量；`PUB_CACHE`、`GRADLE_USER_HOME` 仍可显式覆盖默认值。
+| 平台 | 系统要求 | 当前状态 |
+| --- | --- | --- |
+| **Android** | Android 8.1（API 27）及以上 | 预览测试中 |
+| **HarmonyOS** | HarmonyOS 5.0.5（API 17）及以上 | 预览测试中 |
+| **iOS** | — | 预开发中（暂未提供安装包） |
 
-需要指向另一套受信任的接口环境时，在 Flutter 构建命令中传入 --dart-define=EYPA_API_ORIGIN=https://example.com/。只接受 HTTPS；凭据按后端类型和接口 origin 隔离。切换到新的后端实现还必须更换 Repository 组装，不能仅靠改地址适配不同协议。
+## 下载与安装
 
-## 开发与发布边界
+> 当前版本为 **0.6.1012A 预览版**，正式版尚未发布。
 
-开发应用 ID 为 com.eypa.app.flutterpreview。Android 生产 ID 为 com.eypa.app，必须提供外部 EYPA_ANDROID_SIGNING_PROPERTIES 和既有 release keystore；不会使用开发签名替代生产签名。
+- **正式版**：发布后可直接在本仓库的 [Releases](https://github.com/SliyRainbow/EYPA_APP_Next/releases) 页面下载安装包。
+- **Android 预览版**：
+  1. 打开仓库的 [GitHub Actions](https://github.com/SliyRainbow/EYPA_APP_Next/actions/workflows/flutter.yml) 页面；
+  2. 进入最近一次通过（绿色勾号）的构建记录；
+  3. 在页面底部的 **Artifacts** 中下载 `EYPA-Flutter-Android-preview`，解压后安装即可。
+  > 预览版使用独立包名，可与正式版同时安装，不会覆盖原有数据。
+- **HarmonyOS**：暂未提供直接安装包，可通过源码在 DevEco Studio 中签名编译到真机，步骤见 [鸿蒙构建与真机调试](docs/HARMONYOS.md)。
 
-版本规则为 0.Y.MMDD[A|B]，Y 是年份减 2020；versionCode 独立递增。Release 正文从 version_code: N、空行、更新内容开始，B 已表示 Beta。本次没有发布生产包。
+## 反馈与交流
 
-密钥、账号凭据、下载/预览票据、本机签名和 SDK 路径不进入 Git。公共接口 smoke 是单独的 opt-in 操作；常规测试使用离线替身，不登录生产账号、不发送私信、不修改收藏、不消耗下载次数。
+遇到使用问题或有改进建议，欢迎前往 [GitHub Issues](https://github.com/SliyRainbow/EYPA_APP_Next/issues) 告诉我们；也可以直接访问官网 [eqmemory.cn](https://eqmemory.cn)。
+
+反馈 Bug 时如果能附上以下信息，会更容易复现和修复：
+
+- 设备型号与系统版本（Android / HarmonyOS）
+- 应用版本号（可在「我的 → 设置」中查看）
+- 复现步骤与截图（请注意遮挡账号等个人隐私信息）
+
+---
+
+## 本地构建与开发
+
+Android 与 HarmonyOS 共用 `apps/eypa_flutter` 下的同一套 Flutter 工程，依赖与 SDK 版本由 [tools/toolchains.json](tools/toolchains.json) 及锁文件统一固定。
+
+### 常用命令（Windows PowerShell）
+
+```powershell
+./tools/flutter.ps1 check    # 代码格式检查、静态分析与单元测试
+./tools/flutter.ps1 android  # 构建 Android 预览版 APK
+./tools/flutter.ps1 harmony  # 构建 HarmonyOS 未签名 HAP（用于编译验证）
+./tools/flutter.ps1 preview  # 启动 Web 离线界面预览
+```
+
+### 更多开发文档
+
+- [目录结构与 IDE 打开方式](docs/WORKSPACE.md)
+- [应用架构说明](docs/ARCHITECTURE.md)
+- [接口文档](docs/API_CONTRACT.md)
+- [界面设计规范](docs/DESIGN.md)
+- [功能进度记录](docs/MIGRATION_STATUS.md)
+- [测试说明](docs/TESTING.md)
+- [鸿蒙构建与真机调试](docs/HARMONYOS.md)
