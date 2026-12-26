@@ -51,7 +51,7 @@ class MediaImageCache {
     this.access,
     this.session, {
     this.maxBytes = 48 * 1024 * 1024,
-    this.maxConcurrentLoads = 8,
+    this.maxConcurrentLoads = 12,
     this.maxQueuedLoads = 128,
     this.maxEntries = 512,
   }) : assert(maxConcurrentLoads > 0),

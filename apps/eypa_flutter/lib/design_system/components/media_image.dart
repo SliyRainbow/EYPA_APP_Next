@@ -126,7 +126,6 @@ class _MediaImageState extends State<MediaImage> {
     }
     final reference = _reference;
     if (reference == null) return _placeholder(context, failed: _failed);
-    final disableAnim = MediaQuery.disableAnimationsOf(context);
     return Image(
       key: ValueKey(reference.identity),
       image: ScrollAwareImageProvider(
@@ -138,15 +137,7 @@ class _MediaImageState extends State<MediaImage> {
       gaplessPlayback: false,
       frameBuilder: (context, child, frame, synchronous) {
         if (frame == null) return _placeholder(context);
-        if (synchronous || disableAnim) return child;
-        return TweenAnimationBuilder<double>(
-          tween: Tween(begin: 0, end: 1),
-          duration: const Duration(milliseconds: 60),
-          curve: Curves.easeOut,
-          builder: (context, opacity, content) =>
-              Opacity(opacity: opacity, child: content),
-          child: child,
-        );
+        return child;
       },
       errorBuilder: (context, error, stack) =>
           _placeholder(context, failed: true),

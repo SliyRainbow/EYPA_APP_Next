@@ -114,11 +114,13 @@ class NextAccountRepository
 
   @override
   Future<void> openWebPage(AccountWebPage page) {
-    final path = switch (page) {
-      AccountWebPage.registration => '/auth/register',
-      AccountWebPage.passwordReset => '/auth/forgot-password',
+    final mode = switch (page) {
+      AccountWebPage.registration => 'register',
+      AccountWebPage.passwordReset => 'forgot-password',
     };
-    return oauth.openBrowser(api.baseUri.resolve(path));
+    return oauth.openBrowser(
+      api.baseUri.resolve('/').replace(queryParameters: {'auth': mode}),
+    );
   }
 
   @override

@@ -31,6 +31,7 @@ class ResourceCard extends StatelessWidget {
     required this.onTap,
     this.decodeWidth = 640,
     this.coverPriority = ImageLoadPriority.normal,
+    this.avatarPriority = ImageLoadPriority.background,
     this.showReasonSlot = false,
     this.allowReason = true,
   });
@@ -40,6 +41,7 @@ class ResourceCard extends StatelessWidget {
   final VoidCallback onTap;
   final int decodeWidth;
   final ImageLoadPriority coverPriority;
+  final ImageLoadPriority avatarPriority;
   final bool showReasonSlot;
   final bool allowReason;
 
@@ -725,6 +727,7 @@ class ResourceCard extends StatelessWidget {
                                 source: resource.avatar,
                                 images: images,
                                 size: 17,
+                                priority: avatarPriority,
                               ),
                               const SizedBox(width: 5),
                               Expanded(
@@ -1301,7 +1304,12 @@ class ResourceCard extends StatelessWidget {
         : resource.author.trim();
     return Row(
       children: [
-        UserAvatar(source: resource.avatar, images: images, size: 18),
+        UserAvatar(
+          source: resource.avatar,
+          images: images,
+          size: 18,
+          priority: avatarPriority,
+        ),
         const SizedBox(width: 5.5),
         Expanded(
           child: Text(

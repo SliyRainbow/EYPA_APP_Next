@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/paging/paged_list_view_model.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
@@ -46,7 +47,9 @@ class ResourceFeed extends StatefulWidget {
 
 class _ResourceFeedState extends State<ResourceFeed> {
   final _scroll = ScrollController();
-  bool _layoutCheckScheduled = false, _resetScroll = false;
+  bool _layoutCheckScheduled = false,
+      _resetScroll = false,
+      _hasScrolled = false;
 
   @override
   void initState() {
@@ -64,6 +67,9 @@ class _ResourceFeedState extends State<ResourceFeed> {
   }
 
   void _loadMore() {
+    if (!_hasScrolled && _scroll.hasClients && _scroll.offset > 0) {
+      setState(() => _hasScrolled = true);
+    }
     if (_resetScroll ||
         !_scroll.hasClients ||
         !_scroll.position.hasContentDimensions ||
@@ -125,6 +131,9 @@ class _ResourceFeedState extends State<ResourceFeed> {
           final scrollView = CustomScrollView(
             key: PageStorageKey(widget.storageKey),
             controller: _scroll,
+            scrollCacheExtent: _hasScrolled
+                ? null
+                : const ScrollCacheExtent.pixels(0),
             physics: const AlwaysScrollableScrollPhysics(),
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             slivers: [
@@ -175,14 +184,18 @@ class _ResourceFeedState extends State<ResourceFeed> {
                     itemCount: model.items.length,
                     itemBuilder: (context, index) {
                       final resource = model.items[index];
+                      final aboveFold = index < columns * 3;
                       return ResourceCard(
                         key: ValueKey(resource.id),
                         resource: resource,
                         images: widget.images,
                         allowReason: widget.allowReasons,
-                        coverPriority: index < columns * 3
+                        coverPriority: aboveFold
                             ? ImageLoadPriority.foreground
-                            : ImageLoadPriority.normal,
+                            : ImageLoadPriority.background,
+                        avatarPriority: aboveFold
+                            ? ImageLoadPriority.normal
+                            : ImageLoadPriority.background,
                         decodeWidth:
                             (cardWidth * MediaQuery.devicePixelRatioOf(context))
                                 .ceil()
