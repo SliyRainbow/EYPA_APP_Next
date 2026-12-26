@@ -26,13 +26,13 @@ jobs:
         working-directory: apps/eypa_flutter
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
-      - uses: android-actions/setup-android@v3
-      - uses: actions/setup-node@v4
+      - uses: android-actions/setup-android@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
       - name: Check HarmonyOS signing and plugin configuration
@@ -59,7 +59,7 @@ jobs:
         run: flutter build apk --flavor dev --release --build-name 0.6.1012A --build-number 10
       - name: Android Lint
         run: cd android && ./gradlew :app:lintDevRelease --console=plain
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: EYPA-Flutter-Android-preview
           path: apps/eypa_flutter/build/app/outputs/flutter-apk/app-dev-release.apk
@@ -69,11 +69,11 @@ jobs:
     runs-on: [self-hosted, Windows, eypa-harmony]
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build unsigned HarmonyOS HAP on configured DevEco runner
         shell: powershell
         run: ./tools/flutter.ps1 harmony
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: EYPA-Flutter-HarmonyOS-unsigned
           path: apps/eypa_flutter/build/ohos/hap/entry-default-unsigned.hap
