@@ -1,0 +1,13 @@
+{
+  "modelVersion": "5.1.0",
+  "name": "eypa",
+  "version": "1.0.0",
+  "description": "EYPA Flutter HarmonyOS preview host",
+  "main": "",
+  "author": "EYPA Team",
+  "license": "",
+  "dependencies": {},
+  "devDependencies": {
+    "@ohos/hypium": "1.0.6"
+  }
+}

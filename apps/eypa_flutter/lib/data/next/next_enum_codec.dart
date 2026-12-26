@@ -1,0 +1,142 @@
+import '../../domain/models/commerce.dart';
+import '../../domain/models/community_post.dart';
+import '../../domain/models/content_section.dart';
+import '../../domain/models/user_center.dart';
+import '../../domain/models/user_profile.dart';
+
+extension NextStorefrontSort on StorefrontSort {
+  String get wireValue => switch (this) {
+    StorefrontSort.latest => 'latest',
+    StorefrontSort.priceAsc => 'price_asc',
+    StorefrontSort.priceDesc => 'price_desc',
+  };
+}
+
+extension NextOrderStatus on OrderStatus {
+  String get wireValue => switch (this) {
+    OrderStatus.pendingPayment => 'PENDING_PAYMENT',
+    OrderStatus.paid => 'PAID',
+    OrderStatus.shipped => 'SHIPPED',
+    OrderStatus.fulfilled => 'FULFILLED',
+    OrderStatus.cancelled => 'CANCELLED',
+    OrderStatus.refunded => 'REFUNDED',
+    OrderStatus.unknown => throw ArgumentError('无法按未知状态查询'),
+  };
+}
+
+OrderStatus decodeOrderStatus(String raw) => switch (raw.toUpperCase()) {
+  'PAID' => OrderStatus.paid,
+  'SHIPPED' => OrderStatus.shipped,
+  'FULFILLED' => OrderStatus.fulfilled,
+  'CANCELLED' => OrderStatus.cancelled,
+  'REFUNDED' => OrderStatus.refunded,
+  'PENDING_PAYMENT' => OrderStatus.pendingPayment,
+  _ => OrderStatus.unknown,
+};
+
+extension NextCommunitySort on CommunitySort {
+  String get wireValue => switch (this) {
+    CommunitySort.latestReply => 'latest-reply',
+    CommunitySort.newest => 'newest',
+    CommunitySort.hot => 'hot',
+    CommunitySort.score => 'score',
+  };
+}
+
+extension NextForumPollKind on ForumPollKind {
+  String get wireValue => switch (this) {
+    ForumPollKind.single => 'SINGLE',
+    ForumPollKind.multiple => 'MULTIPLE',
+    ForumPollKind.pk => 'PK',
+  };
+}
+
+ForumPollKind decodeForumPollKind(String raw) => switch (raw.toUpperCase()) {
+  'MULTIPLE' => ForumPollKind.multiple,
+  'PK' => ForumPollKind.pk,
+  _ => ForumPollKind.single,
+};
+
+extension NextCollectionVisibility on CollectionVisibility {
+  String get wireValue => switch (this) {
+    CollectionVisibility.publicCollection => 'PUBLIC',
+    CollectionVisibility.privateCollection => 'PRIVATE',
+  };
+}
+
+CollectionVisibility decodeCollectionVisibility(String raw) =>
+    raw.toUpperCase() == 'PRIVATE'
+    ? CollectionVisibility.privateCollection
+    : CollectionVisibility.publicCollection;
+
+extension NextWalletPaymentMethod on WalletPaymentMethod {
+  String get wireValue => switch (this) {
+    WalletPaymentMethod.points => 'POINTS',
+    WalletPaymentMethod.balance => 'BALANCE',
+  };
+}
+
+PassRating decodePassRating(String raw) =>
+    raw.toUpperCase() == 'ADULT' ? PassRating.adult : PassRating.teen;
+
+PassChangeKind? decodePassChangeKind(String? raw) =>
+    switch ((raw ?? '').toUpperCase()) {
+      'GRANT' => PassChangeKind.grant,
+      'EXTEND' => PassChangeKind.extend,
+      'UPGRADE' => PassChangeKind.upgrade,
+      _ => null,
+    };
+
+extension NextDecorationKind on DecorationKind {
+  String get wireValue => switch (this) {
+    DecorationKind.avatarFrame => 'AVATAR_FRAME',
+    DecorationKind.userTitle => 'USER_TITLE',
+  };
+}
+
+DecorationKind decodeDecorationKind(String raw) =>
+    raw.toUpperCase() == 'USER_TITLE'
+    ? DecorationKind.userTitle
+    : DecorationKind.avatarFrame;
+
+extension NextReportTargetKind on ReportTargetKind {
+  String get wireValue => switch (this) {
+    ReportTargetKind.user => 'USER',
+    ReportTargetKind.article => 'ARTICLE',
+    ReportTargetKind.topic => 'TOPIC',
+    ReportTargetKind.reply => 'REPLY',
+    ReportTargetKind.comment => 'COMMENT',
+  };
+}
+
+extension NextDirectMessagePolicy on DirectMessagePolicy {
+  String get wireValue => switch (this) {
+    DirectMessagePolicy.all => 'ALL',
+    DirectMessagePolicy.followingOnly => 'FOLLOWING_ONLY',
+    DirectMessagePolicy.mutualFollow => 'MUTUAL_FOLLOW',
+    DirectMessagePolicy.none => 'NONE',
+  };
+}
+
+DirectMessagePolicy decodeDirectMessagePolicy(String raw) =>
+    switch (raw.toUpperCase()) {
+      'FOLLOWING_ONLY' => DirectMessagePolicy.followingOnly,
+      'MUTUAL_FOLLOW' => DirectMessagePolicy.mutualFollow,
+      'NONE' => DirectMessagePolicy.none,
+      _ => DirectMessagePolicy.all,
+    };
+
+extension NextProfileVisibilityLevel on ProfileVisibilityLevel {
+  String get wireValue => switch (this) {
+    ProfileVisibilityLevel.publicProfile => 'PUBLIC',
+    ProfileVisibilityLevel.friends => 'FRIENDS',
+    ProfileVisibilityLevel.privateProfile => 'PRIVATE',
+  };
+}
+
+ProfileVisibilityLevel decodeProfileVisibilityLevel(String raw) =>
+    switch (raw.toUpperCase()) {
+      'FRIENDS' => ProfileVisibilityLevel.friends,
+      'PRIVATE' => ProfileVisibilityLevel.privateProfile,
+      _ => ProfileVisibilityLevel.publicProfile,
+    };

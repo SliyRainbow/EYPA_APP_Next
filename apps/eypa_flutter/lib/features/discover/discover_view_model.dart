@@ -1,0 +1,299 @@
+import 'dart:async';
+import 'dart:math';
+import '../../core/auth/session.dart';
+import '../../core/paging/paged_list_view_model.dart';
+import '../../domain/models/community_post.dart';
+import '../../domain/models/content_section.dart';
+import '../../domain/models/page_slice.dart';
+import '../../domain/models/resource.dart';
+import '../../domain/models/user_profile.dart';
+import '../../domain/repositories/community_repository.dart';
+import '../../domain/repositories/profile_repository.dart';
+import '../../domain/repositories/resource_repository.dart';
+
+enum HomeFeedMode {
+  recommended('推荐'),
+  latest('最新'),
+  following('关注');
+
+  const HomeFeedMode(this.label);
+  final String label;
+}
+
+class DiscoverViewModel extends PagedListViewModel<Resource> {
+  DiscoverViewModel(
+    ResourceRepository repository, {
+    CommunityRepository? community,
+    ProfileRepository? profiles,
+    Session? session,
+  }) : this._(
+         _DiscoverQuery(repository),
+         community: community,
+         profiles: profiles,
+         session: session,
+       );
+
+  DiscoverViewModel._(
+    this._request, {
+    this.community,
+    this.profiles,
+    this.session,
+  }) : super(_request.fetch, (item) => item.id) {
+    session?.addListener(_onSessionChanged);
+  }
+
+  final _DiscoverQuery _request;
+  final CommunityRepository? community;
+  final ProfileRepository? profiles;
+  final Session? session;
+
+  late final PagedListViewModel<CommunityPost> topicResults =
+      PagedListViewModel<CommunityPost>((page) async {
+        final q = query;
+        final repo = community;
+        if (q == null || q.isEmpty || repo == null) {
+          return PageSlice(const [], false);
+        }
+        return repo.searchTopics(page, q);
+      }, (item) => item.id);
+
+  late final PagedListViewModel<UserProfile> userResults =
+      PagedListViewModel<UserProfile>((page) async {
+        final q = query;
+        final repo = profiles;
+        if (q == null || q.isEmpty || repo == null) {
+          return PageSlice(const [], false);
+        }
+        return repo.searchUsers(page, q);
+      }, (item) => item.id);
+
+  List<ContentSection> _sections = const [ContentSection(null, '推荐')];
+  List<TaxonomyTerm> _allTaxonomy = const [];
+  List<String> suggestions = const [];
+  SearchOverview? searchOverview;
+  int _metaRevision = 0;
+
+  List<ContentSection> get sections => _sections;
+  String? get query => _request.query;
+  int? get category => _request.category;
+  String? get taxonomyKey => _request.taxonomyKey;
+  HomeFeedMode get homeMode => _request.homeMode;
+  bool get isLoggedIn => session?.isLoggedIn ?? false;
+
+  List<TaxonomyTerm> get activeTaxonomyTerms {
+    final cat = category;
+    if (cat == null || cat < 0 || cat >= ResourceKind.values.length) {
+      return const [];
+    }
+    final kind = ResourceKind.values[cat];
+    return _allTaxonomy.where((t) => t.kind == kind).toList(growable: false);
+  }
+
+  bool _closed = false, _sectionsLoaded = false, _taxonomyLoaded = false;
+  int _lastGeneration = -1;
+  String? sectionsError;
+
+  void _onSessionChanged() {
+    final gen = session?.generation ?? -1;
+    if (_closed || gen == _lastGeneration) return;
+    _lastGeneration = gen;
+    if (_request.homeMode == HomeFeedMode.following && !isLoggedIn) {
+      _request.homeMode = HomeFeedMode.recommended;
+    }
+    if (query == null && category == null) {
+      refresh(discard: true);
+    }
+  }
+
+  Future<void> initialize() async {
+    _lastGeneration = session?.generation ?? -1;
+    await Future.wait([refresh(), loadSections()]);
+  }
+
+  Future<void> loadSections() async {
+    if (_sectionsLoaded || _closed) return;
+    try {
+      final result = await _request.repository.sections();
+      if (_closed) return;
+      _sections = List.unmodifiable(result);
+      _sectionsLoaded = true;
+      sectionsError = null;
+    } catch (_) {
+      if (!_closed) sectionsError = '分类暂时不可用，仍可浏览推荐';
+    } finally {
+      if (!_closed) notifyListeners();
+    }
+  }
+
+  Future<void> ensureTaxonomyLoaded() async {
+    if (_taxonomyLoaded || _closed) return;
+    _taxonomyLoaded = true;
+    try {
+      final terms = await _request.repository.taxonomyTerms();
+      if (_closed) return;
+      _allTaxonomy = List.unmodifiable(terms);
+      if (_allTaxonomy.isNotEmpty) notifyListeners();
+    } catch (_) {
+      _taxonomyLoaded = false;
+    }
+  }
+
+  Future<void> updateSearchMeta(String rawKeyword) async {
+    if (_closed) return;
+    final trimmed = rawKeyword.trim();
+    final rev = ++_metaRevision;
+    if (trimmed.isEmpty) {
+      if (suggestions.isNotEmpty || searchOverview != null) {
+        suggestions = const [];
+        searchOverview = null;
+        notifyListeners();
+      }
+      return;
+    }
+    try {
+      final results = await Future.wait<Object?>([
+        _request.repository.searchSuggestions(trimmed),
+        _request.repository.searchOverview(trimmed),
+      ]);
+      if (_closed || rev != _metaRevision) return;
+      suggestions = results[0] as List<String>;
+      searchOverview = results[1] as SearchOverview?;
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  void clearSearchMeta() {
+    _metaRevision++;
+    if (suggestions.isEmpty && searchOverview == null) return;
+    suggestions = const [];
+    searchOverview = null;
+    if (!_closed) notifyListeners();
+  }
+
+  Future<void> setHomeMode(HomeFeedMode mode) {
+    if (_closed || (_request.homeMode == mode && category == null)) {
+      return Future.value();
+    }
+    _request.homeMode = mode;
+    _request.category = null;
+    _request.taxonomyKey = null;
+    _request.query = null;
+    if (mode == HomeFeedMode.recommended) {
+      _request.renewRecommendations();
+    }
+    notifyListeners();
+    return super.refresh(discard: true);
+  }
+
+  Future<void> selectTaxonomy(String? key) {
+    if (_closed || category == null) return Future.value();
+    final normalized = key != null && key.trim().isNotEmpty ? key.trim() : null;
+    if (_request.taxonomyKey == normalized) return Future.value();
+    _request.taxonomyKey = normalized;
+    notifyListeners();
+    return super.refresh(discard: true);
+  }
+
+  @override
+  Future<void> refresh({
+    bool discard = false,
+    String? query,
+    int? category,
+    String? taxonomyKey,
+    bool searchAllCategories = false,
+  }) {
+    if (_closed) return Future.value();
+    final normalized = query?.trim();
+    final nextQuery = normalized == null || normalized.isEmpty
+        ? null
+        : normalized;
+    final nextCategory = searchAllCategories
+        ? null
+        : (category ?? (nextQuery == null ? null : ResourceKind.video.index));
+    final nextTaxonomy = nextQuery != null || nextCategory == null
+        ? null
+        : (taxonomyKey ??
+              (nextCategory == _request.category
+                  ? _request.taxonomyKey
+                  : null));
+    final changed =
+        nextQuery != _request.query ||
+        nextCategory != _request.category ||
+        nextTaxonomy != _request.taxonomyKey ||
+        searchAllCategories != _request.searchAllCategories;
+    _request.query = nextQuery;
+    _request.category = nextCategory;
+    _request.taxonomyKey = nextTaxonomy;
+    _request.searchAllCategories = searchAllCategories;
+    if (nextCategory != null && nextQuery == null) {
+      unawaited(ensureTaxonomyLoaded());
+    }
+    if (nextQuery == null &&
+        nextCategory == null &&
+        _request.homeMode == HomeFeedMode.recommended) {
+      _request.renewRecommendations();
+    }
+    return super.refresh(discard: discard || changed);
+  }
+
+  Future<void> reload() => refresh(
+    query: query,
+    category: category,
+    taxonomyKey: taxonomyKey,
+    searchAllCategories: _request.searchAllCategories,
+  );
+
+  @override
+  void dispose() {
+    if (_closed) return;
+    _closed = true;
+    session?.removeListener(_onSessionChanged);
+    topicResults.dispose();
+    userResults.dispose();
+    super.dispose();
+  }
+}
+
+class _DiscoverQuery {
+  _DiscoverQuery(this.repository) {
+    renewRecommendations();
+  }
+  final ResourceRepository repository;
+  final _random = Random();
+  int _seed = 0;
+  String? query;
+  int? category;
+  String? taxonomyKey;
+  bool searchAllCategories = false;
+  HomeFeedMode homeMode = HomeFeedMode.recommended;
+
+  void renewRecommendations() {
+    const maximumSeed = 0x7fffffff;
+    final next = _random.nextInt(maximumSeed) + 1;
+    _seed = next == _seed ? next % maximumSeed + 1 : next;
+  }
+
+  Future<PageSlice<Resource>> fetch(int page) {
+    if (query == null && category == null) {
+      return switch (homeMode) {
+        HomeFeedMode.recommended => repository.recommendations(
+          page,
+          seed: _seed,
+        ),
+        HomeFeedMode.latest => repository.latestFeed(page),
+        HomeFeedMode.following => repository.followingFeed(page),
+      };
+    }
+    if (query == null &&
+        category != null &&
+        taxonomyKey != null &&
+        taxonomyKey!.isNotEmpty) {
+      return repository.categoryFeed(
+        page,
+        category: category!,
+        taxonomyKey: taxonomyKey,
+      );
+    }
+    return repository.page(page, query: query, category: category);
+  }
+}

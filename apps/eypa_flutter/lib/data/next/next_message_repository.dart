@@ -1,0 +1,299 @@
+import 'dart:async';
+import 'dart:math';
+import '../../core/network/api_client.dart';
+import '../../domain/models/message_event.dart';
+import '../../domain/models/message_summary.dart';
+import '../../domain/models/message_content.dart';
+import '../../domain/models/page_slice.dart';
+import '../../domain/repositories/message_repository.dart';
+import 'next_client.dart';
+import 'next_cursor_pager.dart';
+import 'next_message_connection.dart';
+import 'next_response.dart';
+import 'next_smilies.dart';
+import 'next_smiley_catalog.dart';
+
+class NextMessageRepository
+    implements
+        MessageRepository,
+        MessageCapabilities,
+        ConversationReadRepository,
+        MessageSmileyRepository,
+        UnreadMessageCountRepository,
+        RealtimeMessageRepository {
+  NextMessageRepository(this.client, {NextMessageConnection? connection})
+    : connection = connection ?? NextMessageConnection(client) {
+    _subscription = this.connection.events.listen(_onEvent);
+  }
+  final NextClient client;
+  final NextMessageConnection connection;
+  @override
+  List<SmileyCategory> get smileys => nextSmileyCategories;
+  @override
+  String messagePreview(String text) => nextMessagePreview(text);
+  late final StreamSubscription<NextMessageEvent> _subscription;
+  final _events =
+      StreamController<({int owner, MessageEvent event})>.broadcast();
+  final _latestMessageIds = <int, int>{};
+  int _trackedGeneration = -1;
+  bool _disposed = false;
+  @override
+  Stream<MessageEvent> get events => _events.stream
+      .where((value) => !_disposed && value.owner == client.session.generation)
+      .map((value) => value.event);
+  @override
+  MessageConnectionState get connectionState => connection.state;
+  @override
+  void setForeground(bool foreground) => connection.setForeground(foreground);
+
+  void _syncGeneration() {
+    if (_trackedGeneration == client.session.generation) return;
+    _trackedGeneration = client.session.generation;
+    _latestMessageIds.clear();
+  }
+
+  void _trackMessage(int peerId, int messageId) {
+    _syncGeneration();
+    final current = _latestMessageIds[peerId] ?? 0;
+    if (messageId > current) {
+      _latestMessageIds[peerId] = messageId;
+      while (_latestMessageIds.length > 256) {
+        _latestMessageIds.remove(_latestMessageIds.keys.first);
+      }
+    }
+  }
+
+  void _emit(MessageEvent event) {
+    if (!_disposed) {
+      _events.add((owner: client.session.generation, event: event));
+    }
+  }
+
+  MessageSummary _decodeNotification(JsonMap value) {
+    final payload = objectOrEmpty(value['payload']);
+    final actorName = plainText(
+      value['actorName'] ?? payload['actorName'],
+    ).trim();
+    final rawTargetType = '${value['targetType'] ?? ''}'.toUpperCase();
+    final targetKind = switch (rawTargetType) {
+      'ARTICLE' => NotificationTargetKind.article,
+      'TOPIC' => NotificationTargetKind.topic,
+      'ORDER' => NotificationTargetKind.order,
+      _ => NotificationTargetKind.none,
+    };
+    final rawTargetId = value['targetId'];
+    final parsedTargetId = rawTargetId == null
+        ? null
+        : int.tryParse('$rawTargetId');
+    final subjectTitle = plainText(
+      payload['topicTitle'] ?? payload['articleTitle'] ?? payload['title'],
+    ).trim();
+    final title = subjectTitle.isNotEmpty
+        ? (actorName.isNotEmpty ? '$actorName · $subjectTitle' : subjectTitle)
+        : (actorName.isNotEmpty ? actorName : '社区通知');
+    final body = nextMessagePreview(
+      plainText(
+        payload['content'] ??
+            payload['excerpt'] ??
+            payload['message'] ??
+            payload['reason'] ??
+            '',
+      ),
+    );
+    return MessageSummary(
+      '${identifier(value['id'])}',
+      title,
+      body,
+      '${value['createdAt'] ?? ''}',
+      avatar: '${value['actorAvatar'] ?? ''}',
+      targetId: parsedTargetId != null && parsedTargetId > 0
+          ? parsedTargetId
+          : null,
+      targetKind: targetKind,
+      unread: value['read'] != true,
+    );
+  }
+
+  void _onEvent(NextMessageEvent event) {
+    switch (event) {
+      case NextChatEvent(:final value):
+        final message = _message(value);
+        final peerId = identifier(
+          value[message.isMe ? 'receiverId' : 'senderId'],
+        );
+        _trackMessage(peerId, message.id);
+        _emit(MessageArrived(peerId, message));
+      case NextNotificationEvent(:final value):
+        try {
+          _emit(NotificationArrived(_decodeNotification(value)));
+        } on ApiException {
+          // Ignore malformed push frames.
+        }
+      case NextReadEvent(:final ids, :final userId, :final throughId):
+        _emit(MessagesRead(ids, userId: userId, throughId: throughId));
+      case NextConnectionEvent(:final state):
+        _emit(MessageConnectionChanged(state));
+    }
+  }
+
+  @override
+  bool acknowledge(int messageId, {required int userId}) {
+    _trackMessage(userId, messageId);
+    final sent = connection.acknowledge(messageId);
+    if (sent) _emit(ConversationRead(userId));
+    return sent;
+  }
+
+  @override
+  Future<MessageUnreadCounts> fetchUnreadCounts() async {
+    final results = await Future.wait([
+      client.request('GET', '/api/v1/messages/unread', requireLogin: true),
+      client.request(
+        'GET',
+        '/api/v1/messages/notifications/unread',
+        requireLogin: true,
+      ),
+    ]);
+    return MessageUnreadCounts(
+      privateMessages: number(jsonObject(results[0])['total']),
+      notifications: number(jsonObject(results[1])['total']),
+    );
+  }
+
+  final _notices = NextCursorPager<MessageSummary>();
+  @override
+  bool get canFilterNotifications => false;
+
+  @override
+  Future<PageSlice<MessageSummary>> page(
+    int page, {
+    required bool private,
+    MessageFolder folder = MessageFolder.unread,
+  }) async {
+    if (private) {
+      final values = objects(
+        await client.request(
+          'GET',
+          '/api/v1/messages/conversations',
+          query: {'page': '${page - 1}', 'size': '30'},
+          requireLogin: true,
+        ),
+      );
+      return PageSlice(
+        values.map(
+          (value) => MessageSummary(
+            '${identifier(value['otherUserId'])}',
+            '${value['otherUserName'] ?? ''}',
+            nextMessagePreview(plainText(value['lastMessage'])),
+            '${value['time'] ?? ''}',
+            avatar: '${value['otherUserAvatar'] ?? ''}',
+            targetId: identifier(value['otherUserId']),
+            unread: number(value['unreadCount']) > 0,
+          ),
+        ),
+        values.length == 30,
+      );
+    }
+    return _notices.page('${client.session.generation}:notices', page, (
+      cursor,
+    ) async {
+      final value = jsonObject(
+        await client.request(
+          'GET',
+          '/api/v1/messages/notifications',
+          query: {'size': '30', 'cursor': ?cursor},
+          requireLogin: true,
+        ),
+      );
+      return {...value, 'items': value['list']};
+    }, _decodeNotification);
+  }
+
+  ChatMessage _message(JsonMap value) {
+    final text = plainText(value['content']);
+    return ChatMessage(
+      identifier(value['id']),
+      text,
+      '${value['createdAt'] ?? ''}',
+      isMe: number(value['senderId']) == client.session.profile?.id,
+      isRead: number(value['status']) == 2,
+      parts: nextMessageParts(text),
+    );
+  }
+
+  @override
+  Future<PageSlice<ChatMessage>> conversation(int userId, int page) async {
+    final owner = client.session.generation;
+    final value = jsonObject(
+      await client.request(
+        'GET',
+        '/api/v1/messages/history',
+        query: {'withUserId': '$userId', 'page': '${page - 1}', 'size': '30'},
+        requireLogin: true,
+      ),
+    );
+    if (value['hasMore'] is! bool) throw const ApiException('私信分页响应无效');
+    final decoded = objects(
+      value['list'],
+    ).map(_message).toList(growable: false);
+    if (owner == client.session.generation && decoded.isNotEmpty) {
+      _trackMessage(userId, decoded.map((item) => item.id).reduce(max));
+    }
+    return PageSlice(decoded, value['hasMore'] == true);
+  }
+
+  @override
+  Future<void> markConversationRead(int userId) async {
+    _syncGeneration();
+    final owner = client.session.generation;
+    final throughId = _latestMessageIds[userId] ?? 0;
+    if (throughId <= 0) {
+      if (owner == client.session.generation) _emit(ConversationRead(userId));
+      return;
+    }
+    await client.request(
+      'POST',
+      '/api/v1/messages/conversations/$userId/read',
+      query: {'throughId': '$throughId'},
+      requireLogin: true,
+    );
+    if (owner == client.session.generation) _emit(ConversationRead(userId));
+  }
+
+  @override
+  Future<ChatMessage> send(int userId, String content) async {
+    if (content.trim().isEmpty || content.length > 2000) {
+      throw const ApiException('私信长度须为 1–2000 字');
+    }
+    final sent = _message(await connection.send(userId, content));
+    _trackMessage(userId, sent.id);
+    return sent;
+  }
+
+  @override
+  Future<void> markRead({
+    String? id,
+    MessageFolder folder = MessageFolder.unread,
+  }) async {
+    if (id != null) identifier(id);
+    await client.request(
+      'POST',
+      id == null
+          ? '/api/v1/messages/notifications/read'
+          : '/api/v1/messages/notifications/$id/read',
+      requireLogin: true,
+    );
+    _notices.clear();
+  }
+
+  @override
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    connection.dispose();
+    unawaited(_subscription.cancel());
+    unawaited(_events.close());
+    _notices.clear();
+    _latestMessageIds.clear();
+  }
+}

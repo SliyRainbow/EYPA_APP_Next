@@ -1,0 +1,739 @@
+import 'package:flutter/material.dart';
+import '../../core/media/media_image_cache.dart';
+import '../../design_system/components/content_report_dialog.dart';
+import '../../design_system/components/paged_list.dart';
+import '../../design_system/components/smiley_rich_text.dart';
+import '../../design_system/components/state_panel.dart';
+import '../../design_system/components/user_avatar.dart';
+import '../../domain/models/comment.dart';
+import '../../domain/models/user_profile.dart';
+import 'comment_editor.dart';
+import 'comments_view_model.dart';
+
+class CommentsPanel extends StatefulWidget {
+  const CommentsPanel({
+    super.key,
+    required this.model,
+    required this.images,
+    required this.onLogin,
+    this.showComposer = true,
+  });
+
+  final CommentsViewModel model;
+  final MediaImageCache images;
+  final VoidCallback onLogin;
+  final bool showComposer;
+
+  @override
+  State<CommentsPanel> createState() => _CommentsPanelState();
+}
+
+class _CommentsPanelState extends State<CommentsPanel> {
+  void _edit({Comment? editing, Comment? replying}) => showCommentEditor(
+    context,
+    model: widget.model,
+    onLogin: widget.onLogin,
+    editing: editing,
+    replying: replying,
+  );
+
+  Future<void> _delete(Comment comment) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('删除评论'),
+        content: const Text('这条评论及其回复将被删除，删除后无法恢复。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) await widget.model.delete(comment);
+  }
+
+  Future<void> _accept(Comment comment) async {
+    final ok = await widget.model.accept(comment);
+    if (mounted && ok) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('已采纳为最佳回答')));
+    }
+  }
+
+  Future<void> _report(Comment comment) async {
+    if (!widget.model.isLoggedIn) {
+      widget.onLogin();
+      return;
+    }
+    final ok = await showContentReportDialog(
+      context,
+      kind: widget.model.forum
+          ? ReportTargetKind.reply
+          : ReportTargetKind.comment,
+      currentIdentityGeneration: () => widget.model.session.generation,
+      onSubmit: (reason, detail) =>
+          widget.model.reportComment(comment, reason: reason, detail: detail),
+    );
+    if (mounted && ok) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('举报已提交')));
+    }
+  }
+
+  void _replies(Comment comment) => showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    builder: (context) => SizedBox(
+      height: MediaQuery.sizeOf(context).height * .82,
+      child: ListenableBuilder(
+        listenable: Listenable.merge([widget.model, widget.model.comments]),
+        builder: (context, _) {
+          final theme = Theme.of(context);
+          final scheme = theme.colorScheme;
+          final current = widget.model.comments.items
+              .where((item) => item.id == comment.id)
+              .firstOrNull;
+          if (current == null) {
+            return const StatePanel(message: '评论已更新，请返回重新查看');
+          }
+          final children = current.children;
+          final loadingMore = widget.model.loadingChildParents.contains(
+            current.id,
+          );
+          final totalCount = children.length + current.remainingReplies;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: Text(
+                  totalCount > 0 ? '评论回复 ($totalCount)' : '评论回复',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              Divider(
+                height: 1,
+                color: scheme.outlineVariant.withValues(alpha: 0.35),
+              ),
+              Expanded(
+                child: ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
+                  itemCount:
+                      children.length +
+                      1 +
+                      (current.remainingReplies > 0 ? 1 : 0),
+                  separatorBuilder: (_, index) => Divider(
+                    height: 1,
+                    indent: index == 0 ? 0 : 46,
+                    thickness: index == 0 ? 1 : 0.7,
+                    color: scheme.outlineVariant.withValues(
+                      alpha: index == 0 ? 0.45 : 0.28,
+                    ),
+                  ),
+                  itemBuilder: (_, index) {
+                    if (index == 0) {
+                      return _comment(current, includeReplies: false);
+                    }
+                    final childIndex = index - 1;
+                    if (childIndex < children.length) {
+                      return _comment(
+                        children[childIndex],
+                        includeReplies: false,
+                      );
+                    }
+                    return Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        child: TextButton.icon(
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed: loadingMore
+                              ? null
+                              : () => widget.model.loadMoreReplies(current),
+                          icon: loadingMore
+                              ? const SizedBox.square(
+                                  dimension: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.expand_more_rounded, size: 18),
+                          label: Text('展开更多回复 (${current.remainingReplies})'),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    ),
+  );
+
+  Widget _badge(String label, Color bg, Color fg) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1),
+    decoration: BoxDecoration(
+      color: bg,
+      borderRadius: BorderRadius.circular(5),
+    ),
+    child: Text(
+      label,
+      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: fg),
+    ),
+  );
+
+  List<PopupMenuEntry<String>> _menuItems(Comment comment) {
+    final model = widget.model;
+    final mine = model.owns(comment);
+    return [
+      if (mine && model.canEdit)
+        const PopupMenuItem(value: 'edit', child: Text('编辑')),
+      if (mine && model.canDelete)
+        const PopupMenuItem(value: 'delete', child: Text('删除')),
+      if (mine && model.canPin && comment.parentId == 0)
+        PopupMenuItem(
+          value: 'sticky',
+          child: Text(comment.isSticky ? '取消置顶' : '置顶'),
+        ),
+      if (model.canAcceptReplies &&
+          comment.parentId == 0 &&
+          !comment.isAccepted &&
+          !comment.authorGuest)
+        const PopupMenuItem(value: 'accept', child: Text('采纳回答')),
+      if (!mine && model.canReport)
+        const PopupMenuItem(value: 'report', child: Text('举报')),
+    ];
+  }
+
+  void _handleMenuAction(Comment comment, String action) {
+    switch (action) {
+      case 'edit':
+        _edit(editing: comment);
+      case 'delete':
+        _delete(comment);
+      case 'sticky':
+        widget.model.toggleSticky(comment);
+      case 'accept':
+        _accept(comment);
+      case 'report':
+        _report(comment);
+    }
+  }
+
+  Widget _comment(Comment comment, {bool includeReplies = true}) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final loadingMore = widget.model.loadingChildParents.contains(comment.id);
+    final menuItems = _menuItems(comment);
+    final totalReplies = comment.children.length + comment.remainingReplies;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: UserAvatar(
+              source: comment.avatar,
+              images: widget.images,
+              size: 34,
+            ),
+          ),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // 1) Author line + inline tags + top-right compact more menu
+                Row(
+                  children: [
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              comment.author,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                          if (comment.authorGuest) ...[
+                            const SizedBox(width: 5),
+                            _badge(
+                              '访客',
+                              scheme.surfaceContainerHigh,
+                              scheme.onSurfaceVariant,
+                            ),
+                          ] else if (comment.authorLevel != null &&
+                              comment.authorLevel! > 0) ...[
+                            const SizedBox(width: 5),
+                            _badge(
+                              'Lv.${comment.authorLevel}',
+                              scheme.secondaryContainer,
+                              scheme.onSecondaryContainer,
+                            ),
+                          ],
+                          if (comment.isSticky) ...[
+                            const SizedBox(width: 5),
+                            _badge(
+                              '置顶',
+                              scheme.primaryContainer,
+                              scheme.onPrimaryContainer,
+                            ),
+                          ],
+                          if (comment.isAccepted) ...[
+                            const SizedBox(width: 5),
+                            _badge(
+                              '已采纳',
+                              scheme.tertiaryContainer,
+                              scheme.onTertiaryContainer,
+                            ),
+                          ],
+                          if (comment.isHighlighted) ...[
+                            const SizedBox(width: 5),
+                            _badge(
+                              '精选',
+                              scheme.secondaryContainer,
+                              scheme.onSecondaryContainer,
+                            ),
+                          ],
+                          if (comment.pending) ...[
+                            const SizedBox(width: 5),
+                            _badge(
+                              '待审',
+                              scheme.surfaceContainerHighest,
+                              scheme.onSurfaceVariant,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    if (comment.floorNo != null && comment.floorNo! > 0)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: Text(
+                          '#${comment.floorNo}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: scheme.onSurfaceVariant.withValues(
+                              alpha: 0.72,
+                            ),
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    if (menuItems.isNotEmpty)
+                      PopupMenuButton<String>(
+                        tooltip: '评论操作',
+                        enabled: !widget.model.busy,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(minWidth: 112),
+                        onSelected: (val) => _handleMenuAction(comment, val),
+                        itemBuilder: (_) => menuItems,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(6, 2, 4, 2),
+                          child: Icon(
+                            Icons.more_horiz_rounded,
+                            size: 17,
+                            color: scheme.onSurfaceVariant.withValues(
+                              alpha: 0.75,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                // 2) Comment body
+                if (comment.replyTo.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 3),
+                    child: Text(
+                      '回复 @${comment.replyTo}',
+                      style: TextStyle(
+                        color: scheme.primary,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                SmileyRichText(
+                  text: comment.text,
+                  parts: comment.parts,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontSize: 14.5,
+                    height: 1.45,
+                    color: scheme.onSurface,
+                  ),
+                  selectable: true,
+                ),
+                const SizedBox(height: 6),
+                // 3) Ergonomic single-line footer: Date + Reply on left, Like on right
+                Row(
+                  children: [
+                    Expanded(
+                      child: Row(
+                        children: [
+                          if (comment.date.isNotEmpty) ...[
+                            Flexible(
+                              child: Text(
+                                comment.date,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: scheme.onSurfaceVariant.withValues(
+                                    alpha: 0.74,
+                                  ),
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                          ],
+                          InkWell(
+                            borderRadius: BorderRadius.circular(6),
+                            onTap: widget.model.busy
+                                ? null
+                                : () => _edit(replying: comment),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 2,
+                              ),
+                              child: Text(
+                                '回复',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Semantics(
+                      button: true,
+                      label: comment.isLiked ? '取消点赞' : '点赞',
+                      child: Tooltip(
+                        message: comment.isLiked ? '取消点赞' : '点赞',
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: widget.model.busy
+                              ? null
+                              : () {
+                                  if (!widget.model.isLoggedIn) {
+                                    widget.onLogin();
+                                  } else {
+                                    widget.model.like(comment);
+                                  }
+                                },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 3,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  comment.isLiked
+                                      ? Icons.thumb_up_rounded
+                                      : Icons.thumb_up_outlined,
+                                  size: 15.5,
+                                  color: comment.isLiked
+                                      ? scheme.primary
+                                      : scheme.onSurfaceVariant.withValues(
+                                          alpha: 0.8,
+                                        ),
+                                ),
+                                if (comment.likes > 0) ...[
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    '${comment.likes}',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: comment.isLiked
+                                          ? scheme.primary
+                                          : scheme.onSurfaceVariant,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                // 4) Inline nested reply preview block (Bilibili / PiliPlus style)
+                if (includeReplies && totalReplies > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Material(
+                      color: scheme.surfaceContainerHigh.withValues(
+                        alpha: 0.52,
+                      ),
+                      borderRadius: BorderRadius.circular(10),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: comment.children.isNotEmpty
+                            ? () => _replies(comment)
+                            : loadingMore
+                            ? null
+                            : () => widget.model.loadMoreReplies(comment),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 7.5,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (final child in comment.children.take(2))
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 4),
+                                  child: Text.rich(
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    TextSpan(
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        height: 1.4,
+                                        color: scheme.onSurface,
+                                      ),
+                                      children: [
+                                        TextSpan(
+                                          text: '${child.author}：',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                        ),
+                                        TextSpan(text: child.text),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (loadingMore) ...[
+                                    const SizedBox.square(
+                                      dimension: 12,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 1.8,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                  ],
+                                  Text(
+                                    comment.children.isNotEmpty
+                                        ? '共 $totalReplies 条回复'
+                                        : '展开 ${comment.remainingReplies} 条回复',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: scheme.primary,
+                                    ),
+                                  ),
+                                  Icon(
+                                    Icons.chevron_right_rounded,
+                                    size: 15,
+                                    color: scheme.primary,
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.model,
+    builder: (context, _) {
+      final theme = Theme.of(context);
+      final scheme = theme.colorScheme;
+      return Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 4, 14, 2),
+            child: Row(
+              children: [
+                PopupMenuButton<CommentSort>(
+                  initialValue: widget.model.sort,
+                  tooltip: '评论排序',
+                  onSelected: (sort) => widget.model.filter(order: sort),
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(
+                      value: CommentSort.recent,
+                      child: Text('最新评论'),
+                    ),
+                    PopupMenuItem(
+                      value: CommentSort.popular,
+                      child: Text('最热评论'),
+                    ),
+                  ],
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 5,
+                      horizontal: 2,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          widget.model.sort == CommentSort.recent
+                              ? '最新评论'
+                              : '最热评论',
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        Icon(
+                          Icons.unfold_more_rounded,
+                          size: 16,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                if (widget.model.canFilterByAuthor)
+                  FilterChip(
+                    visualDensity: VisualDensity.compact,
+                    showCheckmark: false,
+                    label: const Text('只看作者'),
+                    selected: widget.model.authorOnly,
+                    onSelected: (value) =>
+                        widget.model.filter(onlyAuthor: value),
+                  ),
+              ],
+            ),
+          ),
+          if (widget.model.pendingSubmitted)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 7,
+                ),
+                decoration: BoxDecoration(
+                  color: scheme.secondaryContainer,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  '评论已提交，将在审核通过后公开显示',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: scheme.onSecondaryContainer,
+                  ),
+                ),
+              ),
+            ),
+          if (widget.model.error != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              child: Text(
+                widget.model.error!,
+                style: TextStyle(fontSize: 13, color: scheme.error),
+              ),
+            ),
+          Expanded(
+            child: PagedList<Comment>(
+              model: widget.model.comments,
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 16),
+              separatorBuilder: (_, _) => Divider(
+                height: 1,
+                indent: 45,
+                color: scheme.outlineVariant.withValues(alpha: 0.3),
+              ),
+              emptyMessage: '还没有评论，来聊聊吧',
+              itemBuilder: (_, comment) => _comment(comment),
+            ),
+          ),
+          if (widget.showComposer)
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: scheme.surface,
+                border: Border(
+                  top: BorderSide(
+                    color: scheme.outlineVariant.withValues(alpha: 0.4),
+                  ),
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: TextButton.icon(
+                    onPressed: widget.model.busy ? null : () => _edit(),
+                    style: TextButton.styleFrom(
+                      backgroundColor: scheme.surfaceContainer,
+                      foregroundColor: scheme.onSurfaceVariant,
+                      minimumSize: const Size(0, 40),
+                      alignment: Alignment.centerLeft,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                    ),
+                    icon: const Icon(Icons.edit_outlined, size: 18),
+                    label: Text(
+                      widget.model.isLoggedIn ? '说点什么…' : '登录后参与评论…',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      );
+    },
+  );
+}

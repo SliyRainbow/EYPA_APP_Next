@@ -1,0 +1,302 @@
+enum CommunityFeed { latest, popular, featured, question, poll }
+
+enum CommunitySort {
+  latestReply('最新回复'),
+  newest('最新发布'),
+  hot('热度优先'),
+  score('评分优先');
+
+  const CommunitySort(this.label);
+  final String label;
+}
+
+class ForumHighlight {
+  const ForumHighlight({
+    required this.topicId,
+    required this.title,
+    this.coverImage = '',
+    this.boardName = '',
+    this.recommendation = '',
+  });
+
+  final int topicId;
+  final String title;
+  final String coverImage;
+  final String boardName;
+  final String recommendation;
+}
+
+class ForumSubject {
+  const ForumSubject({
+    required this.id,
+    required this.name,
+    this.postCount = 0,
+    this.pinned = false,
+  });
+
+  final int id;
+  final String name;
+  final int postCount;
+  final bool pinned;
+}
+
+class ForumHighlightReply {
+  const ForumHighlightReply({
+    required this.id,
+    required this.author,
+    required this.text,
+    this.avatar = '',
+    this.authorId = 0,
+    this.authorLevel,
+    this.floorNo,
+    this.likes = 0,
+  });
+
+  final int id;
+  final int authorId;
+  final int? authorLevel;
+  final int? floorNo;
+  final int likes;
+  final String author;
+  final String avatar;
+  final String text;
+}
+
+enum CommunityVote { none, up, down }
+
+enum ForumPollKind {
+  single('单选'),
+  multiple('多选'),
+  pk('PK 对决');
+
+  const ForumPollKind(this.label);
+  final String label;
+}
+
+class ForumPollOption {
+  const ForumPollOption({
+    required this.id,
+    required this.label,
+    this.voteCount = 0,
+  });
+
+  final int id;
+  final String label;
+  final int voteCount;
+}
+
+class ForumPoll {
+  ForumPoll({
+    required this.id,
+    required this.kind,
+    this.endAt = '',
+    this.ended = false,
+    this.voterCount = 0,
+    Iterable<ForumPollOption> options = const [],
+    Iterable<int> votedOptionIds = const [],
+  }) : options = List.unmodifiable(options),
+       votedOptionIds = List.unmodifiable(votedOptionIds);
+
+  final int id;
+  final ForumPollKind kind;
+  final String endAt;
+  final bool ended;
+  final int voterCount;
+  final List<ForumPollOption> options;
+  final List<int> votedOptionIds;
+
+  bool get hasVoted => votedOptionIds.isNotEmpty;
+  int get totalOptionVotes =>
+      options.fold<int>(0, (sum, item) => sum + item.voteCount);
+}
+
+class ForumPollDraft {
+  ForumPollDraft({
+    required this.kind,
+    required Iterable<String> options,
+    this.durationDays,
+  }) : options = List.unmodifiable(options);
+
+  final ForumPollKind kind;
+  final List<String> options;
+  final int? durationDays;
+}
+
+class ForumBoardFollowState {
+  const ForumBoardFollowState({required this.followed, required this.count});
+  final bool followed;
+  final int count;
+}
+
+class CommunityScore {
+  const CommunityScore(this.score, this.vote);
+  final int score;
+  final CommunityVote vote;
+}
+
+class CommunityFavoriteState {
+  const CommunityFavoriteState(this.isFavorited, this.count);
+  final bool isFavorited;
+  final int count;
+}
+
+class ForumBoard {
+  const ForumBoard({
+    required this.id,
+    required this.slug,
+    required this.name,
+    this.description = '',
+    this.categoryName = '',
+    this.icon = '',
+    this.topicCount = 0,
+    this.replyCount = 0,
+    this.followCount = 0,
+    this.followed = false,
+    this.canPost = true,
+  });
+
+  final int id;
+  final String slug;
+  final String name;
+  final String description;
+  final String categoryName;
+  final String icon;
+  final int topicCount;
+  final int replyCount;
+  final int followCount;
+  final bool followed;
+  final bool canPost;
+
+  ForumBoard copyWith({bool? followed, int? followCount}) => ForumBoard(
+    id: id,
+    slug: slug,
+    name: name,
+    description: description,
+    categoryName: categoryName,
+    icon: icon,
+    topicCount: topicCount,
+    replyCount: replyCount,
+    followCount: followCount ?? this.followCount,
+    followed: followed ?? this.followed,
+    canPost: canPost,
+  );
+}
+
+class CreateForumTopic {
+  CreateForumTopic({
+    required this.boardSlug,
+    required this.title,
+    required this.content,
+    this.isQuestion = false,
+    this.subject,
+    this.poll,
+    Iterable<String> tags = const [],
+  }) : tags = List.unmodifiable(tags);
+
+  final String boardSlug;
+  final String title;
+  final String content;
+  final bool isQuestion;
+  final String? subject;
+  final ForumPollDraft? poll;
+  final List<String> tags;
+}
+
+class UpdateForumTopic {
+  UpdateForumTopic({
+    this.title,
+    this.content,
+    this.subject,
+    Iterable<String>? tags,
+    this.version,
+  }) : tags = tags == null ? null : List.unmodifiable(tags);
+
+  final String? title;
+  final String? content;
+  final String? subject;
+  final List<String>? tags;
+  final int? version;
+}
+
+class CommunityPost {
+  const CommunityPost({
+    required this.id,
+    required this.title,
+    required this.author,
+    required this.avatar,
+    required this.body,
+    required this.plate,
+    required this.date,
+    this.lastActive = '',
+    this.editableText = '',
+    this.boardSlug = '',
+    this.topicSubject = '',
+    this.type = 'DISCUSSION',
+    this.solved = false,
+    this.acceptedReplyId,
+    this.version,
+    this.poll,
+    this.authorId = 0,
+    this.authorLevel,
+    this.replies = 0,
+    this.cover = '',
+    this.views = 0,
+    this.favorites = 0,
+    this.isFavorited = false,
+    this.canReply = true,
+    this.score = 0,
+    this.vote = CommunityVote.none,
+    this.isSticky = false,
+    this.isFeatured = false,
+    this.tags = const [],
+  });
+
+  final int id, authorId, replies, views, score, favorites;
+  final int? authorLevel, acceptedReplyId, version;
+  final String title, author, avatar, body, editableText;
+  final String plate, boardSlug, topicSubject, type, date, lastActive, cover;
+  final ForumPoll? poll;
+  final bool canReply, isSticky, isFeatured, solved, isFavorited;
+  final CommunityVote vote;
+  final List<String> tags;
+
+  bool get isQuestion => type.toUpperCase() == 'QUESTION';
+
+  CommunityPost copyWith({
+    CommunityFavoriteState? favorite,
+    CommunityScore? scoreState,
+    ForumPoll? poll,
+    bool? solved,
+    int? acceptedReplyId,
+  }) => CommunityPost(
+    id: id,
+    title: title,
+    author: author,
+    avatar: avatar,
+    body: body,
+    editableText: editableText,
+    plate: plate,
+    boardSlug: boardSlug,
+    topicSubject: topicSubject,
+    type: type,
+    solved: solved ?? this.solved,
+    acceptedReplyId: acceptedReplyId ?? this.acceptedReplyId,
+    version: version,
+    poll: poll ?? this.poll,
+    date: date,
+    lastActive: lastActive,
+    authorId: authorId,
+    authorLevel: authorLevel,
+    replies: replies,
+    cover: cover,
+    views: views,
+    favorites: favorite?.count ?? favorites,
+    isFavorited: favorite?.isFavorited ?? isFavorited,
+    canReply: canReply,
+    score: scoreState?.score ?? score,
+    vote: scoreState?.vote ?? vote,
+    isSticky: isSticky,
+    isFeatured: isFeatured,
+    tags: tags,
+  );
+}

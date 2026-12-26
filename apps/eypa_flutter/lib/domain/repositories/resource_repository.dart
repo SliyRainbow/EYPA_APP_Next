@@ -1,0 +1,61 @@
+import '../models/content_section.dart';
+import '../models/page_slice.dart';
+import '../models/resource.dart';
+
+abstract interface class ResourceRepository {
+  /// A discovery session keeps the same seed while paging and retrying.
+  /// A new seed starts a fresh recommendation order.
+  Future<PageSlice<Resource>> recommendations(int page, {required int seed});
+  Future<PageSlice<Resource>> latestFeed(int page);
+  Future<PageSlice<Resource>> followingFeed(int page);
+  Future<PageSlice<Resource>> page(int page, {String? query, int? category});
+  Future<PageSlice<Resource>> categoryFeed(
+    int page, {
+    required int category,
+    String? taxonomyKey,
+  });
+  Future<PageSlice<Resource>> searchAll(
+    int page, {
+    required String query,
+    int? category,
+    String? tag,
+  });
+  Future<List<TaxonomyTerm>> taxonomyTerms({ResourceKind? kind});
+  Future<List<String>> searchSuggestions(String query);
+  Future<SearchOverview?> searchOverview(String query);
+  Future<Resource> detail(int id);
+  Future<List<ContentSection>> sections();
+  Future<PageSlice<Resource>> favorites(int page);
+  Future<CollectionVisibility> defaultCollectionVisibility();
+  Future<CollectionVisibility> setDefaultCollectionVisibility(
+    CollectionVisibility visibility,
+  );
+  Future<PageSlice<Resource>> authorPosts(int authorId, int page);
+  Future<List<Resource>> related(Resource resource);
+  Future<bool> setFavorite(int id, bool active);
+  Future<LikeState> setLike(int id, bool active);
+  Future<RevealedGameLink> revealGameLink(int linkId);
+  Future<String> fetchLyricsText(String source);
+  Future<List<VideoDanmakuItem>> fetchEpisodeDanmaku(
+    int episodeId, {
+    int? fromMs,
+    int? toMs,
+  });
+  Future<int> fetchEpisodeWatching(int episodeId);
+  void clear();
+}
+
+abstract interface class ResourceReactionRepository {
+  Future<({bool liked, bool collected})> reactionStatus(int id);
+}
+
+abstract interface class VideoEpisodeRoomSession {
+  Stream<VideoDanmakuItem> get danmakuStream;
+  Stream<int> get watchingStream;
+  Future<void> sendDanmaku(VideoDanmakuItem item);
+  void dispose();
+}
+
+abstract interface class VideoEpisodeRoomGateway {
+  VideoEpisodeRoomSession connectEpisodeRoom(int episodeId);
+}

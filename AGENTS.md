@@ -1,0 +1,14 @@
+# EYPA workspace conventions
+
+- Develop the shared application under `apps/eypa_flutter`. Keep views and view models in `lib/features`, immutable models and repository contracts in `lib/domain`, and backend implementations/mappers in `lib/data`. Compose dependencies and navigation in `lib/app`; views must not import backend implementations or the application container.
+- Use Flutter Material components, the existing EYPA logo and the current Twilight Lavender Material 3 design. Use system sans fonts and the label 视频. Video playback precedes title, episodes and introduction.
+- Native Kotlin, Swift and ArkTS code belongs to `android`, `ios` and `ohos` hosts respectively. Dart platform capability interfaces belong to `lib/platform`. Do not scatter operating-system checks through views.
+- Legacy Android source is preserved by Git tag `archive/android-native-v0.6.1011B`; the user authorized removing the obsolete working-tree copy. Do not reintroduce a parallel Java client or depend on legacy source. Current design and platform documentation live in `docs`.
+- NEXT routes, DTO fields, cookie formats, cursor pagination and STOMP framing belong in `lib/data/next`. Use the verified Spring Boot/Nuxt website contracts; do not reintroduce legacy adapters or speculative endpoints.
+- Honor `tools/toolchains.json`, `pubspec.lock` and the root `oh-package-lock.json5`. Entry lockfiles contain SDK/cache-relative generated HAR paths and stay local. Validate SDK or plugin changes on each affected host. Do not silently upgrade to the latest plugin branch.
+- Keep account credentials and media cookies out of URLs, logs, cache keys, screenshots and Git. Server-issued signed media/download URLs may exist only inside short-lived transport grants, never presentation/share/cache identities. Production login must use platform secure storage and fail closed if it is unavailable.
+- Media authorization is centralized. Preserve server permissions, quotas and one-use download semantics. Keep bounded buffers and request coalescing. Never bypass TLS validation or automatically follow credential-bearing redirects.
+- Keep development application identifiers separate from production. Android production is `com.eypa.app` and requires the existing external release keystore; never fall back to debug signing for a production release.
+- Required shared checks: formatter, `flutter analyze`, `flutter test`. Run Android Lint/build for native changes. Report HarmonyOS compilation and device verification separately. Performance claims require release measurements on devices.
+- Public API smoke checks are opt-in and must not send private messages, alter favorites, consume downloads or log in with fabricated production accounts.
+- Version rule: year minus 2020, MMDD, optional A/B suffix; versionCode increments independently. Release notes begin `version_code: N`, a blank line, then plain changelog lines. B already means Beta.

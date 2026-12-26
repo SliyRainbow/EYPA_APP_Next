@@ -1,0 +1,422 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import '../../app/app_settings.dart';
+import '../../core/media/media_image_cache.dart';
+import '../../design_system/components/shimmer_skeleton.dart';
+import '../../design_system/components/state_panel.dart';
+import '../resources/resource_body.dart';
+import 'literature_chapter_tile.dart';
+import 'literature_reader_view_model.dart';
+
+class LiteratureReaderScreen extends StatefulWidget {
+  const LiteratureReaderScreen({
+    super.key,
+    required this.model,
+    required this.images,
+    this.settings,
+  });
+
+  final LiteratureReaderViewModel model;
+  final MediaImageCache images;
+  final AppSettings? settings;
+
+  @override
+  State<LiteratureReaderScreen> createState() => _LiteratureReaderScreenState();
+}
+
+class _LiteratureReaderScreenState extends State<LiteratureReaderScreen> {
+  final _scroll = ScrollController();
+  late final AppSettings _localSettings = AppSettings();
+
+  AppSettings get _settings => widget.settings ?? _localSettings;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(widget.model.load());
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    if (widget.settings == null) {
+      _localSettings.dispose();
+    }
+    widget.model.dispose();
+    super.dispose();
+  }
+
+  void _open(int id) {
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    unawaited(widget.model.load(id));
+  }
+
+  ({Color paper, Color bar, Color ink, Color muted}) _palette(
+    BuildContext context,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    return switch (_settings.readerPaper) {
+      ReaderPaperPreset.followTheme => (
+        paper: scheme.surface,
+        bar: scheme.surfaceContainerLow,
+        ink: scheme.onSurface,
+        muted: scheme.onSurfaceVariant,
+      ),
+      ReaderPaperPreset.warmPaper => (
+        paper: const Color(0xFFFBF5E6),
+        bar: const Color(0xFFF2E8D2),
+        ink: const Color(0xFF2D2318),
+        muted: const Color(0xFF6E5D4A),
+      ),
+      ReaderPaperPreset.eyeGreen => (
+        paper: const Color(0xFFE3EFE6),
+        bar: const Color(0xFFD5E6D9),
+        ink: const Color(0xFF1C2C21),
+        muted: const Color(0xFF4C6353),
+      ),
+    };
+  }
+
+  Future<void> _showReaderSettings() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (context) => ListenableBuilder(
+        listenable: _settings,
+        builder: (context, _) {
+          final theme = Theme.of(context);
+          final scheme = theme.colorScheme;
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('阅读排版设置', style: theme.textTheme.titleMedium),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    const Text('字号'),
+                    const SizedBox(width: 12),
+                    IconButton.filledTonal(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: '减小字号',
+                      onPressed: _settings.readerFontSize <= 14
+                          ? null
+                          : () => _settings.setReaderFontSize(
+                              _settings.readerFontSize - 1,
+                            ),
+                      icon: const Icon(Icons.remove, size: 18),
+                    ),
+                    Expanded(
+                      child: Center(
+                        child: Text(
+                          '${_settings.readerFontSize.round()} px',
+                          style: theme.textTheme.titleSmall,
+                        ),
+                      ),
+                    ),
+                    IconButton.filledTonal(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: '增大字号',
+                      onPressed: _settings.readerFontSize >= 24
+                          ? null
+                          : () => _settings.setReaderFontSize(
+                              _settings.readerFontSize + 1,
+                            ),
+                      icon: const Icon(Icons.add, size: 18),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Text('行距', style: theme.textTheme.labelLarge),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final entry in const [
+                      (label: '紧凑', value: 1.55),
+                      (label: '舒适', value: 1.75),
+                      (label: '宽松', value: 2.0),
+                    ])
+                      ChoiceChip(
+                        label: Text(entry.label),
+                        selected:
+                            (_settings.readerLineHeight - entry.value).abs() <
+                            0.08,
+                        onSelected: (_) =>
+                            _settings.setReaderLineHeight(entry.value),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Text('纸张背景', style: theme.textTheme.labelLarge),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final preset in ReaderPaperPreset.values)
+                      ChoiceChip(
+                        avatar: CircleAvatar(
+                          radius: 8,
+                          backgroundColor: switch (preset) {
+                            ReaderPaperPreset.followTheme => scheme.surface,
+                            ReaderPaperPreset.warmPaper => const Color(
+                              0xFFFBF5E6,
+                            ),
+                            ReaderPaperPreset.eyeGreen => const Color(
+                              0xFFE3EFE6,
+                            ),
+                          },
+                        ),
+                        label: Text(preset.label),
+                        selected: _settings.readerPaper == preset,
+                        onSelected: (_) => _settings.setReaderPaper(preset),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _contents() async {
+    final model = widget.model;
+    final chapters = model.book.literature?.chapters;
+    if (model.identityInvalid || chapters == null || chapters.isEmpty) return;
+    final selected = await showModalBottomSheet<int>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => SizedBox(
+        height: MediaQuery.sizeOf(context).height * .7,
+        child: ListenableBuilder(
+          listenable: model,
+          builder: (context, _) => Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '目录',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '关闭',
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: model.identityInvalid
+                    ? const StatePanel(message: '登录状态已改变，请返回作品后重新打开章节')
+                    : ListView.builder(
+                        itemCount: chapters.length,
+                        itemBuilder: (context, index) => LiteratureChapterTile(
+                          chapter: chapters[index],
+                          number: index + 1,
+                          selected: chapters[index].id == model.chapterId,
+                          onTap: () =>
+                              Navigator.pop(context, chapters[index].id),
+                        ),
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (mounted && selected != null && !model.identityInvalid) _open(selected);
+  }
+
+  Widget _content(({Color paper, Color bar, Color ink, Color muted}) palette) {
+    final model = widget.model, chapter = model.chapter;
+    if (model.loading) {
+      return const Padding(
+        padding: EdgeInsets.all(24),
+        child: ShimmerSweep(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SkeletonBlock(width: 140, height: 14),
+              SizedBox(height: 16),
+              SkeletonBlock(width: 240, height: 24),
+              SizedBox(height: 24),
+              SkeletonBlock(height: 16),
+              SizedBox(height: 12),
+              SkeletonBlock(height: 16),
+              SizedBox(height: 12),
+              SkeletonBlock(width: 260, height: 16),
+            ],
+          ),
+        ),
+      );
+    }
+    if (model.error != null) {
+      return SingleChildScrollView(
+        child: StatePanel(
+          message: model.error!,
+          icon: Icons.menu_book_outlined,
+          action: model.identityInvalid ? null : () => _open(model.chapterId),
+        ),
+      );
+    }
+    if (chapter == null) return const StatePanel(message: '暂无章节正文');
+    final entries = model.book.literature?.chapters;
+    final index = entries?.indexWhere((entry) => entry.id == chapter.id) ?? -1;
+    final bodyStyle = Theme.of(context).textTheme.bodyLarge?.copyWith(
+      fontSize: _settings.readerFontSize,
+      height: _settings.readerLineHeight,
+      color: palette.ink,
+    );
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 840),
+        child: SelectionArea(
+          child: CustomScrollView(
+            controller: _scroll,
+            slivers: [
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (index >= 0)
+                        Text(
+                          '第 ${index + 1} / ${entries!.length} 章',
+                          style: Theme.of(
+                            context,
+                          ).textTheme.bodySmall?.copyWith(color: palette.muted),
+                        ),
+                      const SizedBox(height: 8),
+                      Text(
+                        chapter.title,
+                        key: const ValueKey('literature-chapter-title'),
+                        style: Theme.of(
+                          context,
+                        ).textTheme.headlineSmall?.copyWith(color: palette.ink),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        '${chapter.wordCount} 字',
+                        style: Theme.of(
+                          context,
+                        ).textTheme.bodySmall?.copyWith(color: palette.muted),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (chapter.body.trim().isEmpty)
+                const SliverToBoxAdapter(child: StatePanel(message: '本章暂无正文'))
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  sliver: ResourceBody(
+                    key: ValueKey(
+                      '${chapter.id}-${_settings.readerFontSize}-${_settings.readerLineHeight}-${_settings.readerPaper.name}',
+                    ),
+                    content: chapter.body,
+                    images: widget.images,
+                    asSliver: true,
+                    textStyle: bodyStyle,
+                  ),
+                ),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    chapter.nextId == null ? '已读到最后一章' : '本章完',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodySmall?.copyWith(color: palette.muted),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([widget.model, _settings]),
+    builder: (context, _) {
+      final model = widget.model, chapter = model.chapter;
+      final palette = _palette(context);
+      return Scaffold(
+        backgroundColor: palette.paper,
+        appBar: AppBar(
+          backgroundColor: palette.bar,
+          foregroundColor: palette.ink,
+          title: Text(
+            model.identityInvalid ? '文学' : model.book.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          actions: [
+            IconButton(
+              tooltip: '阅读设置',
+              onPressed: _showReaderSettings,
+              icon: const Icon(Icons.tune_rounded),
+            ),
+          ],
+        ),
+        body: SafeArea(top: false, child: _content(palette)),
+        bottomNavigationBar: ColoredBox(
+          color: palette.bar,
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextButton(
+                      style: TextButton.styleFrom(foregroundColor: palette.ink),
+                      onPressed: !model.loading && chapter?.previousId != null
+                          ? () => _open(chapter!.previousId!)
+                          : null,
+                      child: const Text('上一章'),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: '目录',
+                    color: palette.ink,
+                    onPressed: model.identityInvalid ? null : _contents,
+                    icon: const Icon(Icons.format_list_bulleted),
+                  ),
+                  Expanded(
+                    child: TextButton(
+                      style: TextButton.styleFrom(foregroundColor: palette.ink),
+                      onPressed: !model.loading && chapter?.nextId != null
+                          ? () => _open(chapter!.nextId!)
+                          : null,
+                      child: const Text('下一章'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}

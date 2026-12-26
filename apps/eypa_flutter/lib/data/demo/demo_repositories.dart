@@ -1,0 +1,962 @@
+import 'package:eypa/core/network/api_client.dart';
+import 'package:eypa/domain/models/resource.dart';
+import 'package:eypa/domain/models/content_section.dart';
+import 'package:eypa/domain/models/community_post.dart';
+import 'package:eypa/domain/models/comment.dart';
+import 'package:eypa/domain/models/commerce.dart';
+import 'package:eypa/domain/models/download_request.dart';
+import 'package:eypa/domain/models/message_content.dart';
+import 'package:eypa/domain/models/message_summary.dart';
+import 'package:eypa/domain/models/user_center.dart';
+import 'package:eypa/domain/models/user_profile.dart';
+import 'package:eypa/domain/models/page_slice.dart';
+import 'package:eypa/domain/repositories/resource_repository.dart';
+import 'package:eypa/domain/repositories/community_repository.dart';
+import 'package:eypa/domain/repositories/comment_repository.dart';
+import 'package:eypa/domain/repositories/message_repository.dart';
+import 'package:eypa/domain/repositories/profile_repository.dart';
+import 'package:eypa/domain/repositories/account_repository.dart';
+import 'package:eypa/domain/repositories/commerce_repository.dart';
+import 'package:eypa/domain/repositories/user_center_repository.dart';
+
+/// Explicit offline fixtures. Mutations never pretend to succeed.
+Never _offline() => throw const ApiException('离线演示不执行账号操作');
+
+class DemoApiClient extends ApiClient {
+  @override
+  Future<dynamic> get(String path, [Map<String, String>? query]) async =>
+      _offline();
+  @override
+  Future<dynamic> post(String path, JsonMap body) async => _offline();
+}
+
+class DemoAccountRepository implements AccountRepository {
+  @override
+  Future<AuthenticatedUser> authorize() async => _offline();
+  @override
+  Future<UserProfile> restore(String credential) async => _offline();
+  @override
+  Future<void> openWebPage(AccountWebPage page) async => _offline();
+  @override
+  void cancelAuthorization() {}
+}
+
+class DemoResourceRepository implements ResourceRepository {
+  static final resources = <Resource>[
+    Resource(
+      id: 1,
+      title: '小马驹和朋友：梦游之行',
+      cover: 'asset:assets/demo/journey.webp',
+      author: 'EYPA 社区',
+      authorId: 1,
+      avatar: 'asset:assets/demo/avatar.webp',
+      kind: ResourceKind.video,
+      views: 2840,
+      likes: 128,
+      durationMs: 245000,
+      tags: const ['动画', '同人短片'],
+      recommendReason: '近期热门精选',
+      episodes: [
+        Episode('第一集', 'demo:journey-1', id: 101, durationMs: 125000),
+        Episode('第二集', 'demo:journey-2', id: 102, durationMs: 120000),
+      ],
+      attachments: const [
+        DownloadRequest(
+          source: 'demo:journey-1',
+          name: '第一集.mp4',
+          byteSize: 28 * 1024 * 1024,
+          groupLabel: '视频分集',
+        ),
+        DownloadRequest(
+          source: 'demo:journey-2',
+          name: '第二集.mp4',
+          byteSize: 26 * 1024 * 1024,
+          groupLabel: '视频分集',
+        ),
+      ],
+      body: '<p>在 EYPA 浏览和收藏你喜欢的作品。视频与分集位于页面上方，向下查看资源介绍和评论。</p>',
+    ),
+    Resource(
+      id: 2,
+      title: 'Snowdrop · 雪花莲',
+      cover: 'asset:assets/demo/snowdrop.webp',
+      author: 'EYPA 社区',
+      authorId: 1,
+      avatar: 'asset:assets/demo/avatar.webp',
+      kind: ResourceKind.video,
+      views: 1860,
+      likes: 215,
+      durationMs: 882000,
+      tags: const ['经典', '催泪'],
+      episodes: [Episode('正片', 'demo:snowdrop', durationMs: 882000)],
+      body: '<p>这是离线界面演示，安装客户端后可以浏览网站的真实资源。</p>',
+    ),
+    Resource(
+      id: 3,
+      title: 'Winter Wrap Up',
+      cover: 'asset:assets/demo/winter.webp',
+      author: 'EYPA 社区',
+      authorId: 1,
+      avatar: 'asset:assets/demo/avatar.webp',
+      kind: ResourceKind.music,
+      views: 982,
+      likes: 64,
+      durationMs: 198000,
+      tags: const ['清扫冬日', '合唱'],
+      music: const MusicInfo(
+        albumTitle: '小马谷季节精选',
+        albumArtist: 'Ponyville Choir',
+        durationMs: 198000,
+      ),
+      episodes: [
+        Episode(
+          'Winter Wrap Up',
+          'demo:winter',
+          durationMs: 198000,
+          artist: 'Ponyville Choir',
+          trackNumber: 1,
+        ),
+      ],
+    ),
+    Resource(
+      id: 4,
+      title: '社区画集',
+      cover: 'asset:assets/demo/gallery.webp',
+      author: 'EYPA 社区',
+      authorId: 1,
+      avatar: 'asset:assets/demo/avatar.webp',
+      kind: ResourceKind.gallery,
+      views: 746,
+      likes: 53,
+      imageCount: 2,
+      tags: const ['插画', '风景'],
+      gallery: [
+        'asset:assets/demo/gallery.webp',
+        'asset:assets/demo/wonderbolt.webp',
+      ],
+      attachments: const [
+        DownloadRequest(
+          source: 'asset:assets/demo/gallery.webp',
+          name: '社区画集-P1.webp',
+          byteSize: 2 * 1024 * 1024,
+          groupLabel: '图集原图',
+        ),
+        DownloadRequest(
+          source: 'asset:assets/demo/wonderbolt.webp',
+          name: '社区画集-P2.webp',
+          byteSize: 3 * 1024 * 1024,
+          groupLabel: '图集原图',
+        ),
+      ],
+    ),
+    Resource(
+      id: 5,
+      title: '漫画阅读',
+      cover: 'asset:assets/demo/comic.webp',
+      author: 'EYPA 社区',
+      authorId: 1,
+      avatar: 'asset:assets/demo/avatar.webp',
+      kind: ResourceKind.gallery,
+      views: 531,
+      likes: 37,
+      imageCount: 1,
+      tags: const ['条漫'],
+    ),
+    Resource(
+      id: 6,
+      title: 'Portals',
+      cover: 'asset:assets/demo/portals.webp',
+      author: 'EYPA 社区',
+      authorId: 1,
+      avatar: 'asset:assets/demo/avatar.webp',
+      kind: ResourceKind.game,
+      views: 1248,
+      likes: 89,
+      tags: const ['解谜', '独立游戏'],
+      game: GameInfo(
+        developer: 'EYPA Game Lab',
+        engine: 'Godot',
+        platforms: const [GamePlatform.windows, GamePlatform.android],
+      ),
+    ),
+  ];
+
+  @override
+  // Offline previews retain their authored order for reproducible UI checks.
+  Future<PageSlice<Resource>> recommendations(int page, {required int seed}) =>
+      this.page(page);
+
+  @override
+  Future<PageSlice<Resource>> latestFeed(int page) => this.page(page);
+
+  @override
+  Future<PageSlice<Resource>> followingFeed(int page) async =>
+      PageSlice(page == 1 ? resources.take(3) : const [], false);
+
+  @override
+  Future<PageSlice<Resource>> page(
+    int page, {
+    String? query,
+    int? category,
+  }) async => PageSlice(
+    page > 1
+        ? const []
+        : resources.where(
+            (v) =>
+                (query == null ||
+                    v.title.toLowerCase().contains(query.toLowerCase())) &&
+                (category == null || v.kind.index == category),
+          ),
+    false,
+  );
+
+  @override
+  Future<PageSlice<Resource>> categoryFeed(
+    int page, {
+    required int category,
+    String? taxonomyKey,
+  }) => this.page(page, category: category);
+
+  @override
+  Future<List<TaxonomyTerm>> taxonomyTerms({ResourceKind? kind}) async =>
+      const [];
+
+  @override
+  Future<List<String>> searchSuggestions(String query) async => const [];
+
+  @override
+  Future<SearchOverview?> searchOverview(String query) async => null;
+
+  @override
+  Future<PageSlice<Resource>> searchAll(
+    int page, {
+    required String query,
+    int? category,
+    String? tag,
+  }) => this.page(page, query: query, category: category);
+
+  @override
+  Future<Resource> detail(int id) async =>
+      resources.firstWhere((v) => v.id == id);
+  @override
+  Future<List<Resource>> related(Resource resource) async => List.unmodifiable(
+    resources
+        .where((item) => item.id != resource.id && item.kind == resource.kind)
+        .take(6),
+  );
+  @override
+  Future<List<ContentSection>> sections() async => [
+    const ContentSection(null, '推荐'),
+    for (final kind in ResourceKind.values)
+      ContentSection(kind.index, kind.label),
+  ];
+  @override
+  Future<PageSlice<Resource>> favorites(int page) async => PageSlice([], false);
+  @override
+  Future<CollectionVisibility> defaultCollectionVisibility() async =>
+      CollectionVisibility.publicCollection;
+  @override
+  Future<CollectionVisibility> setDefaultCollectionVisibility(
+    CollectionVisibility visibility,
+  ) async => _offline();
+  @override
+  Future<PageSlice<Resource>> authorPosts(int authorId, int page) async =>
+      PageSlice(
+        page == 1 ? resources.where((v) => v.authorId == authorId) : const [],
+        false,
+      );
+  @override
+  Future<bool> setFavorite(int id, bool active) async => _offline();
+  @override
+  Future<LikeState> setLike(int id, bool active) async => _offline();
+  @override
+  Future<RevealedGameLink> revealGameLink(int linkId) async => _offline();
+  @override
+  Future<String> fetchLyricsText(String source) async => '';
+  @override
+  Future<List<VideoDanmakuItem>> fetchEpisodeDanmaku(
+    int episodeId, {
+    int? fromMs,
+    int? toMs,
+  }) async => const [
+    VideoDanmakuItem(text: '友谊就是魔法！', timeSeconds: 3.0),
+    VideoDanmakuItem(
+      text: '前排围观经典同人短片',
+      timeSeconds: 10.5,
+      colorHex: '#FFD54F',
+    ),
+  ];
+  @override
+  Future<int> fetchEpisodeWatching(int episodeId) async => 1;
+  @override
+  void clear() {}
+}
+
+class DemoCommunityRepository implements CommunityRepository {
+  static const demoBoards = [
+    ForumBoard(
+      id: 1,
+      slug: 'chat',
+      name: '交流讨论',
+      description: '日常作品交流与感想分享',
+      topicCount: 24,
+      replyCount: 168,
+    ),
+    ForumBoard(
+      id: 2,
+      slug: 'resources',
+      name: '资源交流',
+      description: '同人资源整理与互助',
+      topicCount: 15,
+      replyCount: 92,
+    ),
+  ];
+
+  static const posts = [
+    CommunityPost(
+      id: 1,
+      title: '最近看了哪些喜欢的作品？',
+      author: 'EYPA 社区',
+      avatar: 'asset:assets/demo/avatar.webp',
+      body: '<p>分享作品，也分享你的观看感受。</p>',
+      plate: '交流讨论',
+      boardSlug: 'chat',
+      date: '演示内容',
+      replies: 12,
+      views: 156,
+    ),
+    CommunityPost(
+      id: 2,
+      title: '资源整理与分享',
+      author: 'EYPA 社区',
+      avatar: 'asset:assets/demo/avatar.webp',
+      body: '<p>一起让好作品更容易被找到。</p>',
+      plate: '资源交流',
+      boardSlug: 'resources',
+      date: '演示内容',
+      replies: 8,
+      views: 98,
+    ),
+  ];
+
+  @override
+  Future<List<ForumBoard>> boards() async => demoBoards;
+
+  @override
+  Future<List<ForumHighlight>> highlights() async => const [
+    ForumHighlight(
+      topicId: 1,
+      title: '马国记忆社区同人创作征集开启',
+      coverImage: 'asset:assets/demo/wonderbolt.webp',
+      boardName: '交流讨论',
+      recommendation: '欢迎在社区分享近期印象最深的同人动画与音乐',
+    ),
+  ];
+
+  @override
+  Future<List<ForumSubject>> subjects({String query = ''}) async => const [
+    ForumSubject(id: 1, name: '作品安利', postCount: 18, pinned: true),
+    ForumSubject(id: 2, name: '同人创作', postCount: 12),
+  ];
+
+  @override
+  Future<ForumBoardFollowState> setBoardFollowing(
+    String slug,
+    bool follow,
+  ) async => _offline();
+
+  @override
+  Future<PageSlice<CommunityPost>> page(
+    int page, {
+    CommunityFeed feed = CommunityFeed.latest,
+    CommunitySort? sort,
+    String? boardSlug,
+    int? subjectId,
+  }) async => PageSlice(
+    page == 1
+        ? posts.where(
+            (item) =>
+                boardSlug == null ||
+                boardSlug.isEmpty ||
+                item.boardSlug == boardSlug,
+          )
+        : const [],
+    false,
+  );
+
+  @override
+  Future<PageSlice<CommunityPost>> searchTopics(int page, String query) async =>
+      PageSlice(
+        page == 1
+            ? posts.where(
+                (item) =>
+                    item.title.toLowerCase().contains(query.toLowerCase()),
+              )
+            : const [],
+        false,
+      );
+
+  @override
+  Future<PageSlice<CommunityPost>> favoriteTopics(int page) async =>
+      PageSlice(const [], false);
+
+  @override
+  Future<CommunityPost> detail(int id) async =>
+      posts.firstWhere((v) => v.id == id, orElse: () => posts.first);
+  @override
+  Future<List<ForumHighlightReply>> highlightedReplies(int topicId) async =>
+      const [];
+  @override
+  Future<List<CommunityPost>> relatedTopics(int topicId) async =>
+      posts.where((p) => p.id != topicId).toList(growable: false);
+  @override
+  Future<CommunityScore> vote(int id, {required bool positive}) async =>
+      _offline();
+  @override
+  Future<CommunityFavoriteState> setTopicFavorite(int id, bool active) async =>
+      _offline();
+  @override
+  Future<CommunityPost> createTopic(CreateForumTopic draft) async => _offline();
+  @override
+  Future<CommunityPost> updateTopic(int id, UpdateForumTopic patch) async =>
+      _offline();
+  @override
+  Future<void> deleteTopic(int id) async => _offline();
+  @override
+  Future<ForumPoll> votePoll(int topicId, List<int> optionIds) async =>
+      _offline();
+  @override
+  Future<void> acceptReply(int topicId, int replyId) async => _offline();
+}
+
+class DemoMessageRepository implements MessageRepository {
+  @override
+  Future<PageSlice<MessageSummary>> page(
+    int page, {
+    required bool private,
+    MessageFolder folder = MessageFolder.unread,
+  }) async => PageSlice([], false);
+  @override
+  Future<PageSlice<ChatMessage>> conversation(int userId, int page) async =>
+      PageSlice([], false);
+  @override
+  Future<ChatMessage> send(int userId, String content) async => _offline();
+  @override
+  Future<void> markRead({
+    String? id,
+    MessageFolder folder = MessageFolder.unread,
+  }) async => _offline();
+}
+
+class DemoCommentRepository implements CommentRepository, CommentCapabilities {
+  @override
+  bool get canEdit => true;
+  @override
+  bool get canDelete => true;
+  @override
+  bool get canPin => false;
+  @override
+  bool get canFilterByAuthor => false;
+  @override
+  List<SmileyCategory> get smileyCategories => const [];
+
+  @override
+  Future<PageSlice<Comment>> page(
+    int id,
+    int page, {
+    CommentSort sort = CommentSort.recent,
+    bool authorOnly = false,
+  }) async => PageSlice([], false);
+
+  @override
+  Future<PageSlice<Comment>> childReplies(
+    int postId,
+    int parentId,
+    int page,
+  ) async => PageSlice([], false);
+
+  @override
+  Future<Comment> submit(
+    int postId,
+    String content, {
+    int parentId = 0,
+  }) async => _offline();
+  @override
+  Future<Comment> edit(int commentId, String content) async => _offline();
+  @override
+  Future<void> delete(int commentId) async => _offline();
+  @override
+  Future<LikeState> toggleLike(int commentId) async => _offline();
+  @override
+  Future<bool> toggleSticky(int commentId) async => _offline();
+}
+
+class DemoProfileRepository implements ProfileRepository {
+  @override
+  Future<UserProfile> get(int id) async => const UserProfile(
+    1,
+    'EYPA 社区',
+    'asset:assets/demo/avatar.webp',
+    'asset:assets/demo/profile.webp',
+    '发现、收藏与分享喜欢的内容。',
+    posts: 6,
+    level: 3,
+    points: '120',
+  );
+
+  @override
+  Future<UserProfile> getMyProfile() => get(1);
+
+  @override
+  Future<UserProfile> updateMyProfile(UserProfilePatch patch) async =>
+      _offline();
+
+  @override
+  Future<String> uploadProfileImage(UploadableImage image) async => _offline();
+
+  @override
+  Future<PageSlice<UserProfile>> searchUsers(int page, String query) async =>
+      PageSlice(const [], false);
+
+  @override
+  Future<bool> setFollowing(int id, bool active) async => _offline();
+  @override
+  Future<PageSlice<UserProfile>> relations(
+    int id,
+    int page,
+    UserRelation relation,
+  ) async => PageSlice([], false);
+  @override
+  Future<void> report(
+    int id, {
+    required String reason,
+    required String description,
+  }) async => _offline();
+  @override
+  Future<void> reportTarget(
+    ReportTargetKind kind,
+    int targetId, {
+    required String reason,
+    required String description,
+  }) async => _offline();
+  @override
+  Future<UserPrivacySettings> getPrivacySettings() async =>
+      const UserPrivacySettings();
+  @override
+  Future<UserPrivacySettings> updatePrivacySettings(
+    UserPrivacySettings settings,
+  ) async => _offline();
+  @override
+  Future<List<BlockedUser>> blockedUsers() async => const [];
+  @override
+  Future<bool> isBlocked(int targetUserId) async => false;
+  @override
+  Future<void> setBlocked(int targetUserId, bool blocked) async => _offline();
+}
+
+class DemoUserCenterRepository implements UserCenterRepository {
+  @override
+  Future<UserGrowthSummary> growthSummary() async => UserGrowthSummary(
+    currentLevel: 3,
+    currentExp: 360,
+    nextLevelExp: 600,
+    expToNextLevel: 240,
+    calendar: SignInCalendar(
+      year: 2026,
+      month: 12,
+      daysInMonth: 31,
+      todayDay: 13,
+      signedToday: false,
+      continueDays: 4,
+      nextRewardPoints: 10,
+      nextRewardExp: 15,
+      signedDays: const [9, 10, 11, 12],
+    ),
+    dailyTasks: const [
+      GrowthTask(
+        name: '每日签到',
+        description: '完成一次签到获得积分与经验',
+        rewardExp: 15,
+        rewardPoints: 10,
+        doneCount: 0,
+        totalCount: 1,
+        finished: false,
+      ),
+    ],
+  );
+
+  @override
+  Future<SignInReward> signIn() async => _offline();
+
+  @override
+  Future<PageSlice<WalletRecord>> walletRecords(
+    int page, {
+    required WalletRecordType type,
+  }) async => PageSlice(
+    page == 1 && type == WalletRecordType.points
+        ? const [
+            WalletRecord(
+              id: 'ENTRY:1',
+              type: WalletRecordType.points,
+              amountText: '+10',
+              isPositive: true,
+              description: '每日签到奖励',
+              subtitle: '结余 120 积分',
+              createdAt: '2026-12-13 08:30',
+            ),
+          ]
+        : const [],
+    false,
+  );
+
+  @override
+  Future<PageSlice<ViewHistoryItem>> history(int page) async =>
+      PageSlice(const [], false);
+
+  @override
+  Future<void> recordHistory(int articleId) async {}
+
+  @override
+  Future<void> removeHistoryItem(int articleId) async => _offline();
+
+  @override
+  Future<void> clearHistory() async => _offline();
+
+  @override
+  Future<List<DocCategory>> documentCategories() async => const [
+    DocCategory(
+      id: 1,
+      slug: 'guide',
+      title: '使用指南',
+      description: '马国记忆社区说明与开放接口文档。',
+    ),
+  ];
+
+  @override
+  Future<PageSlice<DocSummary>> documents(
+    int page, {
+    int? categoryId,
+    String? keyword,
+  }) async => PageSlice(
+    page == 1
+        ? const [
+            DocSummary(
+              id: 1,
+              categoryId: 1,
+              categoryTitle: '使用指南',
+              slug: 'welcome',
+              title: '欢迎来到马国记忆',
+              summary: '离线演示文档概览。',
+              updatedAt: '2026-12-13',
+            ),
+          ]
+        : const [],
+    false,
+  );
+
+  @override
+  Future<DocDetail> documentDetail(String slug) async => const DocDetail(
+    id: 1,
+    categoryTitle: '使用指南',
+    slug: 'welcome',
+    title: '欢迎来到马国记忆',
+    summary: '离线演示文档概览。',
+    bodyHtml: '<p>安装连接线上环境后可查阅全部站点指南与开放接口文档。</p>',
+    updatedAt: '2026-12-13',
+  );
+
+  @override
+  Future<AccessPassOverview> passOverview() async => AccessPassOverview(
+    plans: const [
+      AccessPassPlan(
+        id: 1,
+        name: '小马谷全年龄会员月卡',
+        description: '畅享高清媒体加速与会员专属内容',
+        rating: PassRating.teen,
+        durationDays: 30,
+        pricePoints: 300,
+        priceAmount: '6.00',
+        change: PassChangeKind.grant,
+      ),
+    ],
+  );
+
+  @override
+  Future<WalletPurchaseReceipt> purchasePass({
+    required int planId,
+    required WalletPaymentMethod method,
+    required String confirmedPrice,
+    required bool acceptShorterPass,
+    required bool ageAttested,
+  }) async => _offline();
+
+  @override
+  Future<PageSlice<DecorationItem>> decorationShop(
+    int page, {
+    DecorationKind? kind,
+  }) async => PageSlice(
+    page == 1
+        ? const [
+            DecorationItem(
+              id: 1,
+              kind: DecorationKind.userTitle,
+              name: '友谊学者',
+              description: '暮光图书馆纪念头衔',
+              titleText: '友谊学者',
+              colorHex: '#6750a4',
+              pricePoints: 200,
+            ),
+          ].where((item) => kind == null || item.kind == kind)
+        : const [],
+    false,
+  );
+
+  @override
+  Future<List<WardrobeItem>> myWardrobe() async => const [];
+
+  @override
+  Future<WalletPurchaseReceipt> purchaseDecoration({
+    required int itemId,
+    required WalletPaymentMethod method,
+    required String confirmedPrice,
+  }) async => _offline();
+
+  @override
+  Future<EquippedAppearance> equipDecoration(int itemId) async => _offline();
+
+  @override
+  Future<EquippedAppearance> unequipDecoration(DecorationKind kind) async =>
+      _offline();
+
+  @override
+  void clear() {}
+}
+
+class DemoCommerceRepository implements CommerceRepository {
+  static final demoProducts = <StorefrontProduct>[
+    StorefrontProduct(
+      id: 1,
+      categoryId: 1,
+      title: '小马谷纪念徽章套装',
+      subtitle: '马聚限定金属珐琅徽章',
+      descriptionHtml: '<p>精选锌合金烤漆工艺，背面配蝴蝶扣收纳背卡。</p>',
+      coverUrl: 'asset:assets/demo/wonderbolt.webp',
+      imageUrls: const ['asset:assets/demo/wonderbolt.webp'],
+      attributes: const [
+        ProductAttribute(name: '材质', value: '锌合金珐琅'),
+        ProductAttribute(name: '尺寸', value: '45mm'),
+      ],
+      merchantId: 1,
+      merchantName: 'EYPA 周边工坊',
+      minPriceAmount: '28.00',
+      minPricePoints: 280,
+      skuCount: 2,
+      skus: const [
+        ProductSku(
+          id: 11,
+          displayName: '暮光闪闪款',
+          priceAmount: '28.00',
+          pricePoints: 280,
+          stockQuantity: 20,
+          acceptsMoney: true,
+          acceptsPoints: true,
+        ),
+        ProductSku(
+          id: 12,
+          displayName: '云宝黛茜款',
+          priceAmount: '28.00',
+          pricePoints: 280,
+          stockQuantity: 15,
+          acceptsMoney: true,
+          acceptsPoints: true,
+        ),
+      ],
+    ),
+    StorefrontProduct(
+      id: 2,
+      categoryId: 2,
+      title: '坎特洛特同人画册精选',
+      subtitle: '全彩铜版纸精装纪念册',
+      descriptionHtml: '<p>收录社区历年精选插画作品与创作者访谈。</p>',
+      coverUrl: 'asset:assets/demo/gallery.webp',
+      imageUrls: const ['asset:assets/demo/gallery.webp'],
+      merchantId: 1,
+      merchantName: 'EYPA 周边工坊',
+      minPriceAmount: '68.00',
+      skuCount: 1,
+      skus: const [
+        ProductSku(
+          id: 21,
+          displayName: '精装典藏版',
+          priceAmount: '68.00',
+          stockQuantity: 10,
+          acceptsMoney: true,
+        ),
+      ],
+    ),
+  ];
+
+  static const demoCategories = <ProductCategory>[
+    ProductCategory(id: 1, slug: 'badges', displayName: '徽章谷子'),
+    ProductCategory(id: 2, slug: 'artbooks', displayName: '同人画册'),
+  ];
+
+  @override
+  Future<List<ProductCategory>> categories() async => demoCategories;
+
+  @override
+  Future<StorefrontDiscovery> discovery() async =>
+      StorefrontDiscovery(arrivals: demoProducts.take(2));
+
+  @override
+  Future<PageSlice<StorefrontProduct>> products(
+    int page, {
+    int? categoryId,
+    String? keyword,
+    StorefrontSort sort = StorefrontSort.latest,
+  }) async {
+    if (page > 1) return PageSlice(const [], false);
+    final q = keyword?.trim().toLowerCase() ?? '';
+    final filtered = demoProducts.where((p) {
+      if (categoryId != null && p.categoryId != categoryId) return false;
+      if (q.isNotEmpty &&
+          !p.title.toLowerCase().contains(q) &&
+          !p.subtitle.toLowerCase().contains(q)) {
+        return false;
+      }
+      return true;
+    }).toList();
+    return PageSlice(filtered, false);
+  }
+
+  @override
+  Future<List<String>> searchSuggestions(String keyword) async => const [];
+
+  @override
+  Future<StorefrontProduct> productDetail(int productId) async => demoProducts
+      .firstWhere((p) => p.id == productId, orElse: () => demoProducts.first);
+
+  @override
+  Future<StorefrontShop?> shopProfile(int merchantId) async =>
+      const StorefrontShop(
+        id: 1,
+        displayName: 'EYPA 周边工坊',
+        summary: '收录马聚纪念徽章、同人画册与定制周边',
+      );
+
+  @override
+  Future<ShopOffers?> shopOffers(int merchantId) async =>
+      ShopOffers(feeAmount: '8.00', freeOverAmount: '68.00');
+
+  @override
+  Future<ProductEvaluationSummary> evaluationSummary(int productId) async =>
+      const ProductEvaluationSummary(
+        total: 12,
+        averageScore: 4.9,
+        positive: 12,
+      );
+
+  @override
+  Future<List<ProductEvaluationItem>> topEvaluations(int productId) async => [
+    ProductEvaluationItem(
+      id: 1,
+      score: 5,
+      authorName: '云宝黛茜',
+      content: '做工非常精致，烤漆光泽度拉满！',
+      skuName: '暮光闪闪款',
+      createdAt: '2026-12-18',
+      replyContent: '感谢支持小马谷周边工坊！',
+    ),
+  ];
+
+  @override
+  Future<PageSlice<ProductEvaluationItem>> evaluations(
+    int productId,
+    int page,
+  ) async =>
+      PageSlice(page == 1 ? await topEvaluations(productId) : const [], false);
+
+  @override
+  Future<ShopContactTarget?> shopContact(
+    int merchantId, {
+    int? productId,
+  }) async => _offline();
+
+  @override
+  Future<PageSlice<StorefrontProduct>> favoriteProducts(int page) async =>
+      PageSlice(const [], false);
+
+  @override
+  Future<Set<int>> favoritedProductIds(List<int> productIds) async => const {};
+
+  @override
+  Future<bool> setProductFavorite(int productId, bool active) async =>
+      _offline();
+
+  @override
+  Future<List<CartItem>> cart() async => const [];
+
+  @override
+  Future<CartItem> addToCart({
+    required int skuId,
+    required int quantity,
+  }) async => _offline();
+
+  @override
+  Future<CartItem> updateCartQuantity(int itemId, int quantity) async =>
+      _offline();
+
+  @override
+  Future<void> removeCartItems(List<int> itemIds) async => _offline();
+
+  @override
+  Future<List<ShippingAddress>> addresses() async => const [];
+
+  @override
+  Future<ShippingAddress> saveAddress(
+    ShippingAddressDraft draft, {
+    int? addressId,
+  }) async => _offline();
+
+  @override
+  Future<ShippingAddress> markAddressDefault(int addressId) async => _offline();
+
+  @override
+  Future<void> deleteAddress(int addressId) async => _offline();
+
+  @override
+  Future<List<OrderQuote>> quoteOrders({
+    List<({int skuId, int quantity})>? items,
+    List<int>? cartItemIds,
+  }) async => _offline();
+
+  @override
+  Future<List<CheckoutReceipt>> checkout({
+    List<({int skuId, int quantity})>? items,
+    List<int>? cartItemIds,
+    int? addressId,
+    required List<OrderQuote> quotes,
+  }) async => _offline();
+
+  @override
+  Future<PageSlice<ShopOrder>> orders(int page, {OrderStatus? status}) async =>
+      PageSlice(const [], false);
+
+  @override
+  Future<ShopOrder> orderDetail(int orderId) async => _offline();
+
+  @override
+  Future<ShopOrder> payOrderWithWallet(
+    int orderId, {
+    required bool usePoints,
+  }) async => _offline();
+
+  @override
+  Future<ShopOrder> cancelOrder(int orderId) async => _offline();
+
+  @override
+  Future<ShopOrder> confirmReceipt(int orderId) async => _offline();
+
+  @override
+  void clear() {}
+}

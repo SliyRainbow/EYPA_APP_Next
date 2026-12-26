@@ -1,0 +1,589 @@
+import 'package:flutter/material.dart';
+import '../core/paging/paged_list_view_model.dart';
+import '../domain/models/commerce.dart';
+import '../domain/models/community_post.dart';
+import '../domain/models/download_request.dart';
+import '../domain/models/message_content.dart';
+import '../domain/models/message_summary.dart';
+import '../domain/models/resource.dart';
+import '../domain/models/user_center.dart';
+import '../domain/repositories/comment_repository.dart';
+import '../domain/repositories/profile_repository.dart';
+import '../features/auth/login_screen.dart';
+import '../features/auth/login_view_model.dart';
+import '../features/collections/collections_screen.dart';
+import '../features/collections/collections_view_model.dart';
+import '../features/comments/comments_sheet.dart';
+import '../features/comments/comments_view_model.dart';
+import '../features/community/community_detail_screen.dart';
+import '../features/community/community_detail_view_model.dart';
+import '../features/decorations/decorations_screen.dart';
+import '../features/docs/docs_screen.dart';
+import '../features/downloads/download_dialog.dart';
+import '../features/downloads/download_view_model.dart';
+import '../features/growth/growth_screen.dart';
+import '../features/history/history_screen.dart';
+import '../features/literature/literature_reader_screen.dart';
+import '../features/literature/literature_reader_view_model.dart';
+import '../features/mall/cart_checkout_screen.dart';
+import '../features/mall/orders_screen.dart';
+import '../features/mall/product_detail_screen.dart';
+import '../features/messaging/chat_screen.dart';
+import '../features/messaging/chat_view_model.dart';
+import '../features/messaging/notice_screen.dart';
+import '../features/messaging/notice_view_model.dart';
+import '../features/pass/access_pass_screen.dart';
+import '../features/profile/profile_screen.dart';
+import '../features/profile/profile_view_model.dart';
+import '../features/profile/relations_screen.dart';
+import '../features/profile/relations_view_model.dart';
+import '../features/resources/gallery_screen.dart';
+import '../features/resources/resource_detail_screen.dart';
+import '../features/resources/resource_detail_view_model.dart';
+import '../features/resources/resource_list_screen.dart';
+import '../features/settings/privacy_settings_screen.dart';
+import '../features/settings/settings_screen.dart';
+import '../features/wallet/wallet_screen.dart';
+import 'app_dependencies.dart';
+
+/// Compose each route once: rebuilding a route must not recreate its model or
+/// platform player. The screen owns and disposes the injected model.
+class AppRouter {
+  AppRouter(this.dependencies);
+  final AppDependencies dependencies;
+
+  Future<void> _push(BuildContext context, Widget page) =>
+      Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => page));
+
+  Future<void> login(BuildContext context) async {
+    if (dependencies.demo) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('离线演示不执行账号操作')));
+      return;
+    }
+    await _push(
+      context,
+      LoginScreen(model: LoginViewModel(dependencies.session)),
+    );
+  }
+
+  Future<bool> resource(BuildContext context, Resource summary) async {
+    final model = ResourceDetailViewModel(
+      dependencies.resources,
+      summary,
+      dependencies.session,
+      profiles: dependencies.profiles,
+      literature: dependencies.literature,
+      userCenter: dependencies.userCenter,
+      videoRoomGateway: dependencies.videoRooms,
+      initialDanmakuEnabled: dependencies.settings.defaultDanmakuEnabled,
+    );
+    final player = dependencies.createPlayer(
+      music: summary.kind == ResourceKind.music,
+    );
+    await _push(
+      context,
+      ResourceDetailScreen(
+        model: model,
+        sharing: dependencies.sharing,
+        mediaSession: dependencies.mediaSession,
+        backgroundMusic: dependencies.backgroundMusic,
+        images: dependencies.images,
+        player: player,
+        comments: CommentsViewModel(
+          dependencies.comments,
+          summary.id,
+          dependencies.session,
+          profiles: dependencies.profiles,
+        ),
+        onAuthor: (id) => profile(context, id),
+        onComments: (id) => comments(context, id),
+        onLogin: () => login(context),
+        onGallery: (sources, index) => gallery(context, sources, index),
+        onDownload: (file) => download(context, file),
+        onOpenResource: (item) => resource(context, item),
+        onOpenChapter: (id) {
+          if (model.disposed ||
+              model.loading ||
+              model.error != null ||
+              !(model.resource.literature?.chapters.any(
+                    (item) => item.id == id,
+                  ) ??
+                  false)) {
+            return;
+          }
+          chapter(context, model.resource, id);
+        },
+      ),
+    );
+    return model.changed;
+  }
+
+  Future<void> gallery(BuildContext context, List<String> sources, int index) =>
+      _push(
+        context,
+        GalleryScreen(
+          sources: sources,
+          images: dependencies.images,
+          initialIndex: index,
+          onSave: (source) => download(
+            context,
+            DownloadRequest(
+              source: source,
+              name: Uri.tryParse(source)?.pathSegments.lastOrNull ?? 'EYPA-图片',
+            ),
+          ),
+        ),
+      );
+
+  Future<void> chapter(BuildContext context, Resource book, int id) async {
+    final source = dependencies.literature;
+    if (source == null) return;
+    await _push(
+      context,
+      LiteratureReaderScreen(
+        model: LiteratureReaderViewModel(
+          source,
+          book,
+          id,
+          dependencies.session,
+        ),
+        images: dependencies.images,
+        settings: dependencies.settings,
+      ),
+    );
+  }
+
+  Future<void> comments(
+    BuildContext context,
+    int postId, {
+    bool forum = false,
+    bool canAcceptReplies = false,
+    Future<void> Function(int replyId)? onAcceptReply,
+  }) {
+    final model = CommentsViewModel(
+      forum ? dependencies.forumComments : dependencies.comments,
+      postId,
+      dependencies.session,
+      profiles: dependencies.profiles,
+      forum: forum,
+      canAcceptReplies: canAcceptReplies,
+      onAcceptReply: onAcceptReply,
+    );
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (_) => CommentsSheet(
+        model: model,
+        images: dependencies.images,
+        onLogin: () => login(context),
+      ),
+    );
+  }
+
+  Future<bool> community(
+    BuildContext context,
+    CommunityPost summary, {
+    void Function(int id, CommunityPost? updated)? onChanged,
+  }) async {
+    final owner = dependencies.session.generation;
+    final smileyCaps = dependencies.forumComments is CommentCapabilities
+        ? (dependencies.forumComments as CommentCapabilities).smileyCategories
+        : const <SmileyCategory>[];
+    final detailModel = CommunityDetailViewModel(
+      dependencies.community,
+      summary,
+      dependencies.session,
+      profiles: dependencies.profiles,
+      smileyCategories: List.from(smileyCaps),
+    );
+    await _push(
+      context,
+      CommunityDetailScreen(
+        model: detailModel,
+        images: dependencies.images,
+        onAuthor: (id) => profile(context, id),
+        onComments: () => comments(
+          context,
+          summary.id,
+          forum: true,
+          canAcceptReplies: detailModel.canAcceptReply,
+          onAcceptReply: detailModel.acceptReply,
+        ),
+        onLogin: () => login(context),
+        onOpenTopic: (topic) => community(context, topic, onChanged: onChanged),
+      ),
+    );
+    if (owner != dependencies.session.generation || !detailModel.changed) {
+      return false;
+    }
+    if (detailModel.deleted || detailModel.post != null) {
+      onChanged?.call(
+        summary.id,
+        detailModel.deleted ? null : detailModel.post,
+      );
+    }
+    return true;
+  }
+
+  Widget profileView(BuildContext context, {int? userId}) => ProfileScreen(
+    model: ProfileViewModel(
+      dependencies.profiles,
+      dependencies.session,
+      userId: userId,
+      userCenter: dependencies.userCenter,
+      imagePicker: userId == null ? dependencies.imagePicker : null,
+    ),
+    images: dependencies.images,
+    settings: userId == null ? dependencies.settings : null,
+    demo: dependencies.demo,
+    onLogin: () => login(context),
+    onSettings: () => settings(context),
+    onCollections: () => collections(context),
+    onHistory: userId == null ? () => history(context) : null,
+    onGrowth: userId == null ? () => growth(context) : null,
+    onDocs: userId == null ? () => docs(context) : null,
+    onPass: userId == null ? () => accessPass(context) : null,
+    onDecorations: userId == null ? () => decorations(context) : null,
+    onOrders: userId == null ? () => orders(context) : null,
+    onPrivacy: userId == null ? () => privacy(context) : null,
+    onWallet: userId == null ? (tab) => wallet(context, initialTab: tab) : null,
+    onPosts: (id, name) => authorPosts(context, id, name),
+    onRelation: (id, relation) => relations(context, id, relation),
+    onChat: (id, name, avatar) => chat(context, id, name, avatar: avatar),
+  );
+
+  Future<void> profile(BuildContext context, int userId) =>
+      _push(context, profileView(context, userId: userId));
+
+  Future<void> collections(BuildContext context) {
+    final model = CollectionsViewModel(
+      dependencies.resources,
+      dependencies.session,
+      community: dependencies.community,
+      commerce: dependencies.commerce,
+    );
+    return _push(
+      context,
+      CollectionsScreen(
+        model: model,
+        images: dependencies.images,
+        demo: dependencies.demo,
+        onLogin: () => login(context),
+        openResource: (item) async {
+          final changed = await resource(context, item);
+          if (changed && !model.disposed && model.isLoggedIn) {
+            await model.resources.refresh();
+          }
+        },
+        openTopic: (post) async {
+          final changed = await community(context, post);
+          if (changed && !model.disposed && model.isLoggedIn) {
+            await model.topics.refresh();
+          }
+        },
+        openProduct: (item) => product(context, item),
+      ),
+    );
+  }
+
+  Future<void> history(BuildContext context) => _push(
+    context,
+    HistoryScreen(
+      repository: dependencies.userCenter,
+      session: dependencies.session,
+      images: dependencies.images,
+      demo: dependencies.demo,
+      onLogin: () => login(context),
+      openResource: (item) => resource(context, item),
+    ),
+  );
+
+  Future<void> growth(BuildContext context) => _push(
+    context,
+    GrowthScreen(
+      repository: dependencies.userCenter,
+      session: dependencies.session,
+      demo: dependencies.demo,
+      onLogin: () => login(context),
+    ),
+  );
+
+  Future<void> wallet(
+    BuildContext context, {
+    WalletRecordType initialTab = WalletRecordType.points,
+  }) => _push(
+    context,
+    WalletScreen(
+      repository: dependencies.userCenter,
+      session: dependencies.session,
+      initialTab: initialTab,
+      demo: dependencies.demo,
+      onLogin: () => login(context),
+    ),
+  );
+
+  Future<void> docs(BuildContext context) => _push(
+    context,
+    DocsScreen(
+      repository: dependencies.userCenter,
+      images: dependencies.images,
+    ),
+  );
+
+  Future<void> authorPosts(BuildContext context, int id, String name) => _push(
+    context,
+    ResourceListScreen(
+      title: '$name的作品',
+      model: PagedListViewModel(
+        (page) => dependencies.resources.authorPosts(id, page),
+        (item) => item.id,
+      ),
+      images: dependencies.images,
+      onOpen: (item) => resource(context, item),
+    ),
+  );
+
+  Future<void> relations(
+    BuildContext context,
+    int userId,
+    UserRelation relation,
+  ) => _push(
+    context,
+    RelationsScreen(
+      model: RelationsViewModel(
+        dependencies.profiles,
+        userId,
+        relation,
+        dependencies.session,
+      ),
+      images: dependencies.images,
+      onProfile: (id) => profile(context, id),
+    ),
+  );
+
+  Future<void> chat(
+    BuildContext context,
+    int userId,
+    String name, {
+    String avatar = '',
+  }) => _push(
+    context,
+    ChatScreen(
+      model: ChatViewModel(
+        dependencies.messages,
+        userId,
+        dependencies.session,
+        profiles: dependencies.profiles,
+        avatar: avatar,
+      ),
+      title: name,
+      images: dependencies.images,
+    ),
+  );
+
+  Future<void> notice(BuildContext context, MessageSummary message) {
+    VoidCallback? openTarget;
+    final targetId = message.targetId;
+    if (targetId != null && targetId > 0) {
+      openTarget = switch (message.targetKind) {
+        NotificationTargetKind.article => () => resource(
+          context,
+          Resource(
+            id: targetId,
+            title: message.title,
+            cover: '',
+            author: '',
+            authorId: 0,
+            avatar: '',
+            kind: ResourceKind.article,
+          ),
+        ),
+        NotificationTargetKind.topic => () => community(
+          context,
+          CommunityPost(
+            id: targetId,
+            title: message.title,
+            author: '',
+            avatar: '',
+            body: '',
+            plate: '',
+            date: '',
+          ),
+        ),
+        NotificationTargetKind.order => () => orderDetail(context, targetId),
+        NotificationTargetKind.none => null,
+      };
+    }
+    return _push(
+      context,
+      NoticeScreen(
+        model: NoticeViewModel(message, dependencies.session),
+        images: dependencies.images,
+        onOpenTarget: openTarget,
+      ),
+    );
+  }
+
+  Future<void> privacy(BuildContext context) => _push(
+    context,
+    PrivacySettingsScreen(
+      profiles: dependencies.profiles,
+      resources: dependencies.resources,
+      session: dependencies.session,
+      images: dependencies.images,
+      onLogin: () => login(context),
+    ),
+  );
+
+  Future<void> accessPass(BuildContext context) => _push(
+    context,
+    AccessPassScreen(
+      repository: dependencies.userCenter,
+      profiles: dependencies.profiles,
+      session: dependencies.session,
+      onLogin: () => login(context),
+      demo: dependencies.demo,
+    ),
+  );
+
+  Future<void> decorations(BuildContext context) => _push(
+    context,
+    DecorationsScreen(
+      repository: dependencies.userCenter,
+      profiles: dependencies.profiles,
+      session: dependencies.session,
+      images: dependencies.images,
+      onLogin: () => login(context),
+      demo: dependencies.demo,
+    ),
+  );
+
+  Future<void> product(BuildContext context, StorefrontProduct summary) =>
+      _push(
+        context,
+        ProductDetailScreen(
+          repository: dependencies.commerce,
+          summary: summary,
+          session: dependencies.session,
+          images: dependencies.images,
+          createPlayer: dependencies.createPlayer,
+          demo: dependencies.demo,
+          onLogin: () => login(context),
+          onOpenCart: () => cart(context),
+          onGallery: (sources, index) => gallery(context, sources, index),
+          onContactSeller: (userId, name, avatar) =>
+              chat(context, userId, name, avatar: avatar),
+          onBuyNow: (sku, quantity) =>
+              checkout(context, items: [(skuId: sku.id, quantity: quantity)]),
+        ),
+      );
+
+  Future<void> cart(BuildContext context) => _push(
+    context,
+    CartScreen(
+      repository: dependencies.commerce,
+      session: dependencies.session,
+      images: dependencies.images,
+      demo: dependencies.demo,
+      onLogin: () => login(context),
+      onCheckoutCart: (cartItemIds) =>
+          checkout(context, cartItemIds: cartItemIds),
+    ),
+  );
+
+  Future<void> checkout(
+    BuildContext context, {
+    List<({int skuId, int quantity})>? items,
+    List<int>? cartItemIds,
+  }) async {
+    final session = dependencies.session;
+    final owner = session.generation;
+    final receipts = await Navigator.of(context).push<List<CheckoutReceipt>>(
+      MaterialPageRoute(
+        builder: (routeContext) => CheckoutScreen(
+          repository: dependencies.commerce,
+          session: session,
+          items: items,
+          cartItemIds: cartItemIds,
+          onReviewOrders: () => orders(routeContext),
+          onOrderCreated: (rows) => Navigator.of(routeContext).pop(rows),
+        ),
+      ),
+    );
+    if (!context.mounted ||
+        owner != session.generation ||
+        receipts == null ||
+        receipts.isEmpty) {
+      return;
+    }
+    if (receipts.length == 1) {
+      await orderDetail(context, receipts.single.id);
+    } else {
+      await _push(
+        context,
+        CheckoutResultsScreen(
+          receipts: receipts,
+          session: session,
+          generation: owner,
+          onOpen: (id) => orderDetail(context, id),
+        ),
+      );
+    }
+  }
+
+  Future<void> orders(BuildContext context) => _push(
+    context,
+    OrdersScreen(
+      repository: dependencies.commerce,
+      session: dependencies.session,
+      images: dependencies.images,
+      demo: dependencies.demo,
+      onLogin: () => login(context),
+      onOpenOrder: (orderId) => orderDetail(context, orderId),
+    ),
+  );
+
+  Future<void> orderDetail(BuildContext context, int orderId) => _push(
+    context,
+    OrderDetailScreen(
+      repository: dependencies.commerce,
+      orderId: orderId,
+      session: dependencies.session,
+    ),
+  );
+
+  Future<void> download(BuildContext context, DownloadRequest resource) async {
+    final service = dependencies.downloads;
+    if (service == null || dependencies.demo) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('离线演示不执行文件下载')));
+      return;
+    }
+    final model = DownloadViewModel(service, resource);
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => DownloadDialog(model: model),
+    );
+  }
+
+  Future<void> settings(BuildContext context) => _push(
+    context,
+    SettingsScreen(
+      themeMode: () => dependencies.settings.themeMode,
+      changes: dependencies.settings,
+      onThemeChanged: dependencies.settings.setThemeMode,
+      settings: dependencies.settings,
+      session: dependencies.session,
+      onPrivacy: () => privacy(context),
+      onDocs: () => docs(context),
+      cacheBytes: () => dependencies.images.encodedBytes,
+      onClearCache: dependencies.clearCaches,
+    ),
+  );
+}

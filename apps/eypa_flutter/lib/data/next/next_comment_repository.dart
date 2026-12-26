@@ -1,0 +1,312 @@
+import 'dart:convert';
+import 'package:html/parser.dart' as html;
+import '../../core/network/api_client.dart';
+import '../../domain/models/comment.dart';
+import '../../domain/models/message_content.dart';
+import '../../domain/models/page_slice.dart';
+import '../../domain/models/resource.dart';
+import '../../domain/repositories/comment_repository.dart';
+import 'next_client.dart';
+import 'next_cursor_pager.dart';
+import 'next_response.dart';
+import 'next_smilies.dart';
+import 'next_smiley_catalog.dart';
+
+class NextCommentRepository implements CommentRepository, CommentCapabilities {
+  NextCommentRepository(this.client, {this.forum = false});
+  final NextClient client;
+  final bool forum;
+  final _cursor = NextCursorPager<Comment>();
+  final _childCursor = NextCursorPager<Comment>();
+  final _initialChildCursors = <String, String>{};
+  final _comments = <int, (int, Comment)>{};
+  int _generation = -1;
+
+  @override
+  bool get canEdit => false;
+  @override
+  bool get canDelete => true;
+  @override
+  bool get canPin => false;
+  @override
+  bool get canFilterByAuthor => forum;
+  @override
+  List<SmileyCategory> get smileyCategories => nextSmileyCategories;
+
+  String _base(int id) => forum
+      ? '/api/v1/forum/topics/$id/replies'
+      : '/api/v1/interaction/articles/$id/comments';
+
+  void _checkGeneration() {
+    if (_generation == client.session.generation) return;
+    _generation = client.session.generation;
+    _comments.clear();
+    _initialChildCursors.clear();
+    _cursor.clear();
+    _childCursor.clear();
+  }
+
+  /// Extracts readable plain text while preserving catalogued `/smilies/{cat}/{file}`
+  /// image tags as `[g=分类/文件]` shortcodes so inline smileys render identically to web.
+  String _extractCommentText(dynamic rawHtml) {
+    final source = '${rawHtml ?? ''}';
+    if (source.isEmpty) return '';
+    final fragment = html.parseFragment(source);
+    for (final img in fragment.querySelectorAll('img[src]')) {
+      final src = img.attributes['src'] ?? '';
+      final match = RegExp(r'^/smilies/([^/?#]+)/([^/?#]+)$').firstMatch(src);
+      if (match != null) {
+        try {
+          final cat = Uri.decodeComponent(match[1]!);
+          final file = Uri.decodeComponent(match[2]!);
+          img.replaceWith(html.parseFragment('[g=$cat/$file]'));
+        } on ArgumentError {
+          img.remove();
+        }
+      }
+    }
+    for (final br in fragment.querySelectorAll('br')) {
+      br.replaceWith(html.parseFragment('\n'));
+    }
+    return (fragment.text ?? '').trim();
+  }
+
+  Comment _decode(JsonMap value, int postId, {int parent = 0}) {
+    final author = objectOrEmpty(value['author']);
+    final masked =
+        value['contentMasked'] == true || value['authorBanned'] == true;
+    final id = identifier(value['id']);
+    final rawHtmlOrText = forum
+        ? value['contentHtml']
+        : ((value['contentHtml'] is String &&
+                  (value['contentHtml'] as String).trim().isNotEmpty)
+              ? value['contentHtml']
+              : value['content']);
+    final content = masked ? '此内容不可查看' : _extractCommentText(rawHtmlOrText);
+    final parts = masked ? const <MessagePart>[] : nextMessageParts(content);
+    final rawFloor = value['floorNo'];
+    final floorNo = rawFloor == null ? null : int.tryParse('$rawFloor');
+    final rawLevel = forum ? author['level'] : value['authorLevel'];
+    final parsedLevel = rawLevel == null ? null : int.tryParse('$rawLevel');
+    final decodedChildren = objects(value['children'] ?? [])
+        .map((child) => _decode(child, postId, parent: id))
+        .toList(growable: false);
+    if (parent == 0 && decodedChildren.isNotEmpty) {
+      _initialChildCursors['${client.session.generation}:$postId:$id'] =
+          '${decodedChildren.last.id}';
+      while (_initialChildCursors.length > 256) {
+        _initialChildCursors.remove(_initialChildCursors.keys.first);
+      }
+    }
+    final comment = Comment(
+      id,
+      plainText(forum ? author['displayName'] : value['author']),
+      '${forum ? author['avatarUrl'] ?? '' : value['avatarUrl'] ?? ''}',
+      content,
+      nextTimestamp(value['createdAt']),
+      authorId: number(forum ? author['id'] : value['userId']),
+      authorLevel: parsedLevel != null && parsedLevel > 0 ? parsedLevel : null,
+      authorGuest: value['authorGuest'] == true,
+      parentId: parent,
+      rawText: content,
+      floorNo: floorNo != null && floorNo > 0 ? floorNo : null,
+      isHighlighted: value['highlighted'] == true,
+      isAccepted: value['accepted'] == true,
+      pending: value['pending'] == true,
+      replyTo: plainText(value['replyToUserName'] ?? value['replyToUser']),
+      remainingReplies:
+          (number(value['childCount'] ?? value['replyCount']) -
+                  decodedChildren.length)
+              .clamp(0, 0x7fffffff),
+      likes: number(forum ? value['likeCount'] : value['likes']),
+      isLiked: value['liked'] == true,
+      parts: parts,
+      children: decodedChildren,
+    );
+    _comments[id] = (postId, comment);
+    while (_comments.length > 400) {
+      _comments.remove(_comments.keys.first);
+    }
+    return comment;
+  }
+
+  @override
+  Future<PageSlice<Comment>> page(
+    int id,
+    int page, {
+    CommentSort sort = CommentSort.recent,
+    bool authorOnly = false,
+  }) {
+    _checkGeneration();
+    final owner = client.session.generation;
+    if (authorOnly && !forum) {
+      return Future.error(const ApiException('NEXT 作品评论不支持只看作者'));
+    }
+    return _cursor.page(
+      '${client.session.generation}:$id:$sort:$authorOnly',
+      page,
+      (cursor) async => jsonObject(
+        await client.request(
+          'GET',
+          _base(id),
+          query: {
+            'size': '20',
+            'sort': sort == CommentSort.popular
+                ? 'hot'
+                : forum
+                ? 'desc'
+                : 'latest',
+            'cursor': ?cursor,
+            if (authorOnly) 'authorOnly': 'true',
+          },
+        ),
+      ),
+      (value) {
+        if (owner != client.session.generation) {
+          throw const ApiException('登录状态已改变');
+        }
+        return _decode(value, id);
+      },
+    );
+  }
+
+  @override
+  Future<PageSlice<Comment>> childReplies(int postId, int parentId, int page) {
+    _checkGeneration();
+    final owner = client.session.generation;
+    final scopeKey = '$owner:$postId:$parentId';
+    final subPath = forum ? 'children' : 'replies';
+    return _childCursor.page(
+      scopeKey,
+      page,
+      (cursor) async {
+        final effectiveCursor = cursor ?? _initialChildCursors[scopeKey];
+        return jsonObject(
+          await client.request(
+            'GET',
+            '${_base(postId)}/$parentId/$subPath',
+            query: {'size': '20', 'cursor': ?effectiveCursor},
+          ),
+        );
+      },
+      (value) {
+        if (owner != client.session.generation) {
+          throw const ApiException('登录状态已改变');
+        }
+        return _decode(value, postId, parent: parentId);
+      },
+    );
+  }
+
+  @override
+  Future<Comment> submit(int postId, String content, {int parentId = 0}) async {
+    _checkGeneration();
+    final owner = client.session.generation;
+    final safeText = const HtmlEscape(
+      HtmlEscapeMode.element,
+    ).convert(content).replaceAll('\n', '<br>');
+    final target = parentId > 0 ? _comments[parentId]?.$2 : null;
+    final rootParentId = target != null && target.parentId > 0
+        ? target.parentId
+        : parentId;
+    final replyToUserId =
+        target != null && !target.authorGuest && target.authorId > 0
+        ? target.authorId
+        : null;
+    final data = await client.request(
+      'POST',
+      _base(postId),
+      requireLogin: true,
+      body: {
+        'content': '<p>$safeText</p>',
+        if (rootParentId > 0)
+          (forum ? 'parentReplyId' : 'parentId'): '$rootParentId',
+        if (rootParentId > 0 && replyToUserId != null)
+          'replyToUserId': '$replyToUserId',
+      },
+    );
+    if (owner != client.session.generation) {
+      throw const ApiException('登录状态已改变');
+    }
+    _cursor.clear();
+    _childCursor.clear();
+    return _decode(jsonObject(data), postId, parent: rootParentId);
+  }
+
+  @override
+  Future<Comment> edit(int commentId, String content) =>
+      Future.error(const ApiException('NEXT 暂未提供评论编辑接口'));
+  @override
+  Future<bool> toggleSticky(int commentId) =>
+      Future.error(const ApiException('NEXT 暂未提供评论置顶接口'));
+
+  (int, Comment) _entry(int id) {
+    _checkGeneration();
+    final value = _comments[id];
+    if (value == null) throw const ApiException('评论已更新，请刷新后重试');
+    return value;
+  }
+
+  @override
+  Future<void> delete(int commentId) async {
+    final entry = _entry(commentId);
+    await client.request(
+      'DELETE',
+      '${_base(entry.$1)}/$commentId',
+      requireLogin: true,
+    );
+    _comments.remove(commentId);
+    _cursor.clear();
+    _childCursor.clear();
+  }
+
+  @override
+  Future<LikeState> toggleLike(int commentId) async {
+    final owner = client.session.generation;
+    final entry = _entry(commentId), comment = entry.$2;
+    final method = comment.isLiked ? 'DELETE' : 'PUT';
+    final path = '${_base(entry.$1)}/$commentId/reactions/like';
+    late final LikeState state;
+    if (forum) {
+      final result = jsonObject(
+        await client.request(method, path, requireLogin: true),
+      );
+      state = LikeState(result['active'] == true, number(result['count']));
+    } else {
+      await client.request(method, path, requireLogin: true);
+      state = LikeState(
+        !comment.isLiked,
+        (comment.likes + (comment.isLiked ? -1 : 1)).clamp(0, 0x7fffffff),
+      );
+    }
+    if (owner != client.session.generation) {
+      throw const ApiException('登录状态已改变');
+    }
+    _comments[commentId] = (
+      entry.$1,
+      Comment(
+        comment.id,
+        comment.author,
+        comment.avatar,
+        comment.text,
+        comment.date,
+        authorId: comment.authorId,
+        authorLevel: comment.authorLevel,
+        authorGuest: comment.authorGuest,
+        parentId: comment.parentId,
+        rawText: comment.rawText,
+        floorNo: comment.floorNo,
+        isHighlighted: comment.isHighlighted,
+        isAccepted: comment.isAccepted,
+        pending: comment.pending,
+        replyTo: comment.replyTo,
+        likes: state.count,
+        isLiked: state.isLiked,
+        parts: comment.parts,
+        children: comment.children,
+        remainingReplies: comment.remainingReplies,
+      ),
+    );
+    return state;
+  }
+}

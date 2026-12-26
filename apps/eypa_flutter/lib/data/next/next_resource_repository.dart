@@ -1,0 +1,612 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import '../../core/media/media_access_coordinator.dart';
+import '../../core/network/api_client.dart';
+import '../../domain/models/content_section.dart';
+import '../../domain/models/page_slice.dart';
+import '../../domain/models/resource.dart';
+import '../../domain/repositories/resource_repository.dart';
+import 'next_client.dart';
+import 'next_enum_codec.dart';
+import 'next_cursor_pager.dart';
+import 'next_response.dart';
+import 'resource_mapper.dart';
+
+class NextResourceRepository
+    implements ResourceRepository, ResourceReactionRepository {
+  NextResourceRepository(this.client, {this.media});
+
+  final NextClient client;
+  final MediaAccessCoordinator? media;
+  final _cursor = NextCursorPager<Resource>();
+  final _details = <String, Future<Resource>>{};
+  final _reactions = <int, Resource>{};
+  final _lyricsCache = <String, String>{};
+  List<TaxonomyTerm>? _taxonomyCache;
+
+  Resource _decode(JsonMap value, {String? reason}) =>
+      decodeResource(value, client.api.baseUri, recommendationReason: reason);
+
+  @override
+  Future<PageSlice<Resource>> recommendations(
+    int page, {
+    required int seed,
+  }) async {
+    final reasonsById = <String, String>{};
+    return _cursor.page(
+      '${client.session.generation}:recommendations:$seed',
+      page,
+      (cursor) async {
+        final raw = jsonObject(
+          await client.request(
+            'GET',
+            '/api/v1/recommendations',
+            query: {
+              'size': '20',
+              'cursor': ?cursor,
+              if (cursor == null) 'seed': '$seed',
+            },
+          ),
+        );
+        if (raw['reasons'] is List) {
+          for (final entry in objects(raw['reasons'])) {
+            final articleId = '${entry['articleId'] ?? ''}';
+            final label = formatRecommendationReason(entry);
+            if (articleId.isNotEmpty && label != null) {
+              reasonsById[articleId] = label;
+            }
+          }
+        }
+        return raw;
+      },
+      (item) => _decode(item, reason: reasonsById['${item['id'] ?? ''}']),
+    );
+  }
+
+  @override
+  Future<PageSlice<Resource>> latestFeed(int page) => _cursor.page(
+    '${client.session.generation}:feed:ALL:latest',
+    page,
+    (cursor) async => jsonObject(
+      await client.request(
+        'GET',
+        '/api/v1/content/feed',
+        query: {
+          'type': 'all',
+          'sort': 'latest',
+          'size': '20',
+          'cursor': ?cursor,
+        },
+      ),
+    ),
+    _decode,
+  );
+
+  @override
+  Future<PageSlice<Resource>> followingFeed(int page) => _cursor.page(
+    '${client.session.generation}:feed:following',
+    page,
+    (cursor) async {
+      final raw = jsonObject(
+        await client.request(
+          'GET',
+          '/api/v1/feed/following',
+          requireLogin: true,
+          query: {'source': 'CONTENT', 'size': '20', 'cursor': ?cursor},
+        ),
+      );
+      final mappedItems = <JsonMap>[];
+      for (final entry in objects(raw['items'] ?? [])) {
+        if (entry['kind'] == 'CONTENT' && entry['content'] is Map) {
+          final content = jsonObject(entry['content']);
+          if (entry['liked'] == true) {
+            content['_followingLiked'] = true;
+          }
+          mappedItems.add(content);
+        }
+      }
+      return {
+        'items': mappedItems,
+        'nextCursor': raw['nextCursor'],
+        'hasMore': raw['hasMore'] == true,
+      };
+    },
+    (item) {
+      final decoded = _decode(item);
+      return item['_followingLiked'] == true
+          ? decoded.copyWith(like: LikeState(true, decoded.likes))
+          : decoded;
+    },
+  );
+
+  @override
+  Future<PageSlice<Resource>> page(
+    int page, {
+    String? query,
+    int? category,
+  }) async {
+    if (query != null && query.trim().isNotEmpty) {
+      return searchAll(page, query: query, category: category);
+    }
+    if (category == null) return latestFeed(page);
+    return categoryFeed(page, category: category);
+  }
+
+  @override
+  Future<PageSlice<Resource>> categoryFeed(
+    int page, {
+    required int category,
+    String? taxonomyKey,
+  }) {
+    final type = nextContentTypes[category];
+    final normalizedKey = taxonomyKey?.trim().toLowerCase();
+    final hasKey = normalizedKey != null && normalizedKey.isNotEmpty;
+    return _cursor.page(
+      '${client.session.generation}:feed:$type:${hasKey ? normalizedKey : ''}',
+      page,
+      (cursor) async => jsonObject(
+        await client.request(
+          'GET',
+          '/api/v1/content/feed',
+          query: {
+            'type': type,
+            'sort': 'latest',
+            'size': '20',
+            if (hasKey) 'category': normalizedKey,
+            'cursor': ?cursor,
+          },
+        ),
+      ),
+      _decode,
+    );
+  }
+
+  @override
+  Future<List<TaxonomyTerm>> taxonomyTerms({ResourceKind? kind}) async {
+    var all = _taxonomyCache;
+    if (all == null) {
+      final raw = jsonObject(
+        await client.request(
+          'GET',
+          '/api/v1/content/taxonomy',
+          query: {'activeOnly': 'true'},
+        ),
+      );
+      final parsed = <TaxonomyTerm>[];
+      for (final item in objects(raw['terms'] ?? const [])) {
+        final rawType = '${item['articleType'] ?? ''}'.toUpperCase();
+        final typeIndex = nextContentTypes.indexOf(rawType);
+        if (typeIndex < 0) continue;
+        final termId = int.tryParse('${item['id']}') ?? 0;
+        final key = '${item['key'] ?? ''}'.trim();
+        final nameZh = plainText(item['nameZh']).trim();
+        if (termId <= 0 || key.isEmpty || nameZh.isEmpty) continue;
+        final rawParent = item['parentId'];
+        final parentId = rawParent == null ? null : int.tryParse('$rawParent');
+        parsed.add(
+          TaxonomyTerm(
+            id: termId,
+            kind: ResourceKind.values[typeIndex],
+            key: key,
+            nameZh: nameZh,
+            nameEn: plainText(item['nameEn']).trim(),
+            description: plainText(item['description']).trim(),
+            icon: '${item['icon'] ?? ''}'.trim(),
+            parentId: parentId != null && parentId > 0 ? parentId : null,
+            position: number(item['position']),
+          ),
+        );
+      }
+      all = List.unmodifiable(parsed);
+      _taxonomyCache = all;
+    }
+    if (kind == null) return all;
+    return List.unmodifiable(all.where((item) => item.kind == kind));
+  }
+
+  @override
+  Future<List<String>> searchSuggestions(String query) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return const [];
+    final raw = await client.request(
+      'GET',
+      '/api/v1/search/suggest',
+      query: {'keyword': trimmed},
+    );
+    if (raw is! List) return const [];
+    return List.unmodifiable([
+      for (final item in raw)
+        if (plainText(item).trim().isNotEmpty) plainText(item).trim(),
+    ]);
+  }
+
+  @override
+  Future<SearchOverview?> searchOverview(String query) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return null;
+    final raw = await client.request(
+      'GET',
+      '/api/v1/search/overview',
+      query: {'keyword': trimmed},
+    );
+    if (raw is! Map) return null;
+    final map = jsonObject(raw);
+    return SearchOverview(
+      videoCount: number(map['videoCount']),
+      musicCount: number(map['musicCount']),
+      galleryCount: number(map['galleryCount']),
+      literatureCount: number(map['literatureCount']),
+      gameCount: number(map['gameCount']),
+      topicCount: number(map['topicCount']),
+      userCount: number(map['userCount']),
+    );
+  }
+
+  @override
+  Future<PageSlice<Resource>> searchAll(
+    int page, {
+    required String query,
+    int? category,
+    String? tag,
+  }) async {
+    final type = category == null ? 'ALL' : nextContentTypes[category];
+    final trimmedTag = tag?.trim() ?? '';
+    return numberedPage(
+      await client.request(
+        'GET',
+        '/api/v1/search/result',
+        query: {
+          'keyword': query.trim(),
+          'type': type,
+          'page': '$page',
+          'size': '20',
+          if (trimmedTag.isNotEmpty) 'tag': trimmedTag,
+        },
+      ),
+      _decode,
+    );
+  }
+
+  @override
+  Future<Resource> detail(int id) {
+    final key = '${client.session.generation}:$id';
+    final cached = _details.remove(key);
+    if (cached != null) {
+      _details[key] = cached;
+      return cached;
+    }
+    late final Future<Resource> pending;
+    pending = _detail(id).catchError((Object error, StackTrace stack) {
+      if (identical(_details[key], pending)) _details.remove(key);
+      Error.throwWithStackTrace(error, stack);
+    });
+    _details[key] = pending;
+    while (_details.length > 30) {
+      _details.remove(_details.keys.first);
+    }
+    return pending;
+  }
+
+  Future<Resource> _detail(int id) async {
+    final owner = client.session.generation;
+    final resource = _decode(
+      jsonObject(await client.request('GET', '/api/v1/content/articles/$id')),
+    );
+    _checkOwner(owner);
+    _reactions[id] = resource;
+    while (_reactions.length > 30) {
+      _reactions.remove(_reactions.keys.first);
+    }
+    return resource;
+  }
+
+  @override
+  Future<({bool liked, bool collected})> reactionStatus(int id) async {
+    final owner = client.session.generation;
+    final states = await Future.wait([
+      client.request(
+        'GET',
+        '/api/v1/interaction/articles/$id/status',
+        requireLogin: true,
+      ),
+      client.request(
+        'GET',
+        '/api/v1/collections/articles/$id/status',
+        requireLogin: true,
+      ),
+    ]);
+    _checkOwner(owner);
+    final liked = jsonObject(states[0])['liked'];
+    final collected = jsonObject(states[1])['collected'];
+    if (liked is! bool || collected is! bool) {
+      throw const ApiException('互动状态暂不可用');
+    }
+    final old = _reactions[id];
+    if (old != null) {
+      _reactions[id] = old.copyWith(
+        like: LikeState(liked, old.likes),
+        isFavorited: collected,
+      );
+    }
+    return (liked: liked, collected: collected);
+  }
+
+  @override
+  Future<List<ContentSection>> sections() async => List.unmodifiable([
+    const ContentSection(null, '推荐'),
+    for (final kind in ResourceKind.values)
+      ContentSection(kind.index, kind.label),
+  ]);
+
+  @override
+  Future<PageSlice<Resource>> favorites(int page) async {
+    final id = client.session.profile?.id;
+    if (id == null) throw const ApiException('请先登录');
+    return numberedPage(
+      await client.request(
+        'GET',
+        '/api/v1/collections/users/$id/articles',
+        query: {'page': '$page', 'size': '20'},
+        requireLogin: true,
+      ),
+      _decode,
+    );
+  }
+
+  @override
+  Future<CollectionVisibility> defaultCollectionVisibility() async {
+    final res = jsonObject(
+      await client.request(
+        'GET',
+        '/api/v1/collections/default/settings',
+        requireLogin: true,
+      ),
+    );
+    return decodeCollectionVisibility('${res['visibility'] ?? 'PUBLIC'}');
+  }
+
+  @override
+  Future<CollectionVisibility> setDefaultCollectionVisibility(
+    CollectionVisibility visibility,
+  ) async {
+    final res = jsonObject(
+      await client.request(
+        'PUT',
+        '/api/v1/collections/default/settings',
+        requireLogin: true,
+        body: {'visibility': visibility.wireValue},
+      ),
+    );
+    return decodeCollectionVisibility('${res['visibility'] ?? 'PUBLIC'}');
+  }
+
+  @override
+  Future<PageSlice<Resource>> authorPosts(int authorId, int page) async =>
+      numberedPage(
+        await client.request(
+          'GET',
+          '/api/v1/content/authors/$authorId/articles',
+          query: {'page': '$page', 'size': '20'},
+        ),
+        _decode,
+      );
+
+  @override
+  Future<List<Resource>> related(Resource resource) async => List.unmodifiable(
+    objects(
+      await client.request(
+        'GET',
+        '/api/v1/recommendations/related/${resource.id}',
+        query: {'size': '6'},
+      ),
+    ).map(_decode).where((item) => item.id != resource.id).take(6),
+  );
+
+  @override
+  Future<bool> setFavorite(int id, bool active) async {
+    final owner = client.session.generation;
+    await client.request(
+      active ? 'PUT' : 'DELETE',
+      '/api/v1/collections/default/articles/$id',
+      requireLogin: true,
+    );
+    _checkOwner(owner);
+    final status = jsonObject(
+      await client.request(
+        'GET',
+        '/api/v1/collections/articles/$id/status',
+        requireLogin: true,
+      ),
+    );
+    _checkOwner(owner);
+    _details.remove('${client.session.generation}:$id');
+    return status['collected'] == true;
+  }
+
+  @override
+  Future<LikeState> setLike(int id, bool active) async {
+    final owner = client.session.generation;
+    await client.request(
+      active ? 'PUT' : 'DELETE',
+      '/api/v1/interaction/articles/$id/reactions/like',
+      requireLogin: true,
+    );
+    _checkOwner(owner);
+    final status = jsonObject(
+      await client.request(
+        'GET',
+        '/api/v1/interaction/articles/$id/status',
+        requireLogin: true,
+      ),
+    );
+    _checkOwner(owner);
+    final old = _reactions[id], liked = status['liked'] == true;
+    final count =
+        ((old?.likes ?? 0) +
+                (liked == (old?.isLiked ?? false)
+                    ? 0
+                    : liked
+                    ? 1
+                    : -1))
+            .clamp(0, 0x7fffffff);
+    _details.remove('${client.session.generation}:$id');
+    final state = LikeState(liked, count);
+    if (old != null) _reactions[id] = old.copyWith(like: state);
+    return state;
+  }
+
+  @override
+  Future<RevealedGameLink> revealGameLink(int linkId) async {
+    final result = jsonObject(
+      await client.request(
+        'GET',
+        '/api/v1/content/games/links/$linkId',
+        requireLogin: true,
+      ),
+    );
+    final url = '${result['url'] ?? ''}'.trim();
+    if (url.isEmpty) throw const ApiException('暂未获取到外链下载地址');
+    final code = '${result['extractionCode'] ?? ''}'.trim();
+    return RevealedGameLink(
+      url: url,
+      extractionCode: code.isEmpty ? null : code,
+    );
+  }
+
+  @override
+  Future<String> fetchLyricsText(String source) async {
+    final key = '${client.session.generation}:$source';
+    final cached = _lyricsCache[key];
+    if (cached != null) return cached;
+    final coordinator = media;
+    if (coordinator == null || source.isEmpty) return '';
+    final owner = client.session.generation;
+    final authorized = await coordinator.authorize(source);
+    _checkOwner(owner);
+    final transport = http.Client();
+    try {
+      final request = http.Request('GET', authorized.uri)
+        ..followRedirects = false
+        ..headers.addAll(authorized.headers);
+      final response = await sendHttpRequest(
+        transport,
+        request,
+      ).timeout(const Duration(seconds: 20));
+      final bytes = await readBounded(
+        response.stream,
+        512 * 1024,
+      ).timeout(const Duration(seconds: 20));
+      if (response.statusCode != 200) {
+        throw ApiException('歌词暂时无法加载', statusCode: response.statusCode);
+      }
+      _checkOwner(owner);
+      final decoded = utf8.decode(bytes, allowMalformed: true);
+      _lyricsCache[key] = decoded;
+      while (_lyricsCache.length > 24) {
+        _lyricsCache.remove(_lyricsCache.keys.first);
+      }
+      return decoded;
+    } finally {
+      transport.close();
+    }
+  }
+
+  @override
+  Future<List<VideoDanmakuItem>> fetchEpisodeDanmaku(
+    int episodeId, {
+    int? fromMs,
+    int? toMs,
+  }) async {
+    if ((fromMs == null) != (toMs == null) ||
+        (fromMs != null &&
+            (fromMs < 0 ||
+                toMs! <= fromMs ||
+                toMs - fromMs > 300000 ||
+                toMs > 0x7fffffff))) {
+      throw ArgumentError('弹幕时间范围无效');
+    }
+    final owner = client.session.generation;
+    var pages = 0;
+    if (episodeId <= 0) return const [];
+    final items = <VideoDanmakuItem>[];
+    String? cursor;
+    final seenCursors = <String>{};
+    while (items.length < 2000 && pages++ < 4) {
+      _checkOwner(owner);
+      final raw = jsonObject(
+        await client.request(
+          'GET',
+          '/api/v1/content/videos/episodes/$episodeId/danmaku',
+          query: {
+            'limit': '500',
+            'cursor': ?cursor,
+            if (fromMs != null) 'fromMs': '$fromMs',
+            if (toMs != null) 'toMs': '$toMs',
+          },
+        ),
+      );
+      for (final entry in objects(
+        raw['items'] ?? const [],
+      ).take(2000 - items.length)) {
+        final text = plainText(entry['text']).trim();
+        if (text.isEmpty) continue;
+        final rawTime = entry['time'];
+        final timeSec = rawTime is num
+            ? rawTime.toDouble()
+            : (double.tryParse('$rawTime') ?? 0.0);
+        if (!timeSec.isFinite) continue;
+        final rawColor = '${entry['color'] ?? ''}'.trim().toUpperCase();
+        final color = RegExp(r'^#[0-9A-F]{6}$').hasMatch(rawColor)
+            ? rawColor
+            : '#FFFFFF';
+        final rawMode = number(entry['mode']);
+        final mode = rawMode == 1 ? 1 : (rawMode == 2 ? 2 : 0);
+        items.add(
+          VideoDanmakuItem(
+            messageId: entry['messageId']?.toString(),
+            text: text,
+            timeSeconds: timeSec < 0 ? 0 : timeSec,
+            colorHex: color,
+            mode: mode,
+          ),
+        );
+      }
+      final nextCursor = '${raw['nextCursor'] ?? ''}'.trim();
+      if (raw['hasMore'] != true ||
+          nextCursor.isEmpty ||
+          !seenCursors.add(nextCursor)) {
+        break;
+      }
+      cursor = nextCursor;
+    }
+    items.sort((a, b) => a.timeSeconds.compareTo(b.timeSeconds));
+    return List.unmodifiable(items);
+  }
+
+  @override
+  Future<int> fetchEpisodeWatching(int episodeId) async {
+    if (episodeId <= 0) return 0;
+    final raw = jsonObject(
+      await client.request(
+        'GET',
+        '/api/v1/content/videos/episodes/$episodeId/watching',
+      ),
+    );
+    return number(raw['watching']).clamp(0, 0x7fffffff);
+  }
+
+  void _checkOwner(int owner) {
+    if (owner != client.session.generation) {
+      throw const ApiException('登录状态已改变');
+    }
+  }
+
+  @override
+  void clear() {
+    _details.clear();
+    _reactions.clear();
+    _lyricsCache.clear();
+    _taxonomyCache = null;
+    _cursor.clear();
+  }
+}

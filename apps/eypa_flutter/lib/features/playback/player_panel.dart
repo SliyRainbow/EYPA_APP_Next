@@ -1,0 +1,1595 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../../domain/models/resource.dart';
+import '../../platform/playback/playback_adapter.dart';
+import 'danmaku_control_pill.dart';
+import 'danmaku_overlay.dart';
+
+enum VideoFitMode {
+  contain('适应'),
+  cover('铺满'),
+  fill('拉伸');
+
+  const VideoFitMode(this.label);
+  final String label;
+}
+
+class _LivePlayerProps {
+  const _LivePlayerProps({
+    required this.source,
+    required this.title,
+    required this.episodes,
+    required this.activeEpisodeIndex,
+    required this.danmakuItems,
+    required this.danmakuEnabled,
+    required this.watchingCount,
+    required this.onSelectEpisode,
+    required this.onToggleDanmaku,
+    required this.onComposeDanmaku,
+    required this.onReport,
+  });
+
+  final String source;
+  final String title;
+  final List<Episode> episodes;
+  final int activeEpisodeIndex;
+  final List<VideoDanmakuItem> danmakuItems;
+  final bool danmakuEnabled;
+  final int watchingCount;
+  final ValueChanged<int>? onSelectEpisode;
+  final VoidCallback? onToggleDanmaku;
+  final VoidCallback? onComposeDanmaku;
+  final VoidCallback? onReport;
+}
+
+class PlayerPanel extends StatefulWidget {
+  const PlayerPanel({
+    super.key,
+    required this.player,
+    required this.source,
+    this.audioOnly = false,
+    this.poster,
+    this.title = '',
+    this.episodes = const [],
+    this.activeEpisodeIndex = 0,
+    this.onSelectEpisode,
+    this.danmakuItems = const [],
+    this.danmakuEnabled = true,
+    this.onToggleDanmaku,
+    this.onComposeDanmaku,
+    this.watchingCount = 0,
+    this.showTopBar = false,
+    this.onReport,
+  });
+
+  final PlaybackAdapter player;
+  final String source;
+  final bool audioOnly;
+  final Widget? poster;
+  final String title;
+  final List<Episode> episodes;
+  final int activeEpisodeIndex;
+  final ValueChanged<int>? onSelectEpisode;
+  final List<VideoDanmakuItem> danmakuItems;
+  final bool danmakuEnabled;
+  final VoidCallback? onToggleDanmaku;
+  final VoidCallback? onComposeDanmaku;
+  final int watchingCount;
+  final bool showTopBar;
+  final VoidCallback? onReport;
+
+  @override
+  State<PlayerPanel> createState() => _PlayerPanelState();
+}
+
+class _PlayerPanelState extends State<PlayerPanel> {
+  late final ValueNotifier<_LivePlayerProps> _liveProps = ValueNotifier(
+    _snapshotFromWidget(),
+  );
+  final ValueNotifier<VideoFitMode> _fitMode = ValueNotifier(
+    VideoFitMode.contain,
+  );
+  bool _fullscreenActive = false;
+
+  _LivePlayerProps _snapshotFromWidget() => _LivePlayerProps(
+    source: widget.source,
+    title: widget.title,
+    episodes: widget.episodes,
+    activeEpisodeIndex: widget.activeEpisodeIndex,
+    danmakuItems: widget.danmakuItems,
+    danmakuEnabled: widget.danmakuEnabled,
+    watchingCount: widget.watchingCount,
+    onSelectEpisode: widget.onSelectEpisode,
+    onToggleDanmaku: widget.onToggleDanmaku,
+    onComposeDanmaku: widget.onComposeDanmaku,
+    onReport: widget.onReport,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.source.isNotEmpty) {
+      unawaited(widget.player.open(widget.source));
+    }
+  }
+
+  @override
+  void didUpdateWidget(PlayerPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _liveProps.value = _snapshotFromWidget();
+    if (oldWidget.source != widget.source && widget.source.isNotEmpty) {
+      unawaited(widget.player.open(widget.source));
+    }
+  }
+
+  @override
+  void dispose() {
+    _liveProps.dispose();
+    _fitMode.dispose();
+    super.dispose();
+  }
+
+  void _applySystemFullscreen(bool fullscreen, {bool landscape = true}) {
+    if (fullscreen) {
+      unawaited(
+        SystemChrome.setEnabledSystemUIMode(
+          SystemUiMode.immersiveSticky,
+        ).catchError((Object _) {}),
+      );
+      unawaited(
+        SystemChrome.setPreferredOrientations(
+          landscape
+              ? const [
+                  DeviceOrientation.landscapeLeft,
+                  DeviceOrientation.landscapeRight,
+                ]
+              : const [DeviceOrientation.portraitUp],
+        ).catchError((Object _) {}),
+      );
+    } else {
+      unawaited(
+        SystemChrome.setEnabledSystemUIMode(
+          SystemUiMode.edgeToEdge,
+        ).catchError((Object _) {}),
+      );
+      unawaited(
+        SystemChrome.setPreferredOrientations(
+          const [],
+        ).catchError((Object _) {}),
+      );
+    }
+  }
+
+  Future<void> _enterFullscreen() async {
+    if (_fullscreenActive || !mounted || widget.audioOnly) return;
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final isLandscapeVideo = widget.player.aspectRatio >= 0.98;
+    setState(() => _fullscreenActive = true);
+    _applySystemFullscreen(true, landscape: isLandscapeVideo);
+
+    try {
+      await navigator.push<void>(
+        PageRouteBuilder<void>(
+          opaque: true,
+          barrierColor: Colors.black,
+          transitionDuration: const Duration(milliseconds: 200),
+          reverseTransitionDuration: const Duration(milliseconds: 180),
+          pageBuilder: (routeContext, animation, _) => FadeTransition(
+            opacity: animation,
+            child: _FullscreenVideoScreen(
+              player: widget.player,
+              liveProps: _liveProps,
+              fitMode: _fitMode,
+              poster: widget.poster,
+            ),
+          ),
+        ),
+      );
+    } finally {
+      _applySystemFullscreen(false);
+      if (mounted) {
+        setState(() => _fullscreenActive = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_fullscreenActive) {
+      return const AspectRatio(
+        aspectRatio: 16 / 9,
+        child: ColoredBox(
+          color: Colors.black,
+          child: Center(
+            child: Text(
+              '正在全屏播放',
+              style: TextStyle(color: Colors.white54, fontSize: 12.5),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return AspectRatio(
+      aspectRatio: widget.audioOnly ? 3.5 : 16 / 9,
+      child: _VideoStageCore(
+        player: widget.player,
+        liveProps: _liveProps,
+        fitMode: _fitMode,
+        audioOnly: widget.audioOnly,
+        poster: widget.poster,
+        showTopBar: widget.showTopBar,
+        isFullscreen: false,
+        onToggleFullscreen: widget.audioOnly ? null : _enterFullscreen,
+      ),
+    );
+  }
+}
+
+class _FullscreenVideoScreen extends StatelessWidget {
+  const _FullscreenVideoScreen({
+    required this.player,
+    required this.liveProps,
+    required this.fitMode,
+    this.poster,
+  });
+
+  final PlaybackAdapter player;
+  final ValueNotifier<_LivePlayerProps> liveProps;
+  final ValueNotifier<VideoFitMode> fitMode;
+  final Widget? poster;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: Colors.black,
+    body: _VideoStageCore(
+      key: const ValueKey('fullscreen-video-stage'),
+      player: player,
+      liveProps: liveProps,
+      fitMode: fitMode,
+      audioOnly: false,
+      poster: poster,
+      showTopBar: true,
+      isFullscreen: true,
+      onToggleFullscreen: () => Navigator.of(context).maybePop(),
+    ),
+  );
+}
+
+enum _SideDrawerKind { none, speed, episodes, settings }
+
+class _VideoStageCore extends StatefulWidget {
+  const _VideoStageCore({
+    super.key,
+    required this.player,
+    required this.liveProps,
+    required this.fitMode,
+    required this.audioOnly,
+    required this.showTopBar,
+    required this.isFullscreen,
+    this.poster,
+    this.onToggleFullscreen,
+  });
+
+  final PlaybackAdapter player;
+  final ValueNotifier<_LivePlayerProps> liveProps;
+  final ValueNotifier<VideoFitMode> fitMode;
+  final bool audioOnly;
+  final Widget? poster;
+  final bool showTopBar;
+  final bool isFullscreen;
+  final VoidCallback? onToggleFullscreen;
+
+  @override
+  State<_VideoStageCore> createState() => _VideoStageCoreState();
+}
+
+class _VideoStageCoreState extends State<_VideoStageCore> {
+  static const List<double> _speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+
+  double? _dragPositionMs;
+  double? _gestureSeekStartMs;
+  double _gestureSeekDeltaMs = 0;
+  double? _gestureVolumeStart;
+  double _lastNonZeroVolume = 1.0;
+
+  bool _controlsVisible = true;
+  bool _wasPlaying = false;
+  bool _accessibleNavigation = false;
+  bool _locked = false;
+  bool _speedBoosting = false;
+  double _preBoostSpeed = 1.0;
+  Offset? _lastDoubleTapLocal;
+  _SideDrawerKind _drawer = _SideDrawerKind.none;
+
+  String? _hudText;
+  IconData? _hudIcon;
+  Timer? _hideControls;
+  Timer? _hudTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.player.addListener(_playbackChanged);
+    if (widget.player.volume > 0.01) {
+      _lastNonZeroVolume = widget.player.volume;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _accessibleNavigation = MediaQuery.accessibleNavigationOf(context);
+    if (_accessibleNavigation) _hideControls?.cancel();
+  }
+
+  @override
+  void didUpdateWidget(covariant _VideoStageCore oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.player != widget.player) {
+      oldWidget.player.removeListener(_playbackChanged);
+      widget.player.addListener(_playbackChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    _hideControls?.cancel();
+    _hudTimer?.cancel();
+    widget.player.removeListener(_playbackChanged);
+    super.dispose();
+  }
+
+  void _playbackChanged() {
+    if (widget.player.volume > 0.01) {
+      _lastNonZeroVolume = widget.player.volume;
+    }
+    if (_wasPlaying == widget.player.playing) return;
+    _wasPlaying = widget.player.playing;
+    if (!_wasPlaying) {
+      _hideControls?.cancel();
+      if (mounted) setState(() => _controlsVisible = true);
+    } else {
+      _scheduleHide();
+    }
+  }
+
+  void _scheduleHide() {
+    _hideControls?.cancel();
+    if (_accessibleNavigation ||
+        !widget.player.playing ||
+        _dragPositionMs != null ||
+        _gestureSeekStartMs != null ||
+        _drawer != _SideDrawerKind.none) {
+      return;
+    }
+    _hideControls = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _controlsVisible = false);
+    });
+  }
+
+  void _showHud(IconData icon, String text, {bool autoClear = true}) {
+    _hudTimer?.cancel();
+    setState(() {
+      _hudIcon = icon;
+      _hudText = text;
+    });
+    if (autoClear) {
+      _hudTimer = Timer(const Duration(milliseconds: 950), () {
+        if (mounted) {
+          setState(() {
+            _hudText = null;
+            _hudIcon = null;
+          });
+        }
+      });
+    }
+  }
+
+  static String _time(Duration time) {
+    final totalSeconds = time.inSeconds.clamp(0, 359999);
+    return '${totalSeconds ~/ 60}:${(totalSeconds % 60).toString().padLeft(2, '0')}';
+  }
+
+  static String _speedLabel(double speed) {
+    if ((speed - 1.0).abs() < 0.01) return '倍速';
+    final fixed = speed == speed.roundToDouble()
+        ? speed.toStringAsFixed(1)
+        : speed.toString().replaceAll(RegExp(r'0+$'), '');
+    return '${fixed}x';
+  }
+
+  void _seekRelative(int deltaSeconds) {
+    final player = widget.player;
+    if (!player.initialized) return;
+    final durMs = player.duration.inMilliseconds;
+    final nextMs = (player.position.inMilliseconds + deltaSeconds * 1000).clamp(
+      0,
+      durMs > 0 ? durMs : 0x7fffffff,
+    );
+    unawaited(player.seek(Duration(milliseconds: nextMs)));
+    _showHud(
+      deltaSeconds >= 0
+          ? Icons.fast_forward_rounded
+          : Icons.fast_rewind_rounded,
+      deltaSeconds >= 0 ? '快进 ${deltaSeconds}s' : '快退 ${deltaSeconds.abs()}s',
+    );
+  }
+
+  Future<void> _toggleMute() async {
+    final player = widget.player;
+    if (player.volume > 0.01) {
+      _lastNonZeroVolume = player.volume;
+      await player.setVolume(0.0);
+      _showHud(Icons.volume_off_rounded, '已静音');
+    } else {
+      final restored = _lastNonZeroVolume > 0.05 ? _lastNonZeroVolume : 1.0;
+      await player.setVolume(restored);
+      _showHud(Icons.volume_up_rounded, '音量 ${(restored * 100).round()}%');
+    }
+    _scheduleHide();
+  }
+
+  void _selectSpeed(double speed) {
+    unawaited(widget.player.setPlaybackSpeed(speed));
+    setState(() => _drawer = _SideDrawerKind.none);
+    _showHud(Icons.speed_rounded, '${speed}x 播放');
+    _scheduleHide();
+  }
+
+  void _openSpeedPicker() {
+    _hideControls?.cancel();
+    if (widget.isFullscreen) {
+      setState(() => _drawer = _SideDrawerKind.speed);
+      return;
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetCtx) {
+        final current = widget.player.playbackSpeed;
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('播放倍速', style: Theme.of(sheetCtx).textTheme.titleMedium),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final s in _speeds)
+                    ChoiceChip(
+                      label: Text('${s}x'),
+                      selected: (current - s).abs() < 0.02,
+                      onSelected: (_) {
+                        Navigator.pop(sheetCtx);
+                        _selectSpeed(s);
+                      },
+                    ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  void _openSettingsPicker() {
+    _hideControls?.cancel();
+    if (widget.isFullscreen) {
+      setState(() => _drawer = _SideDrawerKind.settings);
+      return;
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetCtx) => ListenableBuilder(
+        listenable: Listenable.merge([widget.player, widget.fitMode]),
+        builder: (context, _) => Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('播放设置', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 12),
+              Text('画面尺寸', style: Theme.of(context).textTheme.labelLarge),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final mode in VideoFitMode.values)
+                    ChoiceChip(
+                      label: Text(mode.label),
+                      selected: widget.fitMode.value == mode,
+                      onSelected: (_) => widget.fitMode.value = mode,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('单集循环播放'),
+                value: widget.player.looping,
+                onChanged: (val) => widget.player.setLooping(val),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openEpisodesPicker(_LivePlayerProps props) {
+    if (!widget.isFullscreen ||
+        props.episodes.length < 2 ||
+        props.onSelectEpisode == null) {
+      return;
+    }
+    _hideControls?.cancel();
+    setState(() => _drawer = _SideDrawerKind.episodes);
+  }
+
+  Widget _buildVideoFrame(PlaybackAdapter player, VideoFitMode fit) {
+    final rawRatio = player.aspectRatio;
+    final safeRatio = rawRatio.isFinite && rawRatio > 0.1 ? rawRatio : 16 / 9;
+    return switch (fit) {
+      VideoFitMode.contain => Center(
+        child: AspectRatio(aspectRatio: safeRatio, child: player.surface()),
+      ),
+      VideoFitMode.cover => SizedBox.expand(
+        child: FittedBox(
+          fit: BoxFit.cover,
+          clipBehavior: Clip.hardEdge,
+          child: SizedBox(
+            width: 1000 * safeRatio,
+            height: 1000,
+            child: player.surface(),
+          ),
+        ),
+      ),
+      VideoFitMode.fill => SizedBox.expand(child: player.surface()),
+    };
+  }
+
+  Widget _buildGestureLayer(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final width = constraints.maxWidth > 0 ? constraints.maxWidth : 360.0;
+      final height = constraints.maxHeight > 0 ? constraints.maxHeight : 200.0;
+
+      if (_locked) {
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            setState(() => _controlsVisible = !_controlsVisible);
+            if (_controlsVisible) _scheduleHide();
+          },
+        );
+      }
+
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          if (_drawer != _SideDrawerKind.none) {
+            setState(() => _drawer = _SideDrawerKind.none);
+            _scheduleHide();
+            return;
+          }
+          setState(() => _controlsVisible = !_controlsVisible);
+          if (_controlsVisible) _scheduleHide();
+        },
+        onDoubleTapDown: (details) =>
+            _lastDoubleTapLocal = details.localPosition,
+        onDoubleTap: () {
+          final dx = _lastDoubleTapLocal?.dx ?? (width * 0.5);
+          if (dx < width * 0.30) {
+            _seekRelative(-10);
+          } else if (dx > width * 0.70) {
+            _seekRelative(10);
+          } else {
+            final willPlay = !widget.player.playing;
+            unawaited(widget.player.toggle());
+            _showHud(
+              willPlay ? Icons.play_arrow_rounded : Icons.pause_rounded,
+              willPlay ? '继续播放' : '已暂停',
+            );
+          }
+          _scheduleHide();
+        },
+        onLongPressStart: (_) {
+          if (!widget.player.playing || _speedBoosting) return;
+          _preBoostSpeed = widget.player.playbackSpeed;
+          _speedBoosting = true;
+          unawaited(widget.player.setPlaybackSpeed(2.0));
+          _showHud(Icons.fast_forward_rounded, '2.0x 倍速播放中', autoClear: false);
+        },
+        onLongPressEnd: (_) {
+          if (!_speedBoosting) return;
+          _speedBoosting = false;
+          unawaited(widget.player.setPlaybackSpeed(_preBoostSpeed));
+          setState(() {
+            _hudText = null;
+            _hudIcon = null;
+          });
+        },
+        onLongPressCancel: () {
+          if (!_speedBoosting) return;
+          _speedBoosting = false;
+          unawaited(widget.player.setPlaybackSpeed(_preBoostSpeed));
+          setState(() {
+            _hudText = null;
+            _hudIcon = null;
+          });
+        },
+        onHorizontalDragStart: (details) {
+          if (widget.player.duration <= Duration.zero) return;
+          _hideControls?.cancel();
+          _gestureSeekStartMs = widget.player.position.inMilliseconds
+              .toDouble();
+          _gestureSeekDeltaMs = 0;
+        },
+        onHorizontalDragUpdate: (details) {
+          final startMs = _gestureSeekStartMs;
+          final totalMs = widget.player.duration.inMilliseconds.toDouble();
+          if (startMs == null || totalMs <= 0) return;
+          // Full width swipe scrubs up to 90 seconds (or full video if shorter).
+          final rangeMs = totalMs < 90000 ? totalMs : 90000.0;
+          _gestureSeekDeltaMs += (details.delta.dx / width) * rangeMs;
+          final previewMs = (startMs + _gestureSeekDeltaMs).clamp(0.0, totalMs);
+          final deltaSec = ((previewMs - startMs) / 1000).round();
+          final sign = deltaSec >= 0 ? '+$deltaSec' : '$deltaSec';
+          setState(() {
+            _dragPositionMs = previewMs;
+            _hudIcon = deltaSec >= 0
+                ? Icons.fast_forward_rounded
+                : Icons.fast_rewind_rounded;
+            _hudText =
+                '${_time(Duration(milliseconds: previewMs.round()))} / ${_time(widget.player.duration)} (${sign}s)';
+          });
+        },
+        onHorizontalDragEnd: (_) {
+          final targetMs = _dragPositionMs;
+          _gestureSeekStartMs = null;
+          _gestureSeekDeltaMs = 0;
+          if (targetMs != null) {
+            unawaited(
+              widget.player.seek(Duration(milliseconds: targetMs.round())),
+            );
+          }
+          setState(() {
+            _dragPositionMs = null;
+            _hudText = null;
+            _hudIcon = null;
+          });
+          _scheduleHide();
+        },
+        onVerticalDragStart: (details) {
+          if (details.localPosition.dx >= width * 0.5) {
+            _gestureVolumeStart = widget.player.volume;
+          } else {
+            _gestureVolumeStart = null;
+          }
+        },
+        onVerticalDragUpdate: (details) {
+          final currentVol = _gestureVolumeStart;
+          if (currentVol == null) return;
+          final nextVol = (currentVol - details.delta.dy / (height * 0.75))
+              .clamp(0.0, 1.0);
+          _gestureVolumeStart = nextVol;
+          unawaited(widget.player.setVolume(nextVol));
+          _showHud(
+            nextVol <= 0.01
+                ? Icons.volume_off_rounded
+                : Icons.volume_up_rounded,
+            nextVol <= 0.01 ? '已静音' : '音量 ${(nextVol * 100).round()}%',
+          );
+        },
+        onVerticalDragEnd: (_) => _gestureVolumeStart = null,
+      );
+    },
+  );
+
+  Widget _buildTopOverlay(_LivePlayerProps props) {
+    final player = widget.player;
+    final hasMultiEpisodes = props.episodes.length > 1;
+    final activeEp =
+        hasMultiEpisodes &&
+            props.activeEpisodeIndex >= 0 &&
+            props.activeEpisodeIndex < props.episodes.length
+        ? props.episodes[props.activeEpisodeIndex]
+        : null;
+    final fullscreenTitle = [
+      if (props.title.trim().isNotEmpty) props.title.trim(),
+      if (activeEp != null &&
+          activeEp.title.trim().isNotEmpty &&
+          activeEp.title.trim() != props.title.trim())
+        'P${props.activeEpisodeIndex + 1} ${activeEp.title.trim()}',
+    ].join(' · ');
+
+    return SafeArea(
+      bottom: false,
+      top: widget.isFullscreen,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          widget.isFullscreen ? 8 : 6,
+          widget.isFullscreen ? 4 : 2,
+          widget.isFullscreen ? 10 : 6,
+          0,
+        ),
+        child: Row(
+          children: [
+            if (widget.isFullscreen)
+              IconButton(
+                tooltip: '退出全屏',
+                color: Colors.white,
+                onPressed: widget.onToggleFullscreen,
+                icon: const Icon(Icons.arrow_back_rounded),
+              )
+            else
+              BackButton(
+                color: Colors.white,
+                style: IconButton.styleFrom(
+                  backgroundColor: Colors.black38,
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+            if (widget.isFullscreen) ...[
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  fullscreenTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              if (props.watchingCount > 0) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '${props.watchingCount} 人正在看',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ] else
+              const Spacer(),
+            if (player.initialized && !widget.audioOnly) ...[
+              IconButton(
+                tooltip: player.volume <= 0.01 ? '取消静音' : '静音',
+                color: Colors.white,
+                visualDensity: VisualDensity.compact,
+                style: widget.isFullscreen
+                    ? null
+                    : IconButton.styleFrom(backgroundColor: Colors.black38),
+                onPressed: _toggleMute,
+                icon: Icon(
+                  player.volume <= 0.01
+                      ? Icons.volume_off_rounded
+                      : Icons.volume_up_rounded,
+                  size: 19,
+                ),
+              ),
+              const SizedBox(width: 4),
+              IconButton(
+                tooltip: '播放设置',
+                color: Colors.white,
+                visualDensity: VisualDensity.compact,
+                style: widget.isFullscreen
+                    ? null
+                    : IconButton.styleFrom(backgroundColor: Colors.black38),
+                onPressed: _openSettingsPicker,
+                icon: const Icon(Icons.tune_rounded, size: 19),
+              ),
+            ],
+            if (!widget.isFullscreen && props.onReport != null) ...[
+              const SizedBox(width: 4),
+              IconButton(
+                tooltip: '举报作品',
+                color: Colors.white,
+                visualDensity: VisualDensity.compact,
+                style: IconButton.styleFrom(backgroundColor: Colors.black38),
+                onPressed: props.onReport,
+                icon: const Icon(Icons.flag_outlined, size: 19),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSliderWidget(PlaybackAdapter player) {
+    final maxMs = player.duration.inMilliseconds > 0
+        ? player.duration.inMilliseconds.toDouble()
+        : 1.0;
+    final valMs = (_dragPositionMs ?? player.position.inMilliseconds.toDouble())
+        .clamp(0.0, maxMs);
+    final bufferedMs = player.bufferedPosition.inMilliseconds.toDouble().clamp(
+      0.0,
+      maxMs,
+    );
+
+    return SliderTheme(
+      data: const SliderThemeData(
+        trackHeight: 2.5,
+        thumbShape: RoundSliderThumbShape(enabledThumbRadius: 5.5),
+        overlayShape: RoundSliderOverlayShape(overlayRadius: 13),
+        secondaryActiveTrackColor: Colors.white38,
+        inactiveTrackColor: Colors.white24,
+      ),
+      child: Slider(
+        value: valMs,
+        secondaryTrackValue: bufferedMs > valMs ? bufferedMs : null,
+        max: maxMs,
+        onChangeStart: (_) => _hideControls?.cancel(),
+        onChanged: (value) => setState(() => _dragPositionMs = value),
+        onChangeEnd: (value) {
+          player.seek(Duration(milliseconds: value.round()));
+          setState(() => _dragPositionMs = null);
+          _scheduleHide();
+        },
+        semanticFormatterCallback: (value) =>
+            _time(Duration(milliseconds: value.round())),
+      ),
+    );
+  }
+
+  Widget _buildInlineBottomControls(_LivePlayerProps props) {
+    final player = widget.player;
+    final hasNext =
+        props.onSelectEpisode != null &&
+        props.episodes.length > 1 &&
+        props.activeEpisodeIndex + 1 < props.episodes.length;
+    final displayPos = _dragPositionMs != null
+        ? Duration(milliseconds: _dragPositionMs!.round())
+        : player.position;
+    final speedLabel = _speedLabel(player.playbackSpeed);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final textScale = (MediaQuery.textScalerOf(context).scale(10) / 10)
+            .clamp(1.0, 3.0);
+        final effectiveWidth = constraints.maxWidth / textScale;
+        final wideEnoughForSpeed = effectiveWidth >= 260;
+        final wideEnoughForNext = effectiveWidth >= 305;
+        return Theme(
+          data: ThemeData.dark(useMaterial3: true).copyWith(
+            colorScheme: ColorScheme.fromSeed(
+              seedColor: const Color(0xFFD0BCFF),
+              brightness: Brightness.dark,
+            ),
+          ),
+          child: DefaultTextStyle(
+            style: const TextStyle(
+              fontSize: 11.5,
+              color: Colors.white,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Row(
+                children: [
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: player.playing ? '暂停' : '播放',
+                    onPressed: () {
+                      player.toggle();
+                      _scheduleHide();
+                    },
+                    icon: Icon(
+                      player.playing
+                          ? Icons.pause_rounded
+                          : Icons.play_arrow_rounded,
+                    ),
+                  ),
+                  if (hasNext && wideEnoughForNext)
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: '下一集',
+                      onPressed: () {
+                        props.onSelectEpisode?.call(
+                          props.activeEpisodeIndex + 1,
+                        );
+                        _scheduleHide();
+                      },
+                      icon: const Icon(Icons.skip_next_rounded, size: 21),
+                    ),
+                  Text(_time(displayPos)),
+                  Expanded(child: _buildSliderWidget(player)),
+                  Text(_time(player.duration)),
+                  if (!widget.audioOnly && wideEnoughForSpeed) ...[
+                    const SizedBox(width: 4),
+                    Semantics(
+                      button: true,
+                      label: '倍速',
+                      child: Tooltip(
+                        message: '倍速',
+                        child: InkWell(
+                          key: const ValueKey('video-speed-button'),
+                          borderRadius: BorderRadius.circular(6),
+                          onTap: _openSpeedPicker,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 5,
+                            ),
+                            child: Text(
+                              speedLabel,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: (player.playbackSpeed - 1.0).abs() > 0.01
+                                    ? const Color(0xFFD0BCFF)
+                                    : Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (!widget.audioOnly && widget.onToggleFullscreen != null)
+                    IconButton(
+                      key: const ValueKey('video-fullscreen-button'),
+                      visualDensity: VisualDensity.compact,
+                      tooltip: '全屏',
+                      onPressed: widget.onToggleFullscreen,
+                      icon: const Icon(Icons.fullscreen_rounded, size: 23),
+                    )
+                  else
+                    const SizedBox(width: 8),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildFullscreenBottomDeck(_LivePlayerProps props) {
+    final player = widget.player;
+    final hasMulti = props.episodes.length > 1 && props.onSelectEpisode != null;
+    final canPrev = hasMulti && props.activeEpisodeIndex > 0;
+    final canNext =
+        hasMulti && props.activeEpisodeIndex + 1 < props.episodes.length;
+    final displayPos = _dragPositionMs != null
+        ? Duration(milliseconds: _dragPositionMs!.round())
+        : player.position;
+    final speedLabel = _speedLabel(player.playbackSpeed);
+
+    return Theme(
+      data: ThemeData.dark(useMaterial3: true).copyWith(
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFFD0BCFF),
+          brightness: Brightness.dark,
+        ),
+      ),
+      child: DefaultTextStyle(
+        style: const TextStyle(
+          fontSize: 12,
+          color: Colors.white,
+          fontFeatures: [FontFeature.tabularFigures()],
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Text(_time(displayPos)),
+                    Expanded(child: _buildSliderWidget(player)),
+                    Text(_time(player.duration)),
+                  ],
+                ),
+                Row(
+                  children: [
+                    if (hasMulti)
+                      IconButton(
+                        tooltip: '上一集',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: canPrev
+                            ? () {
+                                props.onSelectEpisode?.call(
+                                  props.activeEpisodeIndex - 1,
+                                );
+                                _scheduleHide();
+                              }
+                            : null,
+                        icon: const Icon(Icons.skip_previous_rounded, size: 24),
+                      ),
+                    IconButton(
+                      tooltip: player.playing ? '暂停' : '播放',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () {
+                        player.toggle();
+                        _scheduleHide();
+                      },
+                      icon: Icon(
+                        player.playing
+                            ? Icons.pause_rounded
+                            : Icons.play_arrow_rounded,
+                        size: 28,
+                      ),
+                    ),
+                    if (hasMulti)
+                      IconButton(
+                        tooltip: '下一集',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: canNext
+                            ? () {
+                                props.onSelectEpisode?.call(
+                                  props.activeEpisodeIndex + 1,
+                                );
+                                _scheduleHide();
+                              }
+                            : null,
+                        icon: const Icon(Icons.skip_next_rounded, size: 24),
+                      ),
+                    Expanded(
+                      child:
+                          (props.onToggleDanmaku != null ||
+                              props.onComposeDanmaku != null)
+                          ? Align(
+                              alignment: Alignment.centerLeft,
+                              child: Padding(
+                                padding: const EdgeInsets.only(
+                                  left: 4,
+                                  right: 12,
+                                ),
+                                child: DanmakuControlPill(
+                                  key: const ValueKey(
+                                    'fullscreen-danmaku-pill',
+                                  ),
+                                  composeKey: const ValueKey(
+                                    'fullscreen-danmaku-compose',
+                                  ),
+                                  toggleKey: const ValueKey(
+                                    'fullscreen-danmaku-toggle',
+                                  ),
+                                  enabled: props.danmakuEnabled,
+                                  onToggle: props.onToggleDanmaku == null
+                                      ? null
+                                      : () {
+                                          props.onToggleDanmaku?.call();
+                                          _scheduleHide();
+                                        },
+                                  onCompose: props.onComposeDanmaku == null
+                                      ? null
+                                      : () {
+                                          _hideControls?.cancel();
+                                          props.onComposeDanmaku?.call();
+                                        },
+                                  placeholder: '发个弹幕见证当下…',
+                                  toggleLeading: true,
+                                  tone: DanmakuControlTone.overlay,
+                                  composeMinWidth: 148,
+                                  composeMaxWidth: 196,
+                                ),
+                              ),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                    if (hasMulti)
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                        ),
+                        onPressed: () => _openEpisodesPicker(props),
+                        child: Text(
+                          '选集 (${props.activeEpisodeIndex + 1}/${props.episodes.length})',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        foregroundColor:
+                            (player.playbackSpeed - 1.0).abs() > 0.01
+                            ? const Color(0xFFD0BCFF)
+                            : Colors.white,
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      onPressed: _openSpeedPicker,
+                      child: Text(
+                        speedLabel,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '退出全屏',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: widget.onToggleFullscreen,
+                      icon: const Icon(Icons.fullscreen_exit_rounded, size: 25),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFullscreenSideDrawer(_LivePlayerProps props) {
+    if (_drawer == _SideDrawerKind.none) return const SizedBox.shrink();
+    return Positioned(
+      top: 0,
+      bottom: 0,
+      right: 0,
+      width: 256,
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          color: Color(0xE8141218),
+          border: Border(left: BorderSide(color: Colors.white12)),
+        ),
+        child: SafeArea(
+          left: false,
+          child: switch (_drawer) {
+            _SideDrawerKind.speed => ListView(
+              padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
+              children: [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(8, 0, 8, 10),
+                  child: Text(
+                    '播放倍速',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                for (final s in _speeds)
+                  ListTile(
+                    dense: true,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    title: Text(
+                      '${s}x',
+                      style: TextStyle(
+                        color: (widget.player.playbackSpeed - s).abs() < 0.02
+                            ? const Color(0xFFD0BCFF)
+                            : Colors.white,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    trailing: (widget.player.playbackSpeed - s).abs() < 0.02
+                        ? const Icon(
+                            Icons.check_rounded,
+                            color: Color(0xFFD0BCFF),
+                            size: 18,
+                          )
+                        : null,
+                    onTap: () => _selectSpeed(s),
+                  ),
+              ],
+            ),
+            _SideDrawerKind.episodes => ListView.separated(
+              padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
+              itemCount: props.episodes.length + 1,
+              separatorBuilder: (_, index) =>
+                  SizedBox(height: index == 0 ? 8 : 2),
+              itemBuilder: (context, rawIndex) {
+                if (rawIndex == 0) {
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Row(
+                      children: [
+                        const Text(
+                          '选择分集',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const Spacer(),
+                        Text(
+                          '${props.activeEpisodeIndex + 1}/${props.episodes.length}',
+                          style: const TextStyle(
+                            color: Colors.white60,
+                            fontSize: 12,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+                final i = rawIndex - 1;
+                final selected = i == props.activeEpisodeIndex;
+                return Material(
+                  color: selected
+                      ? const Color(0x29D0BCFF)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () {
+                      props.onSelectEpisode?.call(i);
+                      setState(() => _drawer = _SideDrawerKind.none);
+                      _scheduleHide();
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 9.5,
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              props.episodes[i].title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: selected
+                                    ? const Color(0xFFD0BCFF)
+                                    : Colors.white,
+                                fontSize: 13.5,
+                                height: 1.25,
+                                fontWeight: selected
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                              ),
+                            ),
+                          ),
+                          if (selected) ...[
+                            const SizedBox(width: 8),
+                            const Icon(
+                              Icons.equalizer_rounded,
+                              size: 16,
+                              color: Color(0xFFD0BCFF),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+            _SideDrawerKind.settings => ListView(
+              padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 14),
+              children: [
+                const Text(
+                  '画面与播放',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  '画面尺寸',
+                  style: TextStyle(color: Colors.white70, fontSize: 12.5),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final mode in VideoFitMode.values)
+                      ChoiceChip(
+                        label: Text(mode.label),
+                        selected: widget.fitMode.value == mode,
+                        onSelected: (_) => widget.fitMode.value = mode,
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    '单集循环',
+                    style: TextStyle(color: Colors.white, fontSize: 13.5),
+                  ),
+                  value: widget.player.looping,
+                  onChanged: (val) => widget.player.setLooping(val),
+                ),
+              ],
+            ),
+            _SideDrawerKind.none => const SizedBox.shrink(),
+          },
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([
+      widget.player,
+      widget.liveProps,
+      widget.fitMode,
+    ]),
+    builder: (context, _) {
+      final player = widget.player;
+      final props = widget.liveProps.value;
+      final fit = widget.fitMode.value;
+      final showControls =
+          _controlsVisible || !player.playing || _accessibleNavigation;
+      final progressRatio =
+          player.initialized && player.duration.inMilliseconds > 0
+          ? (player.position.inMilliseconds / player.duration.inMilliseconds)
+                .clamp(0.0, 1.0)
+          : 0.0;
+
+      return ColoredBox(
+        color: Colors.black,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (!player.initialized && widget.poster != null)
+              Opacity(
+                opacity: player.error == null ? .55 : .25,
+                child: widget.poster,
+              )
+            else if (player.initialized)
+              widget.audioOnly
+                  ? const Center(
+                      child: Icon(
+                        Icons.music_note,
+                        size: 48,
+                        color: Colors.white,
+                      ),
+                    )
+                  : _buildVideoFrame(player, fit),
+            if (!widget.audioOnly &&
+                props.danmakuEnabled &&
+                props.danmakuItems.isNotEmpty &&
+                player.initialized &&
+                player.error == null)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DanmakuOverlay(
+                    player: player,
+                    items: props.danmakuItems,
+                  ),
+                ),
+              ),
+            if (player.error != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 40, 24, 12),
+                child: Center(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          player.error!,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                          ),
+                        ),
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            foregroundColor: const Color(0xFFD0BCFF),
+                          ),
+                          onPressed: () => player.open(props.source),
+                          child: const Text('重新加载'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              )
+            else ...[
+              if (player.initialized)
+                Positioned.fill(child: _buildGestureLayer(context)),
+              if (!player.initialized || player.buffering)
+                const IgnorePointer(
+                  child: Center(
+                    child: SizedBox.square(
+                      dimension: 28,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+            // Center HUD toast for seek / volume / 2.0x boost / double-tap
+            if (_hudText != null)
+              IgnorePointer(
+                child: Align(
+                  alignment: _speedBoosting
+                      ? const Alignment(0, -0.78)
+                      : Alignment.center,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xCC141218),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_hudIcon != null) ...[
+                          Icon(
+                            _hudIcon,
+                            size: 17,
+                            color: const Color(0xFFD0BCFF),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        Text(
+                          _hudText!,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            // Top & Bottom Scrims + Controls (hidden when screen-locked!)
+            if (!_locked &&
+                (showControls ||
+                    !player.initialized ||
+                    player.error != null)) ...[
+              if (widget.showTopBar)
+                const Positioned(
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  height: 64,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Color(0x99000000), Colors.transparent],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              if (player.initialized && player.error == null)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  height: widget.isFullscreen ? 96 : 56,
+                  child: const IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Colors.transparent, Color(0xBD000000)],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              if (widget.showTopBar)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  child: _buildTopOverlay(props),
+                ),
+              if (player.initialized && player.error == null)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: widget.isFullscreen
+                      ? _buildFullscreenBottomDeck(props)
+                      : _buildInlineBottomControls(props),
+                ),
+            ],
+            // Fullscreen lock/unlock button on left & right edge
+            if (widget.isFullscreen && showControls)
+              Positioned(
+                left: 16,
+                top: 0,
+                bottom: 0,
+                child: Center(
+                  child: SafeArea(
+                    child: IconButton(
+                      key: const ValueKey('video-lock-button'),
+                      tooltip: _locked ? '解锁屏幕' : '锁定屏幕',
+                      style: IconButton.styleFrom(
+                        backgroundColor: Colors.black54,
+                        foregroundColor: Colors.white,
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          _locked = !_locked;
+                          _drawer = _SideDrawerKind.none;
+                        });
+                        _showHud(
+                          _locked
+                              ? Icons.lock_rounded
+                              : Icons.lock_open_rounded,
+                          _locked ? '已锁定屏幕' : '已解锁',
+                        );
+                        _scheduleHide();
+                      },
+                      icon: Icon(
+                        _locked ? Icons.lock_rounded : Icons.lock_open_rounded,
+                        size: 20,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            // Thin bottom progress line when controls auto-hide during playback
+            if (!showControls &&
+                !widget.isFullscreen &&
+                player.initialized &&
+                player.error == null)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: 2,
+                child: IgnorePointer(
+                  child: LinearProgressIndicator(
+                    value: progressRatio,
+                    backgroundColor: Colors.white12,
+                    valueColor: const AlwaysStoppedAnimation<Color>(
+                      Color(0xFFD0BCFF),
+                    ),
+                  ),
+                ),
+              ),
+            if (widget.isFullscreen) _buildFullscreenSideDrawer(props),
+          ],
+        ),
+      );
+    },
+  );
+}

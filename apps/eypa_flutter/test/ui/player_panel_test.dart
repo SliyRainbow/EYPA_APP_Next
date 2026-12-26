@@ -1,0 +1,494 @@
+import 'package:eypa/domain/models/resource.dart';
+import 'package:eypa/features/playback/danmaku_control_pill.dart';
+import 'package:eypa/features/playback/episode_picker.dart';
+import 'package:eypa/features/playback/player_panel.dart';
+import 'package:eypa/platform/playback/playback_adapter.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+// The test adapter intentionally keeps mutable private playback state while
+// exposing the stable constructor names used by the widget tests.
+// ignore_for_file: prefer_initializing_formals
+
+class TestPlayer extends PlaybackAdapter {
+  TestPlayer({
+    bool playing = false,
+    Duration position = Duration.zero,
+    this.duration = const Duration(minutes: 1),
+  }) : _playing = playing,
+       _position = position;
+
+  final List<Duration> seeks = [];
+  bool _playing;
+  Duration _position;
+  double _playbackSpeed = 1.0;
+  double _volume = 1.0;
+  bool _looping = false;
+  bool disposed = false;
+
+  @override
+  bool get initialized => true;
+  @override
+  bool get playing => _playing;
+  @override
+  bool get buffering => false;
+  @override
+  Duration get position => _position;
+  @override
+  final Duration duration;
+  @override
+  Duration get bufferedPosition => const Duration(seconds: 35);
+  @override
+  double get aspectRatio => 16 / 9;
+  @override
+  double get playbackSpeed => _playbackSpeed;
+  @override
+  double get volume => _volume;
+  @override
+  bool get looping => _looping;
+  @override
+  String? get error => null;
+
+  @override
+  Future<void> open(String source) async {}
+
+  @override
+  Future<void> toggle() async {
+    _playing = !_playing;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> pause() async {
+    if (!_playing) return;
+    _playing = false;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> seek(Duration position) async {
+    seeks.add(position);
+    _position = position;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> setPlaybackSpeed(double speed) async {
+    _playbackSpeed = speed;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> setVolume(double volume) async {
+    _volume = volume;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> setLooping(bool loop) async {
+    _looping = loop;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    disposed = true;
+    super.dispose();
+  }
+
+  @override
+  Widget surface() =>
+      const SizedBox.expand(key: ValueKey('test-video-surface'));
+}
+
+void main() {
+  testWidgets('a drag sends one native seek only after the gesture ends', (
+    tester,
+  ) async {
+    final player = TestPlayer();
+    addTearDown(() {
+      if (!player.disposed) player.dispose();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: PlayerPanel(player: player, source: 'fixture'),
+        ),
+      ),
+    );
+    await tester.pump();
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(Slider)),
+    );
+    await gesture.moveBy(const Offset(30, 0));
+    await tester.pump();
+    await gesture.moveBy(const Offset(30, 0));
+    await tester.pump();
+    expect(player.seeks, isEmpty);
+    await gesture.up();
+    await tester.pump();
+    expect(player.seeks, hasLength(1));
+    expect(player.seeks.single, greaterThan(Duration.zero));
+  });
+
+  testWidgets(
+    'time controls are readable on the dark video surface with large text',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        tester.platformDispatcher.clearTextScaleFactorTestValue();
+      });
+      final player = TestPlayer();
+      addTearDown(() {
+        if (!player.disposed) player.dispose();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PlayerPanel(player: player, source: 'fixture'),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(
+        DefaultTextStyle.of(tester.element(find.text('1:00'))).style.color,
+        Colors.white,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'inline controls expose episode switch, playback speed picker, mute and fit settings',
+    (tester) async {
+      final player = TestPlayer();
+      addTearDown(() {
+        if (!player.disposed) player.dispose();
+      });
+      final selectedEpisodes = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PlayerPanel(
+              player: player,
+              source: 'ep1',
+              title: '测试视频',
+              showTopBar: true,
+              episodes: [Episode('第一话', 'ep1'), Episode('第二话', 'ep2')],
+              activeEpisodeIndex: 0,
+              onSelectEpisode: selectedEpisodes.add,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('P1/2'), findsNothing);
+
+      await tester.tap(find.byTooltip('下一集'));
+      await tester.pump();
+      expect(selectedEpisodes, [1]);
+
+      await tester.tap(find.byKey(const ValueKey('video-speed-button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('1.5x'));
+      await tester.pumpAndSettle();
+      expect(player.playbackSpeed, closeTo(1.5, 0.01));
+      expect(find.text('1.5x'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('静音'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(player.volume, 0.0);
+
+      await tester.tap(find.byTooltip('取消静音'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(player.volume, 1.0);
+
+      await tester.tap(find.byTooltip('播放设置'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('单集循环播放'));
+      await tester.pump();
+      expect(player.looping, isTrue);
+    },
+  );
+
+  testWidgets(
+    'double-tap zones seek ±10s or toggle play, and long-press boosts to 2.0x',
+    (tester) async {
+      final player = TestPlayer(
+        playing: true,
+        position: const Duration(seconds: 20),
+      );
+      await player.setPlaybackSpeed(1.25);
+      addTearDown(() {
+        if (!player.disposed) player.dispose();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 400,
+                child: PlayerPanel(player: player, source: 'fixture'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final box = tester.getRect(find.byType(PlayerPanel));
+      final rightZone = Offset(box.left + box.width * 0.85, box.center.dy);
+      final leftZone = Offset(box.left + box.width * 0.15, box.center.dy);
+      final centerZone = box.center;
+
+      // Double-tap right -> +10s
+      await tester.tapAt(rightZone);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tapAt(rightZone);
+      await tester.pump(kDoubleTapTimeout + const Duration(milliseconds: 100));
+      expect(player.seeks.last, const Duration(seconds: 30));
+
+      // Double-tap left -> -10s
+      await tester.tapAt(leftZone);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tapAt(leftZone);
+      await tester.pump(kDoubleTapTimeout + const Duration(milliseconds: 100));
+      expect(player.seeks.last, const Duration(seconds: 20));
+
+      // Double-tap center -> pause
+      await tester.tapAt(centerZone);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tapAt(centerZone);
+      await tester.pump(kDoubleTapTimeout + const Duration(milliseconds: 100));
+      expect(player.playing, isFalse);
+
+      // Resume and test long-press 2.0x boost + restore
+      await player.toggle();
+      await tester.pump();
+      final hold = await tester.startGesture(centerZone);
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 100));
+      expect(player.playbackSpeed, closeTo(2.0, 0.01));
+      expect(find.text('2.0x 倍速播放中'), findsOneWidget);
+
+      await hold.up();
+      await tester.pump(const Duration(seconds: 4));
+      expect(player.playbackSpeed, closeTo(1.25, 0.01));
+    },
+  );
+
+  testWidgets(
+    'fullscreen reuses player, supports lock screen and episode drawer, and exits cleanly',
+    (tester) async {
+      final player = TestPlayer();
+      addTearDown(() {
+        if (!player.disposed) player.dispose();
+      });
+      final selectedEpisodes = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PlayerPanel(
+              player: player,
+              source: 'ep1',
+              title: '测试番剧',
+              showTopBar: true,
+              episodes: [Episode('序章', 'ep1'), Episode('终章', 'ep2')],
+              activeEpisodeIndex: 0,
+              onSelectEpisode: selectedEpisodes.add,
+              onComposeDanmaku: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(find.byKey(const ValueKey('video-fullscreen-button')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('fullscreen-video-stage')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('测试番剧 · P1 序章'), findsOneWidget);
+      expect(
+        tester.getRect(find.byIcon(Icons.fullscreen_exit_rounded)).right,
+        greaterThan(740),
+      );
+
+      // Open fullscreen side episode drawer and select episode 2
+      await tester.tap(find.text('选集 (1/2)'));
+      await tester.pump();
+      await tester.tap(find.text('终章'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(selectedEpisodes, [1]);
+
+      // Lock screen hides controls; unlock restores them
+      await tester.tap(find.byKey(const ValueKey('video-lock-button')));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byIcon(Icons.fullscreen_exit_rounded), findsNothing);
+      expect(find.byTooltip('解锁屏幕'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('video-lock-button')));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byIcon(Icons.fullscreen_exit_rounded), findsOneWidget);
+
+      // Exit fullscreen without disposing shared player
+      await tester.tap(find.byIcon(Icons.fullscreen_exit_rounded));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('fullscreen-video-stage')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('video-fullscreen-button')),
+        findsOneWidget,
+      );
+      expect(player.disposed, isFalse);
+    },
+  );
+
+  testWidgets(
+    'unified DanmakuControlPill smoothly collapses compose input into toggle button',
+    (tester) async {
+      var enabled = true;
+      var composeTapped = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) => Align(
+                alignment: Alignment.centerRight,
+                child: DanmakuControlPill(
+                  key: const ValueKey('inline-pill'),
+                  composeKey: const ValueKey('inline-compose'),
+                  toggleKey: const ValueKey('inline-toggle'),
+                  enabled: enabled,
+                  onToggle: () => setState(() => enabled = !enabled),
+                  onCompose: () => composeTapped++,
+                  toggleLeading: false,
+                  tone: DanmakuControlTone.surface,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final openRect = tester.getRect(
+        find.byKey(const ValueKey('inline-pill')),
+      );
+      expect(find.text('点我发弹幕'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('inline-compose')));
+      await tester.pump();
+      expect(composeTapped, 1);
+
+      // Tap toggle to turn off danmaku: right edge stays anchored while width animates down
+      await tester.tap(find.byKey(const ValueKey('inline-toggle')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 90));
+      final midRect = tester.getRect(find.byKey(const ValueKey('inline-pill')));
+      expect(midRect.right, closeTo(openRect.right, 0.5));
+      expect(midRect.width, lessThan(openRect.width - 10));
+
+      await tester.pumpAndSettle();
+      final closedRect = tester.getRect(
+        find.byKey(const ValueKey('inline-pill')),
+      );
+      expect(closedRect.right, closeTo(openRect.right, 0.5));
+      expect(closedRect.width, closeTo(38.0, 2.0));
+      expect(find.text('点我发弹幕'), findsNothing);
+
+      // Tap toggle again to smoothly expand back
+      await tester.tap(find.byKey(const ValueKey('inline-toggle')));
+      await tester.pumpAndSettle();
+      final reopenedRect = tester.getRect(
+        find.byKey(const ValueKey('inline-pill')),
+      );
+      expect(reopenedRect.width, closeTo(openRect.width, 0.5));
+      expect(find.text('点我发弹幕'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'EpisodeSectionCard aligns single-row bar symmetrically and opens compact single-column sheet',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final episodes = [
+        Episode('第一集：未卜之果', 'ep1', durationMs: 571000),
+        Episode('第二集：唤醒', 'ep2', durationMs: 480000),
+        Episode('第三集：方舟', 'ep3'),
+      ];
+      final activeNotifier = ValueNotifier<int>(0);
+      addTearDown(activeNotifier.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: ValueListenableBuilder<int>(
+                valueListenable: activeNotifier,
+                builder: (context, active, _) => EpisodeSectionCard(
+                  episodes: episodes,
+                  activeIndex: active,
+                  onSelect: (index) => activeNotifier.value = index,
+                  onOpenSheet: () => showEpisodePickerSheet(
+                    context,
+                    listenable: activeNotifier,
+                    episodesBuilder: () => episodes,
+                    activeIndexBuilder: () => activeNotifier.value,
+                    onSelect: (index) => activeNotifier.value = index,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Bar aligns flush with outer 16dp horizontal padding and right chevron sits near right edge
+      final cardRect = tester.getRect(
+        find.byKey(const ValueKey('episode-section-card')),
+      );
+      expect(cardRect.left, closeTo(16, 0.5));
+      expect(cardRect.right, closeTo(390 - 16, 0.5));
+      final chevronRect = tester.getRect(
+        find.byIcon(Icons.chevron_right_rounded),
+      );
+      expect(cardRect.right - chevronRect.right, lessThanOrEqualTo(14));
+
+      // Open compact single-column episode sheet
+      await tester.tap(find.byKey(const ValueKey('episode-section-header')));
+      await tester.pumpAndSettle();
+      expect(find.text('共 3 集'), findsOneWidget);
+      expect(find.text('9:31'), findsOneWidget);
+
+      final ep1Rect = tester.getRect(find.text('第一集：未卜之果'));
+      final ep2Rect = tester.getRect(find.text('第二集：唤醒'));
+      expect(ep2Rect.top, greaterThan(ep1Rect.bottom));
+      // Compact vertical rhythm (< 48dp center-to-center instead of 56dp+ sparse ListTiles)
+      expect(ep2Rect.center.dy - ep1Rect.center.dy, lessThan(48));
+
+      await tester.tap(find.text('第二集：唤醒'));
+      await tester.pumpAndSettle();
+      expect(activeNotifier.value, 1);
+      expect(find.textContaining('2/3 · 第二集：唤醒'), findsOneWidget);
+    },
+  );
+}

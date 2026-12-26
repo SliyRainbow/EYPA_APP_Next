@@ -1,0 +1,41 @@
+name: eypa
+description: EYPA content community — shared Flutter application.
+publish_to: none
+version: 0.6.1012-alpha.1+10
+
+environment:
+  sdk: '>=3.12.2 <4.0.0'
+  flutter: '>=3.44.9'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  crypto: 3.0.7
+  http: 1.6.0
+  html: 0.15.7
+  flutter_widget_from_html_core: 0.17.0
+  video_player: 2.10.1
+  video_player_ohos:
+    git:
+      url: https://atomgit.com/CPF-Flutter/flutter_packages.git
+      path: packages/video_player/video_player_ohos
+      ref: 97e9265ae2ab44c913d5d943ad68bec0c07a040e
+
+dev_dependencies:
+  integration_test:
+    sdk: flutter
+  flutter_test:
+    sdk: flutter
+  flutter_lints: 6.0.0
+  video_player_platform_interface: 6.7.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/brand/eypa-logo.webp
+    - assets/brand/eypa-mark.webp
+    - assets/demo/
+    - assets/smilies/classic/
+    - assets/smilies/pony/

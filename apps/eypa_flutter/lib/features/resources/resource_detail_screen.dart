@@ -1,0 +1,1261 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../../core/media/media_image_cache.dart';
+import '../../design_system/app_system_ui.dart';
+import '../../design_system/components/content_report_dialog.dart';
+import '../../design_system/components/media_image.dart';
+import '../../design_system/components/shimmer_skeleton.dart';
+import '../../design_system/components/state_panel.dart';
+import '../../domain/models/download_request.dart';
+import '../../domain/models/resource.dart';
+import '../../domain/models/user_profile.dart';
+import '../../platform/playback/media_session_service.dart';
+import '../../platform/playback/playback_adapter.dart';
+import '../../platform/sharing/share_service.dart';
+import '../comments/comment_editor.dart';
+import '../comments/comments_panel.dart';
+import '../comments/comments_view_model.dart';
+import '../literature/literature_chapter_tile.dart';
+import '../playback/background_music.dart';
+import '../playback/danmaku_control_pill.dart';
+import '../playback/danmaku_overlay.dart';
+import '../playback/episode_picker.dart';
+import '../playback/player_panel.dart';
+import 'game_info_section.dart';
+import 'music_player_panel.dart';
+import 'related_resource_list.dart';
+import 'resource_actions.dart';
+import 'resource_author_bar.dart';
+import 'resource_body.dart';
+import 'resource_detail_view_model.dart';
+import 'resource_download_sheet.dart';
+import 'resource_gallery_pager.dart';
+import 'resource_share_sheet.dart';
+
+class ResourceDetailScreen extends StatefulWidget {
+  const ResourceDetailScreen({
+    super.key,
+    required this.model,
+    required this.sharing,
+    required this.comments,
+    required this.images,
+    required this.player,
+    required this.onAuthor,
+    required this.onComments,
+    required this.onLogin,
+    required this.onGallery,
+    required this.onDownload,
+    required this.onOpenResource,
+    this.onOpenChapter,
+    this.backgroundMusic,
+    this.mediaSession = const NoopMediaSessionService(),
+  });
+
+  final ResourceDetailViewModel model;
+  final ShareService sharing;
+  final MediaSessionService mediaSession;
+  final BackgroundMusic? backgroundMusic;
+  final CommentsViewModel comments;
+  final MediaImageCache images;
+  final PlaybackAdapter player;
+  final ValueChanged<int> onAuthor, onComments;
+  final VoidCallback onLogin;
+  final void Function(List<String> images, int index) onGallery;
+  final ValueChanged<DownloadRequest> onDownload;
+  final ValueChanged<Resource> onOpenResource;
+  final ValueChanged<int>? onOpenChapter;
+
+  @override
+  State<ResourceDetailScreen> createState() => _ResourceDetailScreenState();
+}
+
+class _ResourceDetailScreenState extends State<ResourceDetailScreen>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabs;
+  final _playerKey = GlobalKey();
+  final Object _sessionOwner = Object();
+  bool _expanded = false, _commentsVisited = false, _sessionAttached = false;
+  int _tabIndex = 0;
+  MediaSessionMetadata? _lastSentMeta;
+  bool? _lastSentPlaying, _lastSentBuffering;
+  int _lastSentPosMs = -1, _lastSentDurMs = -1, _lastStatePushEpochMs = 0;
+  String _artworkSource = '';
+  Uint8List? _artworkBytes;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabs = TabController(length: 2, vsync: this)..addListener(_tabChanged);
+    widget.model.addListener(_syncMediaSession);
+    widget.player.addListener(_syncMediaSession);
+    widget.model.load();
+    _syncMediaSession();
+  }
+
+  @override
+  void didUpdateWidget(covariant ResourceDetailScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.mediaSession != widget.mediaSession && _sessionAttached) {
+      oldWidget.mediaSession.detachOwner(_sessionOwner);
+      _sessionAttached = false;
+      _lastSentMeta = null;
+    }
+    if (oldWidget.player != widget.player) {
+      oldWidget.player.removeListener(_syncMediaSession);
+      widget.player.addListener(_syncMediaSession);
+    }
+    if (oldWidget.model != widget.model) {
+      oldWidget.model.removeListener(_syncMediaSession);
+      widget.model.addListener(_syncMediaSession);
+      _expanded = false;
+      _commentsVisited = false;
+      _lastSentMeta = null;
+      widget.model.load();
+    }
+    _syncMediaSession();
+  }
+
+  void _ensureSessionAttached() {
+    if (_sessionAttached) return;
+    _sessionAttached = true;
+    widget.mediaSession.attachOwner(
+      _sessionOwner,
+      MediaSessionCommandHandler(
+        onPlay: () => unawaited(widget.player.play()),
+        onPause: () => unawaited(widget.player.pause()),
+        onToggle: () => unawaited(widget.player.toggle()),
+        onSeek: (pos) => unawaited(widget.player.seek(pos)),
+        onPrevious: () {
+          final m = widget.model;
+          if (m.resource.episodes.length > 1 && m.episode > 0) {
+            m.selectEpisode(m.episode - 1);
+          }
+        },
+        onNext: () {
+          final m = widget.model;
+          if (m.resource.episodes.length > 1 &&
+              m.episode + 1 < m.resource.episodes.length) {
+            m.selectEpisode(m.episode + 1);
+          }
+        },
+      ),
+    );
+  }
+
+  Future<void> _loadSessionArtwork(String source) async {
+    _artworkSource = source;
+    _artworkBytes = null;
+    if (source.isEmpty) return;
+    try {
+      Uint8List bytes;
+      if (source.startsWith('asset:')) {
+        final data = await rootBundle.load(source.substring(6));
+        bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      } else {
+        bytes = await widget.images.load(source);
+      }
+      if (!mounted || _artworkSource != source) return;
+      _artworkBytes = bytes;
+      _syncMediaSession();
+    } catch (_) {
+      // Missing cover art must never interrupt media session control.
+    }
+  }
+
+  void _syncMediaSession() {
+    if (!mounted) return;
+    final model = widget.model;
+    final resource = model.resource;
+    final isVideo = resource.kind == ResourceKind.video;
+    final isMusic = resource.kind == ResourceKind.music;
+    if (isVideo && !model.loading && widget.player.initialized) {
+      model.updateDanmakuPosition(widget.player.position);
+    }
+    if (model.loading ||
+        (!isVideo && !isMusic) ||
+        model.error != null ||
+        resource.episodes.isEmpty ||
+        model.episode < 0 ||
+        model.episode >= resource.episodes.length) {
+      if (_sessionAttached) {
+        _sessionAttached = false;
+        _lastSentMeta = null;
+        _lastSentPosMs = -1;
+        _artworkSource = '';
+        _artworkBytes = null;
+        widget.mediaSession.detachOwner(_sessionOwner);
+      }
+      return;
+    }
+
+    _ensureSessionAttached();
+
+    final cover = resource.cover.trim();
+    if (cover != _artworkSource) {
+      unawaited(_loadSessionArtwork(cover));
+    }
+
+    final activeTrack = resource.episodes[model.episode];
+    final resolvedTitle = activeTrack.title.trim().isNotEmpty
+        ? activeTrack.title.trim()
+        : resource.title.trim();
+    final resolvedArtist = activeTrack.artist.trim().isNotEmpty
+        ? activeTrack.artist.trim()
+        : (resource.music?.albumArtist ?? '').trim().isNotEmpty
+        ? resource.music!.albumArtist.trim()
+        : resource.author.trim();
+    final resolvedAlbum = (resource.music?.albumTitle ?? '').trim();
+    final playerDurMs = widget.player.duration.inMilliseconds;
+    final effectiveDurMs = playerDurMs > 0
+        ? playerDurMs
+        : (activeTrack.durationMs ?? resource.durationMs ?? 0);
+
+    final meta = MediaSessionMetadata(
+      assetId:
+          '${resource.id}:${activeTrack.id > 0 ? activeTrack.id : model.episode}',
+      title: resolvedTitle.isEmpty ? 'EYPA' : resolvedTitle,
+      artist: resolvedArtist,
+      album: resolvedAlbum,
+      durationMs: effectiveDurMs,
+      lyric: isMusic && model.lrcLines.isNotEmpty ? model.lyricsText : null,
+      artworkBytes: _artworkBytes,
+      isVideo: isVideo,
+      canSkipPrevious: resource.episodes.length > 1 && model.episode > 0,
+      canSkipNext:
+          resource.episodes.length > 1 &&
+          model.episode + 1 < resource.episodes.length,
+    );
+    if (!meta.sameContentAs(_lastSentMeta)) {
+      if (meta.assetId != _lastSentMeta?.assetId) _lastSentPosMs = -1;
+      _lastSentMeta = meta;
+      unawaited(widget.mediaSession.updateMetadata(_sessionOwner, meta));
+    }
+
+    final playing = widget.player.playing;
+    final buffering = widget.player.buffering;
+    final posMs = widget.player.position.inMilliseconds;
+    final nowEpochMs = DateTime.now().millisecondsSinceEpoch;
+    final elapsedSincePush = (nowEpochMs - _lastStatePushEpochMs).clamp(
+      0,
+      3600000,
+    );
+    final expectedPosMs = _lastSentPlaying == true
+        ? _lastSentPosMs + elapsedSincePush
+        : _lastSentPosMs;
+    final stateChanged =
+        playing != _lastSentPlaying ||
+        buffering != _lastSentBuffering ||
+        effectiveDurMs != _lastSentDurMs ||
+        _lastSentPosMs < 0 ||
+        (posMs - expectedPosMs).abs() > 1500 ||
+        (playing && elapsedSincePush >= 15000);
+    if (stateChanged) {
+      _lastSentPlaying = playing;
+      _lastSentBuffering = buffering;
+      _lastSentPosMs = posMs;
+      _lastSentDurMs = effectiveDurMs;
+      _lastStatePushEpochMs = nowEpochMs;
+      unawaited(
+        widget.mediaSession.updatePlaybackState(
+          _sessionOwner,
+          MediaSessionPlaybackState(
+            playing: playing,
+            buffering: buffering,
+            positionMs: posMs,
+            durationMs: effectiveDurMs,
+          ),
+        ),
+      );
+    }
+  }
+
+  void _tabChanged() {
+    if (_tabs.index != _tabIndex) {
+      setState(() {
+        _tabIndex = _tabs.index;
+        _commentsVisited = _commentsVisited || _tabIndex == 1;
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.model.removeListener(_syncMediaSession);
+    widget.player.removeListener(_syncMediaSession);
+    final meta = _lastSentMeta;
+    final retained =
+        _sessionAttached &&
+        meta != null &&
+        !meta.isVideo &&
+        widget.model.resource.kind == ResourceKind.music &&
+        widget.backgroundMusic?.retain(
+              widget.player,
+              meta,
+              widget.model.resource.episodes,
+              widget.model.episode,
+            ) ==
+            true;
+    if (_sessionAttached) {
+      _sessionAttached = false;
+      widget.mediaSession.detachOwner(_sessionOwner);
+    }
+    _tabs.dispose();
+    widget.comments.dispose();
+    if (!retained) widget.player.dispose();
+    widget.model.dispose();
+    super.dispose();
+  }
+
+  void _writeComment() => showCommentEditor(
+    context,
+    model: widget.comments,
+    onLogin: widget.onLogin,
+  );
+
+  Future<void> _retryReactions() async {
+    await widget.model.refreshReactions();
+    if (mounted && widget.model.reactionsFailed) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('互动状态暂不可用，请稍后重试')));
+    }
+  }
+
+  Future<void> _react(bool favorite) async {
+    if (!widget.model.isLoggedIn) {
+      widget.onLogin();
+      return;
+    }
+    if (favorite) {
+      await widget.model.toggleFavorite();
+    } else {
+      await widget.model.toggleLike();
+    }
+    _showActionError();
+  }
+
+  Future<void> _follow() async {
+    if (!widget.model.isLoggedIn) {
+      widget.onLogin();
+      return;
+    }
+    await widget.model.toggleFollow();
+    _showActionError();
+  }
+
+  void _showActionError() {
+    if (mounted && widget.model.actionError != null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(widget.model.actionError!)));
+    }
+  }
+
+  void _openAuthor() {
+    widget.player.pause();
+    widget.onAuthor(widget.model.resource.authorId);
+  }
+
+  void _openResource(Resource item) {
+    widget.player.pause();
+    widget.onOpenResource(item);
+  }
+
+  bool get _hasDownloads =>
+      widget.model.error == null &&
+      !widget.model.loading &&
+      resourceHasDownloads(widget.model.resource);
+
+  void _openDownloads() {
+    if (!_hasDownloads) return;
+    widget.player.pause();
+    showResourceDownloadSheet(
+      context,
+      model: widget.model,
+      onDownload: widget.onDownload,
+      onLogin: widget.onLogin,
+    );
+  }
+
+  void _share() {
+    final resource = widget.model.resource,
+        url = widget.model.resource.publicUrl;
+    if (url == null) return;
+    widget.player.pause();
+    showResourceShareSheet(
+      context,
+      title: resource.title,
+      url: url,
+      sharing: widget.sharing,
+    );
+  }
+
+  Future<void> _reportResource() async {
+    if (!widget.model.isLoggedIn) {
+      widget.onLogin();
+      return;
+    }
+    final ok = await showContentReportDialog(
+      context,
+      kind: ReportTargetKind.article,
+      currentIdentityGeneration: () => widget.model.session.generation,
+      onSubmit: widget.model.reportResource,
+    );
+    if (mounted && ok) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('举报已提交')));
+    }
+  }
+
+  Future<void> _openDanmakuComposer() async {
+    if (!widget.model.isLoggedIn) {
+      widget.onLogin();
+      return;
+    }
+    final posSec = widget.player.position.inMilliseconds / 1000.0;
+    await showDanmakuComposerSheet(
+      context,
+      currentSeconds: posSec,
+      onSend: widget.model.sendDanmaku,
+    );
+    _showActionError();
+  }
+
+  String _date(String value) =>
+      RegExp(r'^\d{4}-\d{2}-\d{2}').firstMatch(value)?.group(0) ?? '';
+
+  Widget _author({bool compact = false}) {
+    final model = widget.model, resource = model.resource;
+    return ResourceAuthorBar(
+      name: resource.author,
+      avatar: resource.avatar,
+      images: widget.images,
+      compact: compact,
+      subtitle: model.author == null
+          ? null
+          : '${model.followers} 粉丝 · ${model.author!.posts} 作品',
+      following: model.following,
+      busy: model.followBusy,
+      onOpen: resource.authorId > 0 ? _openAuthor : null,
+      onFollow: model.author != null && !model.isOwnAuthor ? _follow : null,
+    );
+  }
+
+  Widget _metadata(Resource resource) {
+    final date = _date(resource.date);
+    final watching =
+        resource.kind == ResourceKind.video && widget.model.watchingCount > 0
+        ? ' · ${widget.model.watchingCount} 人正在看'
+        : '';
+    return Text(
+      '${resource.views} 次浏览$watching${date.isEmpty ? '' : ' · $date'}',
+      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+      ),
+    );
+  }
+
+  Widget _tags(Resource resource) {
+    if (resource.tags.isEmpty) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          for (final tag in resource.tags)
+            InkWell(
+              borderRadius: BorderRadius.circular(999),
+              onTap: () {
+                Clipboard.setData(ClipboardData(text: tag));
+                ScaffoldMessenger.of(
+                  context,
+                ).showSnackBar(SnackBar(content: Text('已复制标签 #$tag')));
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: scheme.secondaryContainer.withValues(alpha: 0.65),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '#$tag',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: scheme.onSecondaryContainer,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _actionToolbar() {
+    final model = widget.model, resource = model.resource;
+    return Row(
+      children: [
+        if (model.reactionsFailed)
+          Expanded(
+            flex: 2,
+            child: ResourceActionButton(
+              vertical: true,
+              icon: Icons.refresh,
+              label: '重试点赞与收藏状态',
+              onPressed: _retryReactions,
+            ),
+          )
+        else ...[
+          Expanded(
+            child: ResourceActionButton(
+              vertical: true,
+              icon: resource.isLiked ? Icons.thumb_up : Icons.thumb_up_outlined,
+              label: resource.isLiked ? '取消点赞' : '点赞',
+              selected: resource.isLiked,
+              count: resource.likes,
+              onPressed: !model.canReact ? null : () => _react(false),
+            ),
+          ),
+          Expanded(
+            child: ResourceActionButton(
+              vertical: true,
+              icon: model.favorited ? Icons.star : Icons.star_outline,
+              label: model.favorited ? '取消收藏' : '收藏',
+              selected: model.favorited,
+              onPressed: !model.canReact ? null : () => _react(true),
+            ),
+          ),
+        ],
+        Expanded(
+          child: ResourceActionButton(
+            vertical: true,
+            icon: Icons.chat_bubble_outline,
+            label: '评论',
+            count: resource.comments,
+            onPressed: () => _tabs.animateTo(1),
+          ),
+        ),
+        if (_hasDownloads)
+          Expanded(
+            child: ResourceActionButton(
+              vertical: true,
+              icon: Icons.download_outlined,
+              label: '下载',
+              onPressed: _openDownloads,
+            ),
+          ),
+        Expanded(
+          child: ResourceActionButton(
+            vertical: true,
+            icon: Icons.share_outlined,
+            label: '分享',
+            onPressed: resource.publicUrl == null ? null : _share,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _body() {
+    final model = widget.model;
+    if (model.error != null) {
+      return StatePanel(
+        message: model.error!,
+        action: model.load,
+        icon: Icons.lock_outline,
+      );
+    }
+    if (model.loading) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 12),
+        child: ShimmerSweep(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SkeletonBlock(height: 14),
+              SizedBox(height: 10),
+              SkeletonBlock(width: 280, height: 14),
+              SizedBox(height: 10),
+              SkeletonBlock(width: 220, height: 14),
+            ],
+          ),
+        ),
+      );
+    }
+    if (model.resource.body.isEmpty) return const Text('暂无介绍');
+    return ResourceBody(content: model.resource.body, images: widget.images);
+  }
+
+  Widget _episodes() {
+    final model = widget.model, resource = model.resource;
+    if (resource.episodes.length < 2 || model.error != null) {
+      return const SizedBox.shrink();
+    }
+    return EpisodeSectionCard(
+      episodes: resource.episodes,
+      activeIndex: model.episode,
+      onSelect: model.selectEpisode,
+      onOpenSheet: _selectEpisode,
+      isMusic: resource.kind == ResourceKind.music,
+    );
+  }
+
+  void _selectEpisode() {
+    showEpisodePickerSheet(
+      context,
+      listenable: widget.model,
+      episodesBuilder: () => widget.model.resource.episodes,
+      activeIndexBuilder: () => widget.model.episode,
+      onSelect: widget.model.selectEpisode,
+      isMusic: widget.model.resource.kind == ResourceKind.music,
+    );
+  }
+
+  Widget _related() {
+    final model = widget.model;
+    final showLoading = model.relatedLoading && model.related.isEmpty;
+    if (!showLoading && model.related.isEmpty && model.relatedError == null) {
+      return const SizedBox.shrink();
+    }
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 16),
+        Divider(
+          height: 1,
+          color: scheme.outlineVariant.withValues(alpha: 0.35),
+        ),
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            Container(
+              width: 3.5,
+              height: 15,
+              decoration: BoxDecoration(
+                color: scheme.primary,
+                borderRadius: BorderRadius.circular(999),
+              ),
+            ),
+            const SizedBox(width: 7),
+            Text(
+              '相关推荐',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontSize: 15.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        if (showLoading)
+          const RelatedResourceSkeletonList()
+        else if (model.relatedError != null)
+          TextButton.icon(
+            onPressed: model.loadRelated,
+            icon: const Icon(Icons.refresh),
+            label: const Text('重新加载相关推荐'),
+          )
+        else
+          RelatedResourceList(
+            items: model.related,
+            images: widget.images,
+            currentAuthorId: model.resource.authorId,
+            currentKind: model.resource.kind,
+            onOpen: _openResource,
+          ),
+      ],
+    );
+  }
+
+  Widget _overview() {
+    final resource = widget.model.resource, theme = Theme.of(context);
+    return ListView(
+      key: const PageStorageKey('resource-overview'),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      children: [
+        _author(),
+        const SizedBox(height: 10),
+        InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => setState(() => _expanded = !_expanded),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: AnimatedSize(
+                  duration: const Duration(milliseconds: 180),
+                  alignment: Alignment.topLeft,
+                  child: Text(
+                    resource.title,
+                    key: const ValueKey('resource-title'),
+                    maxLines: _expanded ? null : 2,
+                    overflow: _expanded ? null : TextOverflow.ellipsis,
+                    style: theme.textTheme.titleLarge?.copyWith(height: 1.38),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              SizedBox(
+                width: 32,
+                height: (MediaQuery.textScalerOf(context).scale(
+                  (theme.textTheme.titleLarge?.fontSize ?? 22) * 1.38,
+                )).roundToDouble(),
+                child: Tooltip(
+                  message: _expanded ? '收起简介' : '展开简介',
+                  child: Center(
+                    child: Icon(
+                      _expanded
+                          ? Icons.keyboard_arrow_up_rounded
+                          : Icons.keyboard_arrow_down_rounded,
+                      size: 22,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 6),
+        _metadata(resource),
+        _tags(resource),
+        const SizedBox(height: 12),
+        _actionToolbar(),
+        const SizedBox(height: 12),
+        _episodes(),
+        if (widget.model.error != null)
+          _body()
+        else
+          AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            alignment: Alignment.topLeft,
+            child: _expanded
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 16),
+                    child: _body(),
+                  )
+                : const SizedBox(width: double.infinity),
+          ),
+        _related(),
+      ],
+    );
+  }
+
+  Widget _mediaDetail() {
+    final model = widget.model, resource = model.resource;
+    final isMusic = resource.kind == ResourceKind.music;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final videoHeight = math.min(
+          constraints.maxWidth * 9 / 16,
+          MediaQuery.sizeOf(context).height * .4,
+        );
+        final activeTrack =
+            resource.episodes.isNotEmpty &&
+                model.episode < resource.episodes.length
+            ? resource.episodes[model.episode]
+            : null;
+        final resolvedTrackTitle =
+            activeTrack != null && activeTrack.title.trim().isNotEmpty
+            ? activeTrack.title.trim()
+            : resource.title.trim();
+        final rawArtist = (activeTrack?.artist ?? '').trim().isNotEmpty
+            ? activeTrack!.artist.trim()
+            : (resource.music?.albumArtist ?? '').trim().isNotEmpty
+            ? resource.music!.albumArtist.trim()
+            : resource.author.trim();
+        final rawAlbum = (resource.music?.albumTitle ?? '').trim();
+        final artistParts = <String>[
+          if (rawArtist.isNotEmpty) rawArtist,
+          if (rawAlbum.isNotEmpty &&
+              rawAlbum != resolvedTrackTitle &&
+              rawAlbum != resource.title.trim() &&
+              rawAlbum != rawArtist)
+            rawAlbum,
+        ];
+
+        return Column(
+          children: [
+            if (isMusic)
+              MusicPlayerPanel(
+                key: _playerKey,
+                player: widget.player,
+                source:
+                    activeTrack != null && !model.loading && model.error == null
+                    ? activeTrack.url
+                    : '',
+                cover: resource.cover,
+                trackTitle: resolvedTrackTitle,
+                artistLabel: artistParts.join(' · '),
+                fallbackDurationMs:
+                    activeTrack?.durationMs ?? resource.durationMs,
+                images: widget.images,
+                lrcLines: model.lrcLines,
+                lyricsText: model.lyricsText,
+                lyricsLoading: model.lyricsLoading,
+                onPrevious: resource.episodes.length > 1 && model.episode > 0
+                    ? () => model.selectEpisode(model.episode - 1)
+                    : null,
+                onNext:
+                    resource.episodes.length > 1 &&
+                        model.episode + 1 < resource.episodes.length
+                    ? () => model.selectEpisode(model.episode + 1)
+                    : null,
+                onOpenQueue: resource.episodes.length > 1
+                    ? _selectEpisode
+                    : null,
+                onReport: model.isOwnAuthor ? null : _reportResource,
+              )
+            else
+              SizedBox(
+                width: double.infinity,
+                height: videoHeight,
+                child:
+                    resource.episodes.isNotEmpty &&
+                        !model.loading &&
+                        model.error == null
+                    ? PlayerPanel(
+                        key: _playerKey,
+                        player: widget.player,
+                        source: resource.episodes[model.episode].url,
+                        title: resource.title,
+                        episodes: resource.episodes,
+                        activeEpisodeIndex: model.episode,
+                        onSelectEpisode: model.selectEpisode,
+                        danmakuItems: model.danmakuItems,
+                        danmakuEnabled: model.danmakuEnabled,
+                        onToggleDanmaku: model.toggleDanmakuEnabled,
+                        onComposeDanmaku: _openDanmakuComposer,
+                        watchingCount: model.watchingCount,
+                        showTopBar: true,
+                        onReport: model.isOwnAuthor ? null : _reportResource,
+                        poster: MediaImage(
+                          source: resource.cover,
+                          cache: widget.images,
+                        ),
+                      )
+                    : Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          MediaImage(
+                            source: resource.cover,
+                            cache: widget.images,
+                          ),
+                          Positioned(
+                            left: 8,
+                            top: 4,
+                            child: BackButton(
+                              color: Colors.white,
+                              style: IconButton.styleFrom(
+                                backgroundColor: Colors.black38,
+                              ),
+                            ),
+                          ),
+                          if (!model.isOwnAuthor)
+                            Positioned(
+                              right: 8,
+                              top: 4,
+                              child: IconButton(
+                                tooltip: '举报作品',
+                                color: Colors.white,
+                                style: IconButton.styleFrom(
+                                  backgroundColor: Colors.black38,
+                                ),
+                                onPressed: _reportResource,
+                                icon: const Icon(Icons.flag_outlined, size: 20),
+                              ),
+                            ),
+                        ],
+                      ),
+              ),
+            Row(
+              children: [
+                Expanded(
+                  child: TabBar(
+                    controller: _tabs,
+                    isScrollable: true,
+                    tabAlignment: TabAlignment.start,
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    tabs: [
+                      const Tab(text: '简介'),
+                      Tab(
+                        text: resource.comments > 0
+                            ? '评论 ${resource.comments}'
+                            : '评论',
+                      ),
+                    ],
+                  ),
+                ),
+                if (!isMusic && resource.episodes.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: DanmakuControlPill(
+                      key: const ValueKey('video-danmaku-pill'),
+                      composeKey: const ValueKey('video-danmaku-compose'),
+                      toggleKey: const ValueKey('video-danmaku-toggle'),
+                      enabled: model.danmakuEnabled,
+                      onToggle: model.toggleDanmakuEnabled,
+                      onCompose: _openDanmakuComposer,
+                      placeholder: '点我发弹幕',
+                      toggleLeading: false,
+                      tone: DanmakuControlTone.surface,
+                      composeMinWidth: 102,
+                      composeMaxWidth: 146,
+                    ),
+                  ),
+              ],
+            ),
+            Expanded(
+              child: IndexedStack(
+                index: _tabIndex,
+                children: [
+                  _overview(),
+                  if (_commentsVisited)
+                    CommentsPanel(
+                      model: widget.comments,
+                      images: widget.images,
+                      onLogin: widget.onLogin,
+                      showComposer: false,
+                    )
+                  else
+                    const SizedBox.shrink(),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _article() {
+    final model = widget.model, resource = model.resource;
+    if (resource.literature != null) return _literature();
+    final gameShots = resource.game?.screenshots ?? const [];
+    final sources = model.loading || model.error != null
+        ? <String>[]
+        : resource.gallery.isNotEmpty
+        ? resource.gallery
+        : gameShots.isNotEmpty
+        ? gameShots
+        : resource.cover.isNotEmpty
+        ? [resource.cover]
+        : <String>[];
+    return ListView(
+      key: const PageStorageKey('resource-article'),
+      padding: const EdgeInsets.only(bottom: 24),
+      children: [
+        if (sources.isNotEmpty)
+          ResourceGalleryPager(
+            key: ValueKey(Object.hashAll(sources)),
+            sources: sources,
+            images: widget.images,
+            aspectRatio: resource.gallery.isNotEmpty ? 4 / 5 : 16 / 10,
+            onOpen: (index) => widget.onGallery(sources, index),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 18, 16, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                resource.title,
+                key: const ValueKey('resource-title'),
+                style: Theme.of(
+                  context,
+                ).textTheme.titleLarge?.copyWith(height: 1.5),
+              ),
+              _tags(resource),
+              if (resource.game != null && model.error == null) ...[
+                const SizedBox(height: 16),
+                GameInfoSection(
+                  game: resource.game!,
+                  isLoggedIn: model.isLoggedIn,
+                  revealedLinks: model.revealedLinks,
+                  revealingLinkIds: model.revealingLinkIds,
+                  onRevealLink: (id) async {
+                    final link = await model.revealGameLink(id);
+                    _showActionError();
+                    return link;
+                  },
+                  onDownload: widget.onDownload,
+                  onLogin: widget.onLogin,
+                ),
+              ],
+              const SizedBox(height: 14),
+              _body(),
+              const SizedBox(height: 16),
+              _metadata(resource),
+              _related(),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _literature() {
+    final model = widget.model,
+        resource = model.resource,
+        literature = resource.literature!;
+    if (model.loading || model.error != null) {
+      return ListView(padding: const EdgeInsets.all(16), children: [_body()]);
+    }
+    final chapters = literature.chapters, chapter = model.inlineChapter;
+    final single = chapters.length == 1;
+    return SelectionArea(
+      child: CustomScrollView(
+        key: const PageStorageKey('literature-detail'),
+        slivers: [
+          if (resource.cover.isNotEmpty)
+            SliverToBoxAdapter(
+              child: ResourceGalleryPager(
+                sources: [resource.cover],
+                images: widget.images,
+                aspectRatio: 16 / 10,
+                onOpen: (index) => widget.onGallery([resource.cover], index),
+              ),
+            ),
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 18, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    resource.title,
+                    key: const ValueKey('resource-title'),
+                    style: Theme.of(
+                      context,
+                    ).textTheme.titleLarge?.copyWith(height: 1.5),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    '${literature.wordCount} 字${literature.readingMinutes > 0 ? ' · 约 ${literature.readingMinutes} 分钟' : ''}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  _tags(resource),
+                  if (resource.body.trim().isNotEmpty) ...[
+                    const SizedBox(height: 20),
+                    Text('简介', style: Theme.of(context).textTheme.titleMedium),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          if (resource.body.trim().isNotEmpty)
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              sliver: ResourceBody(
+                content: resource.body,
+                images: widget.images,
+                asSliver: true,
+              ),
+            ),
+          if (single) ...[
+            if (chapter != null &&
+                chapter.title.trim() != resource.title.trim())
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
+                  child: Text(
+                    chapter.title,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+              ),
+            if (model.chapterLoading)
+              const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.all(20),
+                  child: ShimmerSweep(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SkeletonBlock(height: 15),
+                        SizedBox(height: 10),
+                        SkeletonBlock(width: 300, height: 15),
+                        SizedBox(height: 10),
+                        SkeletonBlock(width: 240, height: 15),
+                      ],
+                    ),
+                  ),
+                ),
+              )
+            else if (model.chapterError != null)
+              SliverToBoxAdapter(
+                child: StatePanel(
+                  message: model.chapterError!,
+                  action: model.loadInlineChapter,
+                  icon: Icons.menu_book_outlined,
+                ),
+              )
+            else if (chapter == null || chapter.body.trim().isEmpty)
+              const SliverToBoxAdapter(child: StatePanel(message: '本章暂无正文'))
+            else
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                sliver: ResourceBody(
+                  key: ValueKey('inline-chapter-${chapter.id}'),
+                  content: chapter.body,
+                  images: widget.images,
+                  asSliver: true,
+                ),
+              ),
+          ] else ...[
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '目录 · ${chapters.length} 章',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    if (chapters.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      FilledButton.icon(
+                        icon: const Icon(Icons.menu_book_outlined),
+                        label: const Text('开始阅读'),
+                        onPressed: widget.onOpenChapter == null
+                            ? null
+                            : () => widget.onOpenChapter!(chapters.first.id),
+                      ),
+                    ] else
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 16),
+                        child: Text('暂无章节'),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            SliverList.builder(
+              itemCount: chapters.length,
+              itemBuilder: (context, index) => LiteratureChapterTile(
+                chapter: chapters[index],
+                number: index + 1,
+                onTap: widget.onOpenChapter == null
+                    ? null
+                    : () => widget.onOpenChapter!(chapters[index].id),
+              ),
+            ),
+          ],
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [_metadata(resource), _related()],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.model,
+    builder: (context, _) {
+      final model = widget.model, resource = model.resource;
+      final isVideo = resource.kind == ResourceKind.video;
+      final isMusic = resource.kind == ResourceKind.music;
+      if (isVideo && !model.loading && widget.player.initialized) {
+        model.updateDanmakuPosition(widget.player.position);
+      }
+      final mediaTop = isVideo || isMusic;
+      final theme = Theme.of(context);
+      final surface = theme.colorScheme.surface;
+      return AnnotatedRegion<SystemUiOverlayStyle>(
+        value: AppSystemUi.style(theme.brightness, video: isVideo),
+        child: Scaffold(
+          appBar: mediaTop
+              ? null
+              : AppBar(
+                  titleSpacing: 0,
+                  toolbarHeight:
+                      56 + MediaQuery.textScalerOf(context).scale(14) - 14,
+                  title: Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: _author(compact: true),
+                  ),
+                  actions: [
+                    if (!model.isOwnAuthor)
+                      IconButton(
+                        tooltip: '举报作品',
+                        onPressed: _reportResource,
+                        icon: const Icon(Icons.flag_outlined),
+                      ),
+                  ],
+                ),
+          body: ColoredBox(
+            key: const ValueKey('resource-page-background'),
+            color: surface,
+            child: Column(
+              children: [
+                if (isVideo)
+                  ColoredBox(
+                    color: Colors.black,
+                    child: SizedBox(
+                      height: MediaQuery.paddingOf(context).top,
+                      width: double.infinity,
+                    ),
+                  ),
+                Expanded(
+                  child: SafeArea(
+                    bottom: mediaTop && _tabIndex == 0,
+                    top: false,
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 840),
+                        child: ColoredBox(
+                          color: Theme.of(context).colorScheme.surface,
+                          child: mediaTop ? _mediaDetail() : _article(),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          bottomNavigationBar: mediaTop && _tabIndex == 0
+              ? null
+              : ResourceInteractionBar(
+                  showReactions: !model.reactionsFailed,
+                  onRetryReactions: model.reactionsFailed
+                      ? _retryReactions
+                      : null,
+                  showComments: !mediaTop,
+                  onWrite: _writeComment,
+                  onComments: mediaTop
+                      ? () => _tabs.animateTo(1)
+                      : () => widget.onComments(resource.id),
+                  onLike: !model.canReact ? null : () => _react(false),
+                  onFavorite: !model.canReact ? null : () => _react(true),
+                  onDownload: _hasDownloads ? _openDownloads : null,
+                  onShare: resource.publicUrl == null ? null : _share,
+                  liked: resource.isLiked,
+                  favorited: model.favorited,
+                  likes: resource.likes,
+                  comments: resource.comments,
+                ),
+        ),
+      );
+    },
+  );
+}

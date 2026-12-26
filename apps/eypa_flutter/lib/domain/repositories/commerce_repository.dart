@@ -1,0 +1,51 @@
+import '../models/commerce.dart';
+import '../models/page_slice.dart';
+
+abstract interface class CommerceRepository {
+  Future<List<ProductCategory>> categories();
+  Future<StorefrontDiscovery> discovery();
+  Future<PageSlice<StorefrontProduct>> products(
+    int page, {
+    int? categoryId,
+    String? keyword,
+    StorefrontSort sort = StorefrontSort.latest,
+  });
+  Future<List<String>> searchSuggestions(String keyword);
+  Future<StorefrontProduct> productDetail(int productId);
+  Future<StorefrontShop?> shopProfile(int merchantId);
+  Future<ShopOffers?> shopOffers(int merchantId);
+  Future<ProductEvaluationSummary> evaluationSummary(int productId);
+  Future<List<ProductEvaluationItem>> topEvaluations(int productId);
+  Future<PageSlice<ProductEvaluationItem>> evaluations(int productId, int page);
+  Future<ShopContactTarget?> shopContact(int merchantId, {int? productId});
+  Future<PageSlice<StorefrontProduct>> favoriteProducts(int page);
+  Future<Set<int>> favoritedProductIds(List<int> productIds);
+  Future<bool> setProductFavorite(int productId, bool active);
+  Future<List<CartItem>> cart();
+  Future<CartItem> addToCart({required int skuId, required int quantity});
+  Future<CartItem> updateCartQuantity(int itemId, int quantity);
+  Future<void> removeCartItems(List<int> itemIds);
+  Future<List<ShippingAddress>> addresses();
+  Future<ShippingAddress> saveAddress(
+    ShippingAddressDraft draft, {
+    int? addressId,
+  });
+  Future<ShippingAddress> markAddressDefault(int addressId);
+  Future<void> deleteAddress(int addressId);
+  Future<List<OrderQuote>> quoteOrders({
+    List<({int skuId, int quantity})>? items,
+    List<int>? cartItemIds,
+  });
+  Future<List<CheckoutReceipt>> checkout({
+    List<({int skuId, int quantity})>? items,
+    List<int>? cartItemIds,
+    int? addressId,
+    required List<OrderQuote> quotes,
+  });
+  Future<PageSlice<ShopOrder>> orders(int page, {OrderStatus? status});
+  Future<ShopOrder> orderDetail(int orderId);
+  Future<ShopOrder> payOrderWithWallet(int orderId, {required bool usePoints});
+  Future<ShopOrder> cancelOrder(int orderId);
+  Future<ShopOrder> confirmReceipt(int orderId);
+  void clear();
+}

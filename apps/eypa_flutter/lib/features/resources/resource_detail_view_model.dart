@@ -1,0 +1,923 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
+import '../../core/auth/session.dart';
+import '../../core/auth/session_view_model.dart';
+import '../../core/network/api_client.dart';
+import '../../domain/models/literature.dart';
+import '../../domain/models/resource.dart';
+import '../../domain/models/user_profile.dart';
+import '../../domain/repositories/literature_repository.dart';
+import '../../domain/repositories/profile_repository.dart';
+import '../../domain/repositories/resource_repository.dart';
+import '../../domain/repositories/user_center_repository.dart';
+
+/// Parsed timestamped LRC lyric line sorted chronologically.
+class LrcLine {
+  const LrcLine(
+    this.time,
+    this.text, {
+    this.isCredit = false,
+    this.isInterlude = false,
+  });
+
+  final Duration time;
+  final String text;
+  final bool isCredit;
+  final bool isInterlude;
+}
+
+class ResourceDetailViewModel extends SessionViewModel {
+  ResourceDetailViewModel(
+    this.repository,
+    this.resource,
+    Session session, {
+    required this.profiles,
+    this.literature,
+    this.userCenter,
+    this.videoRoomGateway,
+    bool initialDanmakuEnabled = true,
+  }) : _summary = resource,
+       danmakuEnabled = initialDanmakuEnabled,
+       super(session);
+
+  final ResourceRepository repository;
+  final ProfileRepository profiles;
+  final LiteratureRepository? literature;
+  final UserCenterRepository? userCenter;
+  final VideoEpisodeRoomGateway? videoRoomGateway;
+
+  LiteratureChapter? inlineChapter;
+  bool chapterLoading = false;
+  String? chapterError;
+  Future<void>? _chapterPending;
+
+  final Resource _summary;
+  Resource resource;
+  bool loading = true, saving = false, changed = false;
+  String? error, actionError;
+  int episode = 0;
+
+  UserProfile? author;
+  bool following = false, followBusy = false;
+
+  bool relatedLoading = false;
+  String? relatedError;
+  List<Resource> related = const [];
+
+  String? lyricsText;
+  bool lyricsLoading = false;
+  List<LrcLine> lrcLines = const [];
+  int _lyricsRevision = 0;
+
+  Map<int, RevealedGameLink> revealedLinks = const {};
+  Set<int> revealingLinkIds = const {};
+
+  List<VideoDanmakuItem> danmakuItems = const [];
+  bool danmakuEnabled;
+  int watchingCount = 0;
+  int _danmakuRevision = 0;
+  VideoEpisodeRoomSession? _roomSession;
+  StreamSubscription<VideoDanmakuItem>? _danmakuSub;
+  StreamSubscription<int>? _watchingSub;
+
+  bool get isOwnAuthor => resource.authorId == session.profile?.id;
+  int get followers =>
+      (author?.followers ?? 0) +
+      (following == (author?.isFollowing ?? false)
+          ? 0
+          : following
+          ? 1
+          : -1);
+  bool reactionsPending = false, reactionsFailed = false;
+  bool get canReact =>
+      !disposed && !saving && !loading && error == null && reactionsReady;
+  bool get reactionsReady => !reactionsPending && !reactionsFailed;
+
+  Future<void> refreshReactions() async {
+    final source = repository;
+    if (disposed ||
+        saving ||
+        !isLoggedIn ||
+        reactionsPending ||
+        source is! ResourceReactionRepository) {
+      return;
+    }
+    final token = revision;
+    reactionsPending = true;
+    reactionsFailed = false;
+    notifyListeners();
+    try {
+      final state = await (source as ResourceReactionRepository).reactionStatus(
+        resource.id,
+      );
+      if (token == revision) {
+        resource = resource.copyWith(
+          like: LikeState(state.liked, resource.likes),
+          isFavorited: state.collected,
+        );
+      }
+    } catch (_) {
+      if (token == revision) reactionsFailed = true;
+    } finally {
+      if (token == revision) {
+        reactionsPending = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  bool get favorited => resource.isFavorited;
+
+  static bool _hasLyricContent(MusicLyrics item) =>
+      (item.contentText?.trim().isNotEmpty ?? false) ||
+      item.source.trim().isNotEmpty;
+
+  MusicLyrics? get activeLyrics {
+    if (episode >= 0 && episode < resource.episodes.length) {
+      final list = resource.episodes[episode].lyrics;
+      final preferred = list.where((l) => l.isDefault && _hasLyricContent(l));
+      if (preferred.isNotEmpty) return preferred.first;
+      final any = list.where(_hasLyricContent);
+      if (any.isNotEmpty) return any.first;
+    }
+    return null;
+  }
+
+  Future<void> load({bool discardCurrent = false}) async {
+    if (disposed) return;
+    if (discardCurrent) {
+      resource = Resource(
+        id: _summary.id,
+        title: _summary.title,
+        cover: _summary.cover,
+        author: _summary.author,
+        authorId: _summary.authorId,
+        avatar: _summary.avatar,
+        kind: _summary.kind,
+        publicUrl: _summary.publicUrl,
+        views: _summary.views,
+      );
+      episode = 0;
+      saving = false;
+      author = null;
+      following = false;
+      followBusy = false;
+      related = const [];
+      relatedLoading = false;
+      relatedError = null;
+      _lyricsRevision++;
+      lyricsText = null;
+      lyricsLoading = false;
+      lrcLines = const [];
+      revealedLinks = const {};
+      revealingLinkIds = const {};
+      _disposeEpisodeRoom();
+      danmakuItems = const [];
+      watchingCount = 0;
+    }
+    final request = ++revision;
+    reactionsFailed = reactionsPending = false;
+    saving = false;
+    inlineChapter = null;
+    chapterLoading = false;
+    chapterError = null;
+    _chapterPending = null;
+    relatedLoading = false;
+    loading = true;
+    error = null;
+    actionError = null;
+    notifyListeners();
+    try {
+      final result = await repository.detail(resource.id);
+      if (disposed || request != revision) return;
+      resource = result;
+      unawaited(refreshReactions());
+      if (resource.literature?.chapters.length == 1) {
+        unawaited(loadInlineChapter());
+      }
+      episode = 0;
+      if (resource.kind == ResourceKind.music) {
+        unawaited(loadLyrics());
+      } else if (resource.kind == ResourceKind.video) {
+        unawaited(loadEpisodeDanmaku());
+      }
+      if (isLoggedIn && userCenter != null && resource.id > 0) {
+        unawaited(_recordHistorySafe(resource.id));
+      }
+      unawaited(_loadAuthor(request));
+      unawaited(loadRelated());
+    } catch (exception) {
+      if (!disposed && request == revision) error = exception.toString();
+    } finally {
+      if (!disposed && request == revision) {
+        loading = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> _recordHistorySafe(int articleId) async {
+    try {
+      await userCenter?.recordHistory(articleId);
+    } catch (_) {
+      /* View history telemetry must never interrupt content presentation. */
+    }
+  }
+
+  Future<void> loadLyrics() async {
+    if (disposed) return;
+    final current = activeLyrics;
+    final token = ++_lyricsRevision;
+    if (current == null || !_hasLyricContent(current)) {
+      lyricsText = null;
+      lyricsLoading = false;
+      lrcLines = const [];
+      notifyListeners();
+      return;
+    }
+    final inlineText = current.contentText;
+    if (inlineText != null && inlineText.trim().isNotEmpty) {
+      _applyLyrics(inlineText, offsetMs: current.offsetMs);
+      lyricsLoading = false;
+      notifyListeners();
+      return;
+    }
+    if (current.source.trim().isEmpty) {
+      lyricsText = null;
+      lyricsLoading = false;
+      lrcLines = const [];
+      notifyListeners();
+      return;
+    }
+    lyricsLoading = true;
+    lyricsText = null;
+    lrcLines = const [];
+    notifyListeners();
+    try {
+      final fetched = await repository.fetchLyricsText(current.source);
+      if (disposed || token != _lyricsRevision) return;
+      _applyLyrics(fetched, offsetMs: current.offsetMs);
+    } catch (_) {
+      if (!disposed && token == _lyricsRevision) {
+        lyricsText = null;
+        lrcLines = const [];
+      }
+    } finally {
+      if (!disposed && token == _lyricsRevision) {
+        lyricsLoading = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  void _applyLyrics(String raw, {int offsetMs = 0}) {
+    final normalized = raw
+        .replaceFirst(RegExp(r'^\uFEFF'), '')
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n')
+        .trim();
+    if (normalized.isEmpty) {
+      lyricsText = null;
+      lrcLines = const [];
+      return;
+    }
+    final parsed = parseLrc(normalized, offsetMs: offsetMs);
+    lyricsText = normalized;
+    lrcLines = parsed;
+  }
+
+  static const int _interludeMinDurationMs = 10000;
+
+  static final RegExp _lrcTagPattern = RegExp(
+    r'\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]',
+  );
+  static final RegExp _lrcOffsetPattern = RegExp(
+    r'^\s*\[offset:([+-]?\d+)\]\s*$',
+    multiLine: true,
+    caseSensitive: false,
+  );
+  static final RegExp _inlineWordTimePattern = RegExp(
+    r'<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>',
+  );
+  static final RegExp _creditPrefixPattern = RegExp(
+    r'^(?:作词|作曲|编曲|制作人|混音|母带|演唱|和声|词|曲|译配|翻译|Lyricist|Composer|Arranged by|Produced by)\s*[:：]',
+    caseSensitive: false,
+  );
+  static final RegExp _interludeSymbolPattern = RegExp(r'^[-—~～·•.…\s]+$');
+
+  static _RawLrcEntry? _parseJsonCreditLine(
+    String rawLine,
+    int order,
+    int totalOffsetMs,
+  ) {
+    final trimmed = rawLine.trim();
+    if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return null;
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is! Map) return null;
+      final t = decoded['t'];
+      final c = decoded['c'];
+      if (t is! num || !t.isFinite || t < 0 || c is! List) return null;
+      final buffer = StringBuffer();
+      for (final part in c) {
+        if (part is Map && part['tx'] is String) {
+          buffer.write(part['tx'] as String);
+        }
+      }
+      final creditText = buffer
+          .toString()
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      if (creditText.isEmpty) return null;
+      return _RawLrcEntry(
+        timeMs: math.max(0, t.round() + totalOffsetMs),
+        order: order,
+        text: creditText,
+        isCredit: true,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static List<LrcLine> parseLrc(String text, {int offsetMs = 0}) {
+    final normalized = text
+        .replaceFirst(RegExp(r'^\uFEFF'), '')
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n');
+    final offsetMatch = _lrcOffsetPattern.firstMatch(normalized);
+    final headerOffset = offsetMatch != null
+        ? (int.tryParse(offsetMatch.group(1) ?? '') ?? 0)
+        : 0;
+    final totalOffsetMs = offsetMs + headerOffset;
+
+    final rawEntries = <_RawLrcEntry>[];
+    final lines = normalized.split('\n');
+    for (var order = 0; order < lines.length; order++) {
+      final rawLine = lines[order];
+      final jsonCredit = _parseJsonCreditLine(rawLine, order, totalOffsetMs);
+      if (jsonCredit != null) {
+        rawEntries.add(jsonCredit);
+        continue;
+      }
+      final matches = _lrcTagPattern.allMatches(rawLine).toList();
+      if (matches.isEmpty) continue;
+      final rawContent = rawLine
+          .replaceAll(_lrcTagPattern, '')
+          .replaceAll(_inlineWordTimePattern, '')
+          .trim();
+      final explicitInterlude =
+          rawContent.isNotEmpty && _interludeSymbolPattern.hasMatch(rawContent);
+      final content = explicitInterlude ? '' : rawContent;
+      final credit =
+          content.isNotEmpty && _creditPrefixPattern.hasMatch(content);
+      for (final match in matches) {
+        final minutes = int.tryParse(match.group(1) ?? '');
+        final seconds = int.tryParse(match.group(2) ?? '');
+        if (minutes == null || seconds == null || seconds >= 60) continue;
+        final fracRaw = match.group(3);
+        final millis = fracRaw == null || fracRaw.isEmpty
+            ? 0
+            : fracRaw.length == 1
+            ? (int.tryParse(fracRaw) ?? 0) * 100
+            : fracRaw.length == 2
+            ? (int.tryParse(fracRaw) ?? 0) * 10
+            : (int.tryParse(fracRaw.padRight(3, '0').substring(0, 3)) ?? 0);
+        final rawMs = (minutes * 60 + seconds) * 1000 + millis;
+        rawEntries.add(
+          _RawLrcEntry(
+            timeMs: math.max(0, rawMs + totalOffsetMs),
+            order: order,
+            text: content,
+            isCredit: credit,
+            explicitInterlude: explicitInterlude,
+          ),
+        );
+      }
+    }
+    if (rawEntries.isEmpty) return const [];
+
+    rawEntries.sort((a, b) {
+      final cmp = a.timeMs.compareTo(b.timeMs);
+      return cmp != 0 ? cmp : a.order.compareTo(b.order);
+    });
+
+    final hasVocal = rawEntries.any((e) => e.text.isNotEmpty);
+    if (!hasVocal) return const [];
+
+    // Strip short phrase-ending blank timestamps, keeping only >=10s instrumental gaps.
+    final cleaned = <LrcLine>[];
+    for (var i = 0; i < rawEntries.length; i++) {
+      final current = rawEntries[i];
+      if (current.text.isNotEmpty) {
+        final time = Duration(milliseconds: current.timeMs);
+        // Merge bilingual/translation lines sharing the exact same timestamp.
+        if (cleaned.isNotEmpty &&
+            !cleaned.last.isInterlude &&
+            cleaned.last.time == time) {
+          final prev = cleaned.removeLast();
+          if (prev.text == current.text) {
+            cleaned.add(prev);
+          } else {
+            cleaned.add(
+              LrcLine(
+                time,
+                '${prev.text}\n${current.text}',
+                isCredit: prev.isCredit && current.isCredit,
+              ),
+            );
+          }
+        } else {
+          cleaned.add(LrcLine(time, current.text, isCredit: current.isCredit));
+        }
+        continue;
+      }
+
+      if (cleaned.isEmpty || cleaned.last.isInterlude) continue;
+      if (current.explicitInterlude) {
+        cleaned.add(
+          LrcLine(
+            Duration(milliseconds: current.timeMs),
+            '• • •',
+            isInterlude: true,
+          ),
+        );
+        continue;
+      }
+      int? nextVocalMs;
+      for (var cursor = i + 1; cursor < rawEntries.length; cursor++) {
+        if (rawEntries[cursor].text.isNotEmpty) {
+          nextVocalMs = rawEntries[cursor].timeMs;
+          break;
+        }
+      }
+      if (nextVocalMs != null &&
+          nextVocalMs - current.timeMs >= _interludeMinDurationMs) {
+        cleaned.add(
+          LrcLine(
+            Duration(milliseconds: current.timeMs),
+            '• • •',
+            isInterlude: true,
+          ),
+        );
+      }
+    }
+    return List.unmodifiable(cleaned);
+  }
+
+  Future<RevealedGameLink?> revealGameLink(int linkId) async {
+    if (disposed || linkId <= 0) return null;
+    final cached = revealedLinks[linkId];
+    if (cached != null) return cached;
+    if (!isLoggedIn) {
+      actionError = '请先登录以获取下载链接';
+      notifyListeners();
+      return null;
+    }
+    if (revealingLinkIds.contains(linkId)) return null;
+    final request = revision;
+    revealingLinkIds = {...revealingLinkIds, linkId};
+    actionError = null;
+    notifyListeners();
+    try {
+      final link = await repository.revealGameLink(linkId);
+      if (disposed || request != revision) return null;
+      revealedLinks = {...revealedLinks, linkId: link};
+      return link;
+    } catch (exception) {
+      if (!disposed && request == revision) actionError = exception.toString();
+      return null;
+    } finally {
+      if (!disposed && request == revision) {
+        revealingLinkIds = {...revealingLinkIds}..remove(linkId);
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> loadInlineChapter() {
+    if (disposed || resource.literature?.chapters.length != 1) {
+      return Future.value();
+    }
+    if (_chapterPending != null) return _chapterPending!;
+    final request = revision,
+        chapterId = resource.literature!.chapters.single.id;
+    chapterLoading = true;
+    inlineChapter = null;
+    chapterError = null;
+    notifyListeners();
+    late final Future<void> pending;
+    pending = _readInline(request, chapterId).whenComplete(() {
+      if (identical(_chapterPending, pending)) _chapterPending = null;
+    });
+    return _chapterPending = pending;
+  }
+
+  Future<void> _readInline(int request, int id) async {
+    try {
+      final source = literature;
+      if (source == null) throw const ApiException('章节阅读暂不可用，请返回后重试');
+      final value = await source.readChapter(resource.id, id);
+      if (disposed || request != revision) return;
+      if (value.articleId != resource.id || value.id != id) {
+        throw const ApiException('章节正文响应无效');
+      }
+      inlineChapter = value;
+    } catch (exception) {
+      if (!disposed && request == revision) chapterError = exception.toString();
+    } finally {
+      if (!disposed && request == revision) {
+        chapterLoading = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> _loadAuthor(int request) async {
+    if (resource.authorId <= 0) return;
+    try {
+      final value = await profiles.get(resource.authorId);
+      if (disposed || request != revision) return;
+      author = value;
+      following = value.isFollowing;
+      notifyListeners();
+    } catch (_) {
+      /* Author statistics must not block the resource itself. */
+    }
+  }
+
+  Future<void> loadRelated() async {
+    if (disposed || relatedLoading || resource.id <= 0) return;
+    final request = revision;
+    relatedLoading = true;
+    relatedError = null;
+    notifyListeners();
+    try {
+      final items = await repository.related(resource);
+      if (disposed || request != revision) return;
+      final seen = <int>{resource.id};
+      related = List.unmodifiable(
+        items.where((item) => seen.add(item.id)).take(6),
+      );
+    } catch (_) {
+      if (!disposed && request == revision) relatedError = '暂时无法加载相关推荐';
+    } finally {
+      if (!disposed && request == revision) {
+        relatedLoading = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<bool> toggleFollow() async {
+    if (disposed ||
+        followBusy ||
+        !isLoggedIn ||
+        isOwnAuthor ||
+        resource.authorId <= 0) {
+      return false;
+    }
+    final request = revision;
+    followBusy = true;
+    actionError = null;
+    notifyListeners();
+    try {
+      final result = await profiles.setFollowing(resource.authorId, !following);
+      if (disposed || request != revision) return false;
+      following = result;
+      return true;
+    } catch (_) {
+      if (!disposed && request == revision) actionError = '关注状态更新失败，请重试';
+      return false;
+    } finally {
+      if (!disposed && request == revision) {
+        followBusy = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  void selectEpisode(int index) {
+    if (index < 0 || index >= resource.episodes.length || disposed) return;
+    episode = index;
+    if (resource.kind == ResourceKind.music) {
+      unawaited(loadLyrics());
+    } else if (resource.kind == ResourceKind.video) {
+      unawaited(loadEpisodeDanmaku());
+    }
+    notifyListeners();
+  }
+
+  void toggleDanmakuEnabled() {
+    if (disposed) return;
+    danmakuEnabled = !danmakuEnabled;
+    notifyListeners();
+  }
+
+  int _windowVersion = 0;
+  int? _episodeId;
+  int _window = -1;
+  int? _pendingWindow;
+  int? _requestedWindow;
+  final _live = <VideoDanmakuItem>[];
+  final _liveIds = <String>{};
+  final _visibleIds = <String>{};
+  final _incoming = <VideoDanmakuItem>[];
+  Timer? _flushTimer;
+
+  void _disposeEpisodeRoom() {
+    _danmakuRevision++;
+    _windowVersion++;
+    _window = -1;
+    _pendingWindow = _requestedWindow = _episodeId = null;
+    _live.clear();
+    _liveIds.clear();
+    _visibleIds.clear();
+    _incoming.clear();
+    _flushTimer?.cancel();
+    _flushTimer = null;
+    unawaited(_danmakuSub?.cancel());
+    unawaited(_watchingSub?.cancel());
+    _danmakuSub = null;
+    _watchingSub = null;
+    _roomSession?.dispose();
+    _roomSession = null;
+  }
+
+  Future<void> loadEpisodeDanmaku() async {
+    _disposeEpisodeRoom();
+    if (disposed ||
+        resource.kind != ResourceKind.video ||
+        episode < 0 ||
+        episode >= resource.episodes.length) {
+      danmakuItems = const [];
+      watchingCount = 0;
+      return;
+    }
+    final episodeId = resource.episodes[episode].id;
+    final token = _danmakuRevision;
+    danmakuItems = const [];
+    watchingCount = 0;
+    if (episodeId <= 0) return;
+    _episodeId = episodeId;
+
+    final gateway = videoRoomGateway;
+    if (gateway != null) {
+      final room = gateway.connectEpisodeRoom(episodeId);
+      _roomSession = room;
+      _danmakuSub = room.danmakuStream.listen((incoming) {
+        if (disposed || token != _danmakuRevision) return;
+        final id = incoming.messageId;
+        if (id != null && id.isNotEmpty && !_liveIds.add(id)) return;
+        _live.add(incoming);
+        if (_live.length > 500) _liveIds.remove(_live.removeAt(0).messageId);
+        if (id != null && id.isNotEmpty && _visibleIds.contains(id)) return;
+        _incoming.add(incoming);
+        if (_incoming.length > 500) _incoming.removeAt(0);
+        _flushTimer ??= Timer(Duration.zero, _flushIncoming);
+      });
+      _watchingSub = room.watchingStream.listen((count) {
+        if (disposed || token != _danmakuRevision) return;
+        watchingCount = count;
+        notifyListeners();
+      });
+    }
+
+    await Future.wait([_loadWindow(0), _loadWatching(episodeId, token)]);
+  }
+
+  Future<void> _loadWatching(int episodeId, int token) async {
+    try {
+      final count = await repository.fetchEpisodeWatching(episodeId);
+      if (disposed || token != _danmakuRevision || watchingCount != 0) return;
+      watchingCount = count;
+      notifyListeners();
+    } catch (_) {
+      /* Playback is independent of presence. */
+    }
+  }
+
+  // Overlap the previous block so moving captions survive a seek or boundary.
+  // Coalesce rapid seeks to a single trailing fetch.
+  void updateDanmakuPosition(Duration position) {
+    if (disposed || _episodeId == null || !danmakuEnabled) return;
+    final block = math.max(0, position.inSeconds) ~/ 120;
+    if (_pendingWindow != null) {
+      _requestedWindow = block;
+    } else if (_window != block) {
+      unawaited(_loadWindow(block));
+    }
+  }
+
+  Future<void> _loadWindow(int block) async {
+    final id = _episodeId;
+    if (id == null || disposed) return;
+    final version = ++_windowVersion;
+    _pendingWindow = block;
+    _requestedWindow = null;
+    final start = block * 120000;
+    try {
+      final rows = await repository.fetchEpisodeDanmaku(
+        id,
+        fromMs: math.max(0, start - 12000),
+        toMs: start + 150000,
+      );
+      if (disposed ||
+          version != _windowVersion ||
+          (_requestedWindow ?? block) != block) {
+        return;
+      }
+      // The live buffer includes messages queued during the history fetch.
+      _flushTimer?.cancel();
+      _flushTimer = null;
+      _incoming.clear();
+      _visibleIds.clear();
+      final merged = <VideoDanmakuItem>[];
+      for (final row in rows.followedBy(_live)) {
+        final key = row.messageId;
+        if (key == null || key.isEmpty || _visibleIds.add(key)) merged.add(row);
+      }
+      merged.sort((a, b) => a.timeSeconds.compareTo(b.timeSeconds));
+      danmakuItems = List.unmodifiable(merged);
+      notifyListeners();
+    } catch (_) {
+      // Retry on a new window or manual reload, never once per position tick.
+    } finally {
+      if (!disposed && version == _windowVersion) {
+        _pendingWindow = null;
+        final next = _requestedWindow;
+        if (next != null && next != block) {
+          if (next != _window) unawaited(_loadWindow(next));
+        } else {
+          _window = block;
+        }
+      }
+    }
+  }
+
+  // One immutable snapshot per burst. Binary insertion for the common single
+  // delivery case, linear merge for a sorted batch.
+  void _flushIncoming() {
+    _flushTimer = null;
+    if (disposed || _incoming.isEmpty) return;
+    final batch = <VideoDanmakuItem>[];
+    for (final item in _incoming) {
+      final key = item.messageId;
+      if (key == null || key.isEmpty || _visibleIds.add(key)) batch.add(item);
+    }
+    _incoming.clear();
+    if (batch.isEmpty) return;
+    final result = <VideoDanmakuItem>[];
+    if (batch.length == 1) {
+      final row = batch.single;
+      var lo = 0, hi = danmakuItems.length;
+      while (lo < hi) {
+        final mid = (lo + hi) >>> 1;
+        if (danmakuItems[mid].timeSeconds <= row.timeSeconds) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      result
+        ..addAll(danmakuItems.take(lo))
+        ..add(row)
+        ..addAll(danmakuItems.skip(lo));
+    } else {
+      batch.sort((a, b) => a.timeSeconds.compareTo(b.timeSeconds));
+      var i = 0;
+      for (final old in danmakuItems) {
+        while (i < batch.length && batch[i].timeSeconds < old.timeSeconds) {
+          result.add(batch[i++]);
+        }
+        result.add(old);
+      }
+      result.addAll(batch.skip(i));
+    }
+    final excess = result.length - 2500;
+    if (excess > 0) {
+      for (final removed in result.take(excess)) {
+        _visibleIds.remove(removed.messageId);
+      }
+      result.removeRange(0, excess);
+    }
+    danmakuItems = List.unmodifiable(result);
+    notifyListeners();
+  }
+
+  Future<bool> sendDanmaku(VideoDanmakuItem item) async {
+    if (disposed) return false;
+    final token = _danmakuRevision;
+    if (!isLoggedIn) {
+      actionError = '请先登录以发送弹幕';
+      notifyListeners();
+      return false;
+    }
+    final room = _roomSession;
+    if (room == null) {
+      if (videoRoomGateway != null) {
+        actionError = '弹幕房间暂不可用，请重新加载';
+        notifyListeners();
+        return false;
+      }
+      _flushTimer?.cancel();
+      _incoming.add(item);
+      _flushIncoming();
+      return true;
+    }
+    try {
+      await room.sendDanmaku(item);
+      return !disposed && token == _danmakuRevision;
+    } catch (exception) {
+      if (!disposed && token == _danmakuRevision) {
+        actionError = exception.toString();
+        notifyListeners();
+      }
+      return false;
+    }
+  }
+
+  Future<void> reportResource(String reason, String detail) =>
+      profiles.reportTarget(
+        ReportTargetKind.article,
+        resource.id,
+        reason: reason,
+        description: detail,
+      );
+
+  Future<bool> toggleFavorite() => _react(
+    () async => resource.copyWith(
+      isFavorited: await repository.setFavorite(
+        resource.id,
+        !resource.isFavorited,
+      ),
+    ),
+  );
+
+  Future<bool> toggleLike() => _react(
+    () async => resource.copyWith(
+      like: await repository.setLike(resource.id, !resource.isLiked),
+    ),
+  );
+
+  Future<bool> _react(Future<Resource> Function() action) async {
+    if (!canReact) return false;
+    if (!isLoggedIn) {
+      actionError = '请先登录';
+      notifyListeners();
+      return false;
+    }
+    final request = revision;
+    saving = true;
+    actionError = null;
+    notifyListeners();
+    try {
+      final updated = await action();
+      if (disposed || request != revision) return false;
+      resource = updated;
+      changed = true;
+      return true;
+    } catch (exception) {
+      if (!disposed && request == revision) {
+        actionError = exception.toString();
+        if (repository is ResourceReactionRepository) reactionsFailed = true;
+      }
+      return false;
+    } finally {
+      if (!disposed && request == revision) {
+        saving = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  @override
+  void onIdentityChanged() {
+    load(discardCurrent: true);
+  }
+
+  @override
+  void dispose() {
+    _disposeEpisodeRoom();
+    inlineChapter = null;
+    _chapterPending = null;
+    super.dispose();
+  }
+}
+
+class _RawLrcEntry {
+  const _RawLrcEntry({
+    required this.timeMs,
+    required this.order,
+    required this.text,
+    this.isCredit = false,
+    this.explicitInterlude = false,
+  });
+
+  final int timeMs;
+  final int order;
+  final String text;
+  final bool isCredit;
+  final bool explicitInterlude;
+}

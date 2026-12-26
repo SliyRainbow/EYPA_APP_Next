@@ -1,0 +1,155 @@
+import 'package:flutter/material.dart';
+import '../../core/media/media_image_cache.dart';
+import 'authorized_image_provider.dart';
+
+class MediaImage extends StatefulWidget {
+  const MediaImage({
+    super.key,
+    required this.source,
+    required this.cache,
+    this.fit = BoxFit.cover,
+    this.semanticLabel,
+    this.decodeWidth = 960,
+    this.priority = ImageLoadPriority.normal,
+  });
+
+  final String source;
+  final MediaImageCache cache;
+  final BoxFit fit;
+  final String? semanticLabel;
+  final int decodeWidth;
+  final ImageLoadPriority priority;
+
+  @override
+  State<MediaImage> createState() => _MediaImageState();
+}
+
+class _MediaImageState extends State<MediaImage> {
+  MediaImageReference? _reference;
+  late final _scrollContext = DisposableBuildContext<_MediaImageState>(this);
+  int _generation = -1;
+  bool _enabled = true, _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _prepare();
+    widget.cache.session.addListener(_sessionChanged);
+  }
+
+  void _prepare() {
+    _reference?.release();
+    _reference = null;
+    _generation = widget.cache.session.generation;
+    _failed = false;
+    if (!_enabled ||
+        widget.source.isEmpty ||
+        widget.source.startsWith('asset:')) {
+      return;
+    }
+    try {
+      _reference = widget.cache.watch(widget.source, priority: widget.priority);
+    } catch (_) {
+      _failed = true;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = TickerMode.valuesOf(context).enabled;
+    if (_enabled != enabled) {
+      _enabled = enabled;
+      if (enabled) {
+        _prepare();
+      } else {
+        // Release queued work while keeping an already painted frame through
+        // route transitions. Identity/source changes still clear it immediately.
+        _reference?.release();
+      }
+    }
+  }
+
+  void _sessionChanged() {
+    if (_generation != widget.cache.session.generation) setState(_prepare);
+  }
+
+  @override
+  void didUpdateWidget(MediaImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.cache != widget.cache) {
+      oldWidget.cache.session.removeListener(_sessionChanged);
+      widget.cache.session.addListener(_sessionChanged);
+    }
+    if (oldWidget.cache != widget.cache || oldWidget.source != widget.source) {
+      _prepare();
+    } else if (oldWidget.priority != widget.priority) {
+      _reference?.setPriority(widget.priority);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.cache.session.removeListener(_sessionChanged);
+    _reference?.release();
+    _scrollContext.dispose();
+    super.dispose();
+  }
+
+  Widget _placeholder(BuildContext context, {bool failed = false}) {
+    final scheme = Theme.of(context).colorScheme;
+    if (!failed) {
+      return ColoredBox(color: scheme.surfaceContainerHighest);
+    }
+    return ColoredBox(
+      color: scheme.surfaceContainerHighest,
+      child: Center(
+        child: Icon(
+          Icons.image_not_supported_outlined,
+          color: scheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.source.startsWith('asset:')) {
+      return Image.asset(
+        widget.source.substring(6),
+        fit: widget.fit,
+        semanticLabel: widget.semanticLabel,
+        cacheWidth: widget.decodeWidth,
+        errorBuilder: (context, error, stack) =>
+            _placeholder(context, failed: true),
+      );
+    }
+    final reference = _reference;
+    if (reference == null) return _placeholder(context, failed: _failed);
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    return Image(
+      key: ValueKey(reference.identity),
+      image: ScrollAwareImageProvider(
+        context: _scrollContext,
+        imageProvider: AuthorizedImageProvider(reference, widget.decodeWidth),
+      ),
+      fit: widget.fit,
+      semanticLabel: widget.semanticLabel,
+      gaplessPlayback: false,
+      frameBuilder: (context, child, frame, synchronous) {
+        if (frame == null) return _placeholder(context);
+        if (synchronous || disableAnim) return child;
+        return TweenAnimationBuilder<double>(
+          tween: Tween(begin: 0, end: 1),
+          duration: const Duration(milliseconds: 140),
+          curve: Curves.easeOut,
+          builder: (context, opacity, content) =>
+              Opacity(opacity: opacity, child: content),
+          child: child,
+        );
+      },
+      errorBuilder: (context, error, stack) =>
+          _placeholder(context, failed: true),
+    );
+  }
+}

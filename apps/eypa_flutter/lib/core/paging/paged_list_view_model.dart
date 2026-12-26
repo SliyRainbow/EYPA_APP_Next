@@ -1,0 +1,145 @@
+import 'dart:collection';
+import 'package:flutter/foundation.dart';
+import '../../domain/models/page_slice.dart';
+
+/// Coalesces page requests, discards stale responses, and keeps successful rows
+/// on refresh failures. A new filter/identity can explicitly discard old rows.
+class PagedListViewModel<T> extends ChangeNotifier {
+  PagedListViewModel(this.fetch, this.identity);
+  final Future<PageSlice<T>> Function(int page) fetch;
+  final Object Function(T item) identity;
+  final List<T> _items = [];
+  final Set<Object> _ids = {};
+  late final List<T> _readOnlyItems = UnmodifiableListView(_items);
+  List<T> get items => _readOnlyItems;
+  bool loading = false, hasMore = true, _disposed = false;
+  String? error;
+  int _page = 1, _revision = 0, _pagesWithoutNewItems = 0;
+  Future<void>? _pending;
+  bool _replacing = false;
+  bool get started => loading || _page > 1 || error != null;
+  bool get refreshing => loading && _replacing;
+
+  /// Pause automatic requests on failure or repeated pages without progress.
+  /// Manual continuation remains available, without claiming the feed is over.
+  bool get canLoadNextAutomatically =>
+      !loading && hasMore && error == null && _pagesWithoutNewItems < 2;
+
+  void reset() {
+    if (_disposed) return;
+    _revision++;
+    _page = 1;
+    _pending = null;
+    _replacing = false;
+    _items.clear();
+    _ids.clear();
+    _pagesWithoutNewItems = 0;
+    loading = false;
+    hasMore = true;
+    error = null;
+    notifyListeners();
+  }
+
+  Future<void> refresh({bool discard = false}) {
+    if (_disposed) return Future.value();
+    _revision++;
+    _page = 1;
+    _replacing = true;
+    hasMore = true;
+    loading = false;
+    _pending = null;
+    _pagesWithoutNewItems = 0;
+    if (discard) {
+      _items.clear();
+      _ids.clear();
+    }
+    return loadNext();
+  }
+
+  Future<void> loadNext() {
+    if (_disposed || !hasMore) return Future.value();
+    if (loading) return _pending ?? Future.value();
+    final revision = _revision;
+    loading = true;
+    error = null;
+    notifyListeners();
+    return _pending = _load(revision);
+  }
+
+  Future<void> _load(int revision) async {
+    try {
+      final result = await fetch(_page);
+      if (_disposed || revision != _revision) return;
+      if (_replacing) {
+        _items.clear();
+        _ids.clear();
+      }
+      final previousLength = _items.length;
+      _items.addAll(result.items.where((item) => _ids.add(identity(item))));
+      _pagesWithoutNewItems = _items.length == previousLength
+          ? _pagesWithoutNewItems + 1
+          : 0;
+      _replacing = false;
+      hasMore = result.hasMore;
+      _page++;
+    } catch (exception) {
+      if (!_disposed && revision == _revision) error = exception.toString();
+    } finally {
+      if (!_disposed && revision == _revision) {
+        loading = false;
+        _pending = null;
+        notifyListeners();
+      }
+    }
+  }
+
+  void replaceItem(T item) {
+    if (_disposed) return;
+    final at = _items.indexWhere(
+      (existing) => identity(existing) == identity(item),
+    );
+    if (at >= 0) {
+      _items[at] = item;
+      notifyListeners();
+    }
+  }
+
+  /// Update row state without resetting pagination or scroll position.
+  void updateItems(T Function(T item) update) {
+    if (_disposed) return;
+    var changed = false;
+    for (var i = 0; i < _items.length; i++) {
+      final previous = _items[i], next = update(_items[i]);
+      assert(identity(previous) == identity(next));
+      if (!identical(previous, next)) {
+        _items[i] = next;
+        changed = true;
+      }
+    }
+    if (changed) notifyListeners();
+  }
+
+  void prepend(T item, {Comparator<T>? compare}) {
+    if (_disposed) return;
+    final id = identity(item);
+    _items.removeWhere((existing) => identity(existing) == id);
+    _ids.add(id);
+    _items.insert(0, item);
+    if (compare != null) _items.sort(compare);
+    notifyListeners();
+  }
+
+  void remove(Object id) {
+    if (_disposed) return;
+    _items.removeWhere((item) => identity(item) == id);
+    _ids.remove(id);
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _revision++;
+    super.dispose();
+  }
+}

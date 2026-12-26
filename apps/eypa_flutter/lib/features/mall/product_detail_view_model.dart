@@ -1,0 +1,192 @@
+import 'dart:async';
+import '../../core/auth/session_view_model.dart';
+import '../../domain/models/commerce.dart';
+import '../../domain/repositories/commerce_repository.dart';
+
+class ProductDetailViewModel extends SessionViewModel {
+  ProductDetailViewModel(
+    this.repository,
+    StorefrontProduct summary,
+    super.session, {
+    required this.demo,
+  }) : product = summary {
+    unawaited(load());
+  }
+  final CommerceRepository repository;
+  final bool demo;
+  int _cartRevision = 0;
+  StorefrontProduct product;
+  StorefrontShop? shop;
+  ShopOffers? offers;
+  ProductEvaluationSummary? evalSummary;
+  List<ProductEvaluationItem> evaluations = const [];
+  int selectedSkuIndex = 0;
+  int skuRevision = 0;
+  int quantity = 1;
+  int cartCount = 0;
+  bool loading = true;
+  bool busy = false;
+  bool contacting = false;
+  String? error;
+
+  @override
+  void onIdentityChanged() {
+    busy = contacting = false;
+    cartCount = 0;
+    shop = null;
+    offers = null;
+    evalSummary = null;
+    evaluations = const [];
+    product = product.copyWith(isFavorited: false);
+    unawaited(load());
+  }
+
+  Future<void> load() async {
+    if (disposed) return;
+    final token = ++revision;
+    loading = true;
+    error = null;
+    notifyListeners();
+    try {
+      final detail = await repository.productDetail(product.id);
+      if (token != revision) return;
+      product = detail;
+      final first = detail.skus.indexWhere((s) => s.active && s.inStock);
+      selectedSkuIndex = first < 0 ? 0 : first;
+      quantity = 1;
+      unawaited(_loadExtras(detail, token));
+    } catch (e) {
+      if (token == revision) error = e.toString();
+    } finally {
+      if (token == revision) {
+        loading = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> _loadExtras(StorefrontProduct detail, int token) async {
+    unawaited(refreshCartCount());
+    final (offersResult, summary, items, profile) = await (
+      detail.merchantId > 0
+          ? repository.shopOffers(detail.merchantId).catchError((_) => null)
+          : Future<ShopOffers?>.value(),
+      repository
+          .evaluationSummary(detail.id)
+          .catchError((_) => const ProductEvaluationSummary()),
+      repository
+          .topEvaluations(detail.id)
+          .catchError((_) => const <ProductEvaluationItem>[]),
+      detail.merchantId > 0
+          ? repository.shopProfile(detail.merchantId).catchError((_) => null)
+          : Future<StorefrontShop?>.value(),
+    ).wait;
+    if (token != revision) return;
+    offers = offersResult;
+    evalSummary = summary;
+    evaluations = items;
+    shop = profile;
+    notifyListeners();
+  }
+
+  Future<void> refreshCartCount() async {
+    if (disposed || !isLoggedIn || demo) return;
+    final token = revision;
+    final countRevision = ++_cartRevision;
+    try {
+      final items = await repository.cart();
+      if (token != revision || countRevision != _cartRevision) return;
+      cartCount = items.fold<int>(0, (sum, item) => sum + item.quantity);
+      notifyListeners();
+    } catch (_) {
+      // Keep the last known count. A cart failure cannot block the product.
+    }
+  }
+
+  Future<bool> _write(Future<void> Function(int token) operation) async {
+    if (disposed || loading || busy || !isLoggedIn || demo) return false;
+    final token = revision;
+    busy = true;
+    notifyListeners();
+    try {
+      await operation(token);
+      return token == revision;
+    } catch (_) {
+      if (token == revision) rethrow;
+      return false;
+    } finally {
+      if (token == revision) {
+        busy = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<bool> favorite() => _write((token) async {
+    final value = await repository.setProductFavorite(
+      product.id,
+      !product.isFavorited,
+    );
+    if (token == revision) product = product.copyWith(isFavorited: value);
+  });
+
+  Future<bool> add(ProductSku sku, int qty) {
+    if (product.soldOut ||
+        !product.skus.contains(sku) ||
+        !sku.active ||
+        !sku.inStock ||
+        qty < 1 ||
+        qty > sku.purchaseLimit) {
+      return Future.value(false);
+    }
+    return _write((token) async {
+      await repository.addToCart(skuId: sku.id, quantity: qty);
+      if (token == revision) {
+        _cartRevision++;
+        cartCount += qty;
+      }
+    });
+  }
+
+  Future<ShopContactTarget?> contact() async {
+    if (disposed || loading || contacting || !isLoggedIn || demo) return null;
+    final token = revision;
+    contacting = true;
+    notifyListeners();
+    try {
+      final target = await repository.shopContact(
+        product.merchantId,
+        productId: product.id,
+      );
+      return token == revision ? target : null;
+    } catch (_) {
+      if (token == revision) rethrow;
+      return null;
+    } finally {
+      if (token == revision) {
+        contacting = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  void selectSku(int index) {
+    if (index < 0 || index >= product.skus.length) return;
+    final sku = product.skus[index];
+    if (!sku.active || !sku.inStock) return;
+    selectedSkuIndex = index;
+    quantity = 1;
+    skuRevision++;
+    notifyListeners();
+  }
+
+  void changeQuantity(int next) {
+    if (next < 1 ||
+        selectedSkuIndex >= product.skus.length ||
+        next > product.skus[selectedSkuIndex].purchaseLimit) {
+      return;
+    }
+    quantity = next;
+    notifyListeners();
+  }
+}

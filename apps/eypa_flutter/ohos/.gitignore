@@ -1,0 +1,30 @@
+/node_modules
+/oh_modules
+/local.properties
+# Share only the IDE display name; keep machine-specific settings local.
+!/.idea/
+/.idea/*
+!/.idea/.name
+**/build
+/.hvigor
+/.appanalyzer
+.cxx
+/.clangd
+/.clang-format
+/.clang-tidy
+**/.test
+**/BuildProfile.ets
+**/oh-package-lock.json5
+!/oh-package-lock.json5
+/package.json
+/package-lock.json
+
+# DevEco writes signing credentials into this local file. The unsigned
+# build-profile.template.json5 is the versioned source for fresh checkouts.
+/build-profile.json5
+/signing.local.json5
+
+**/src/main/resources/rawfile/flutter_assets/
+**/libs/**/libapp.so
+**/libs/**/libflutter.so
+**/libs/**/libvmservice_snapshot.so
