@@ -11,7 +11,7 @@
 - 幂等键规范：所有携带 `Idempotency-Key` 的写接口（媒体上传、通行证下单、商城创建订单等）统一生成标准 RFC 4122 UUID v4。商城结算、通行证与装扮购买在同一会话内重试结果未明的相同请求时，沿用首次请求的键。收到完整回执后再次购买会使用新键。
 - 客户端登录统一采用 **OAuth 2.0 授权码 + PKCE（RFC 7636 `S256`）公开客户端（Public Client）**：
   - 默认内置线上官方公开客户端 `01980000-e9ba-7000-8000-e9ba0ff1c1a1`（可通过 `--dart-define=EYPA_OAUTH_CLIENT_ID=...` 覆盖），不持有 `client_secret`。
-  - 宿主通过系统浏览器打开 `GET /oauth/authorize`，正式包回调为 `eypa://oauth/callback`，开发预览包（`.flutterpreview`）隔离为 `eypa-dev://oauth/callback`。
+  - 宿主通过系统浏览器打开 `GET /oauth/authorize`，各平台统一使用 `com.eypa.app` 与回调地址 `eypa://oauth/callback`。
   - 通过 `POST /api/oauth/token`（`grant_type=authorization_code` / `refresh_token`）换取与轮换令牌，`GET /api/v1/me/profile`（仅携带 `Authorization: Bearer <access_token>`）恢复资料，退出登录调用 `POST /api/oauth/revoke`。
 
 ## 作品、分类树、搜索与弹幕

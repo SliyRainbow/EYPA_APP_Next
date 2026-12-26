@@ -25,10 +25,7 @@ import ImageIO
   private var pendingOAuthCallback: String?
   private var oauthListening = false
   private let credentialsQueue = DispatchQueue(label: "cn.eqmemory.eypa.credentials")
-  private var oauthScheme: String {
-    let bundleId = Bundle.main.bundleIdentifier ?? ""
-    return bundleId.hasSuffix(".preview") || bundleId.hasSuffix(".flutterpreview") ? "eypa-dev" : "eypa"
-  }
+  private var oauthScheme: String { "eypa" }
 
   override func application(
     _ application: UIApplication,

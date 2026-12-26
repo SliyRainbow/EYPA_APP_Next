@@ -56,8 +56,7 @@ android {
     productFlavors {
         create("dev") {
             dimension = "environment"
-            applicationIdSuffix = ".flutterpreview"
-            manifestPlaceholders["oauthScheme"] = "eypa-dev"
+            manifestPlaceholders["oauthScheme"] = "eypa"
             resValue("string", "app_name", "EYPA")
             signingConfig = signingConfigs.getByName("debug")
         }

@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('doctor', 'check', 'analyze', 'test', 'android', 'preview', 'harmony', 'harmony-device', 'smoke')]
+    [ValidateSet('doctor', 'check', 'analyze', 'test', 'android', 'preview', 'harmony', 'harmony-device', 'harmony-app', 'smoke')]
     [string]$Action,
     [string]$FlutterSdk = $env:EYPA_FLUTTER_SDK,
     [string]$OfficialFlutterSdk = $env:EYPA_OFFICIAL_FLUTTER_SDK,
@@ -122,6 +122,11 @@ try {
             & node $signingTool configure
             if ($LASTEXITCODE -ne 0) { throw 'Local HarmonyOS signing configuration is missing.' }
             Invoke-Flutter @('build', 'hap', '--release', '--target-platform', $HarmonyTarget, '--build-name', $version.displayVersion, '--build-number', "$($version.versionCode)")
+        }
+        'harmony-app' {
+            & node $signingTool configure
+            if ($LASTEXITCODE -ne 0) { throw 'Local HarmonyOS signing configuration is missing.' }
+            Invoke-Flutter @('build', 'app', '--release', '--target-platform', $HarmonyTarget, '--build-name', $version.displayVersion, '--build-number', "$($version.versionCode)")
         }
         'smoke' { Invoke-Flutter @('test', '--no-pub', '--dart-define=EYPA_LIVE_SMOKE=true', 'verification/live_api_smoke_test.dart') }
     }

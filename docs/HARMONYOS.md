@@ -43,7 +43,7 @@ harmony 生成未签名 arm64 HAP，仅证明编译与打包；过程中临时�
 
 2026-10-13 排查确认原配置虽有 signingConfigs 和有效证书，但 default 产品缺少 signingConfig，导致真机调试提示未配置签名；本次补齐关联。调试 Profile 的应用标识和设备授权也必须匹配。[华为构建产品配置说明](https://developer.huawei.com/consumer/cn/doc/doccenter-deveco-studio/ide-hmos-customized-multi-targets-and-products-guides)
 
-当前开发 bundleName 为 com.eypa.app.flutterpreview。Flutter CLI 在鸿蒙打包时可能将显示版本 0.6.1012A 规范化为数字版本 0.6.1012；阶段信息仍在版本元数据与开发包名称中。
+当前鸿蒙工程 bundleName 统一为 com.eypa.app。Flutter CLI 在鸿蒙打包时可能将显示版本 0.6.1012A 规范化为数字版本 0.6.1012；阶段信息仍在版本元数据中。
 
 ## 视频和音乐同时无法播放时
 

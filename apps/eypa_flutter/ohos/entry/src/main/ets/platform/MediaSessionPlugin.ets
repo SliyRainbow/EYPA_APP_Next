@@ -105,7 +105,7 @@ export default class MediaSessionPlugin implements FlutterPlugin, MethodCallHand
     }
     try {
       const bundleName: string =
-        this.context.abilityInfo?.bundleName ?? 'com.eypa.app.flutterpreview';
+        this.context.abilityInfo?.bundleName ?? 'com.eypa.app';
       const abilityName: string =
         this.context.abilityInfo?.name ?? 'EntryAbility';
       const info: wantAgent.WantAgentInfo = {

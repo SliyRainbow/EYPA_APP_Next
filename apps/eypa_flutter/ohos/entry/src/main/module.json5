@@ -42,10 +42,6 @@
             ],
             "uris": [
               {
-                "scheme": "eypa-dev",
-                "host": "oauth"
-              },
-              {
                 "scheme": "eypa",
                 "host": "oauth"
               }

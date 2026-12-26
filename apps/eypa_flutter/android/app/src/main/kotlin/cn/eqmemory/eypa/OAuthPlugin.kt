@@ -1,7 +1,6 @@
 package cn.eqmemory.eypa
 
 import android.app.Activity
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Handler
@@ -16,25 +15,22 @@ import io.flutter.plugin.common.PluginRegistry
 
 /**
  * Launches the system browser for OAuth 2.0 PKCE authorization and routes
- * custom-scheme callback intents (`eypa://` or `eypa-dev://`) back to Dart.
+ * custom-scheme callback intents (`eypa://`) back to Dart.
  */
 class OAuthPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandler,
     PluginRegistry.NewIntentListener {
     private val main = Handler(Looper.getMainLooper())
-    private var context: Context? = null
     private var channel: MethodChannel? = null
     private var activityBinding: ActivityPluginBinding? = null
     private var pendingCallback: String? = null
     private var listening = false
 
-    private val scheme: String
-        get() = if (context?.packageName?.endsWith(".flutterpreview") == true) "eypa-dev" else "eypa"
+    private val scheme: String = "eypa"
 
     private val redirectUri: String
         get() = "$scheme://oauth/callback"
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
-        context = binding.applicationContext
         channel = MethodChannel(binding.binaryMessenger, "cn.eqmemory.eypa/oauth").also {
             it.setMethodCallHandler(this)
         }
@@ -45,7 +41,6 @@ class OAuthPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
         channel?.setMethodCallHandler(null)
         channel = null
         detachActivity()
-        context = null
     }
 
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {

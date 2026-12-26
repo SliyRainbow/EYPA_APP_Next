@@ -57,7 +57,7 @@
   1. 打开仓库的 [GitHub Actions](https://github.com/SliyRainbow/EYPA_APP_Next/actions/workflows/flutter.yml) 页面；
   2. 进入最近一次通过（绿色勾号）的构建记录；
   3. 在页面底部的 **Artifacts** 中下载 `EYPA-Flutter-Android-preview`，解压后安装即可。
-  > 预览版使用独立包名，可与正式版同时安装，不会覆盖原有数据。
+  > 预览版使用测试签名，若后续切换到正式版安装包，安装前可能需要先卸载预览版。
 - **HarmonyOS**：暂未提供直接安装包，可通过源码在 DevEco Studio 中签名编译到真机，步骤见 [鸿蒙构建与真机调试](docs/HARMONYOS.md)。
 
 ## 反馈与交流

@@ -4,7 +4,7 @@ import { FlutterPlugin, FlutterPluginBinding, MethodCall, MethodCallHandler,
 
 /**
  * Launches the HarmonyOS system browser for OAuth 2.0 PKCE authorization and
- * forwards custom-scheme callback Wants (`eypa://` or `eypa-dev://`) to Dart.
+ * forwards custom-scheme callback Wants (`eypa://`) to Dart.
  */
 export default class OAuthPlugin implements FlutterPlugin, MethodCallHandler {
   private context: common.UIAbilityContext;
@@ -22,8 +22,7 @@ export default class OAuthPlugin implements FlutterPlugin, MethodCallHandler {
   }
 
   private scheme(): string {
-    const bundleName: string = this.context.abilityInfo?.bundleName ?? '';
-    return bundleName.endsWith('.flutterpreview') ? 'eypa-dev' : 'eypa';
+    return 'eypa';
   }
 
   private redirectUri(): string {
