@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
 import '../../core/media/media_image_cache.dart';
+import '../../core/utils/color_utils.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/state_panel.dart';
@@ -87,15 +88,6 @@ class _DecorationsScreenState extends State<DecorationsScreen> {
         _loading = false;
       });
     }
-  }
-
-  Color _parseColor(String hex, Color fallback) {
-    final cleaned = hex.replaceFirst('#', '').trim();
-    if (cleaned.length == 6) {
-      final val = int.tryParse('FF$cleaned', radix: 16);
-      if (val != null) return Color(val);
-    }
-    return fallback;
   }
 
   Future<void> _buyItem(DecorationItem item) async {
@@ -241,7 +233,7 @@ class _DecorationsScreenState extends State<DecorationsScreen> {
         ),
       );
     }
-    final badgeColor = _parseColor(item.colorHex, scheme.primary);
+    final badgeColor = parseHexColor(item.colorHex, fallback: scheme.primary);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(

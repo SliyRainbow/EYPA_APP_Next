@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../app/app_settings.dart';
 import '../../core/media/media_image_cache.dart';
+import '../../core/utils/formatters.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/content_report_dialog.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
@@ -473,7 +474,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   /// Harmonious Material 3 segmented twin asset tiles (`积分` | `余额`).
   Widget _buildWalletBentoRow(ColorScheme scheme, UserProfile profile) {
     final pointsText = profile.points.trim().isEmpty ? '0' : profile.points;
-    final balanceText = _normalizeBalanceDisplay(profile.balance);
+    final balanceText = formatBalance(profile.balance);
     final largeText = MediaQuery.textScalerOf(context).scale(14) > 19.5;
     final openPoints = widget.onWallet == null
         ? null
@@ -534,15 +535,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ],
             ),
     );
-  }
-
-  static String _normalizeBalanceDisplay(String raw) {
-    final trimmed = raw.trim();
-    if (trimmed.isEmpty) return '0';
-    final parsed = double.tryParse(trimmed);
-    if (parsed == null || !parsed.isFinite) return '0';
-    if (parsed == parsed.roundToDouble()) return '${parsed.round()}';
-    return parsed.toStringAsFixed(2);
   }
 
   /// Compact single-strip check-in and experience progress bar, paired with

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
+import '../../core/utils/formatters.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/user_avatar.dart';
@@ -246,7 +247,7 @@ class _RelatedResourceTile extends StatelessWidget {
                                 const SizedBox(width: 2.5),
                                 Flexible(
                                   child: Text(
-                                    _compactNumber(resource.views),
+                                    formatCompactNumber(resource.views),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                   ),
@@ -261,7 +262,7 @@ class _RelatedResourceTile extends StatelessWidget {
                                     ),
                                   ),
                                   const SizedBox(width: 2.5),
-                                  Text(_compactNumber(resource.likes)),
+                                  Text(formatCompactNumber(resource.likes)),
                                 ],
                                 if (resource.comments > 0) ...[
                                   const SizedBox(width: 11),
@@ -273,7 +274,7 @@ class _RelatedResourceTile extends StatelessWidget {
                                     ),
                                   ),
                                   const SizedBox(width: 2.5),
-                                  Text(_compactNumber(resource.comments)),
+                                  Text(formatCompactNumber(resource.comments)),
                                 ] else if (resource.likes == 0 &&
                                     shortDate.isNotEmpty) ...[
                                   Flexible(
@@ -430,10 +431,10 @@ class _RelatedResourceTile extends StatelessWidget {
   Widget _buildSpecPill() {
     switch (resource.kind) {
       case ResourceKind.video:
-        final dur = _formatDuration(resource.durationMs);
+        final dur = formatDurationMs(resource.durationMs);
         return _mediaPill(label: dur ?? '视频');
       case ResourceKind.music:
-        final dur = _formatDuration(
+        final dur = formatDurationMs(
           resource.durationMs ?? resource.music?.durationMs,
         );
         return _mediaPill(icon: Icons.music_note_rounded, label: dur ?? '音乐');
@@ -453,7 +454,7 @@ class _RelatedResourceTile extends StatelessWidget {
         if (words != null && words > 0) {
           return _mediaPill(
             icon: Icons.menu_book_outlined,
-            label: '${_compactNumber(words)}字',
+            label: '${formatCompactNumber(words)}字',
           );
         }
         return _mediaPill(icon: Icons.menu_book_outlined, label: '文学');
@@ -522,19 +523,4 @@ class _RelatedResourceTile extends StatelessWidget {
 
   static String _shortDate(String value) =>
       RegExp(r'^\d{4}-\d{2}-\d{2}').firstMatch(value)?.group(0) ?? '';
-
-  static String? _formatDuration(int? durationMs) {
-    if (durationMs == null || durationMs <= 0) return null;
-    final totalSeconds = (durationMs / 1000).round();
-    final hours = totalSeconds ~/ 3600;
-    final minutes = (totalSeconds % 3600) ~/ 60;
-    final seconds = totalSeconds % 60;
-    String two(int n) => '$n'.padLeft(2, '0');
-    return hours > 0
-        ? '$hours:${two(minutes)}:${two(seconds)}'
-        : '${two(minutes)}:${two(seconds)}';
-  }
-
-  static String _compactNumber(int value) =>
-      value < 10000 ? '$value' : '${(value / 10000).toStringAsFixed(1)}万';
 }

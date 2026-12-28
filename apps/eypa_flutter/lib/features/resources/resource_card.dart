@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
+import '../../core/utils/formatters.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/user_avatar.dart';
@@ -119,7 +120,7 @@ class ResourceCard extends StatelessWidget {
     double cardWidth,
   ) {
     final theme = Theme.of(context);
-    final durationLabel = _formatDuration(resource.durationMs);
+    final durationLabel = formatDurationMs(resource.durationMs);
     final summary = resource.excerpt.trim();
     final hasCover = resource.cover.trim().isNotEmpty;
 
@@ -202,7 +203,7 @@ class ResourceCard extends StatelessWidget {
   ) {
     final theme = Theme.of(context);
     final isWide = cardWidth >= 252;
-    final durationLabel = _formatDuration(
+    final durationLabel = formatDurationMs(
       resource.durationMs ?? resource.music?.durationMs,
     );
     final artist = (resource.music?.albumArtist ?? '').trim();
@@ -750,7 +751,7 @@ class ResourceCard extends StatelessWidget {
                               ),
                               const SizedBox(width: 2),
                               Text(
-                                _compactNumber(resource.views),
+                                formatCompactNumber(resource.views),
                                 style: TextStyle(
                                   color: Colors.white.withValues(alpha: 0.88),
                                   fontSize: 11,
@@ -769,7 +770,7 @@ class ResourceCard extends StatelessWidget {
                                 ),
                                 const SizedBox(width: 2),
                                 Text(
-                                  _compactNumber(resource.likes),
+                                  formatCompactNumber(resource.likes),
                                   style: TextStyle(
                                     color: Colors.white.withValues(alpha: 0.88),
                                     fontSize: 11,
@@ -975,7 +976,7 @@ class ResourceCard extends StatelessWidget {
     final words = resource.wordCount ?? resource.literature?.wordCount;
     final mins = resource.readingMinutes ?? resource.literature?.readingMinutes;
     final wordsLabel = words != null && words > 0
-        ? '${_compactNumber(words)}字'
+        ? '${formatCompactNumber(words)}字'
         : '';
     final minsLabel = mins != null && mins > 0
         ? (mins < 60
@@ -1332,7 +1333,7 @@ class ResourceCard extends StatelessWidget {
         ),
         const SizedBox(width: 2),
         Text(
-          _compactNumber(resource.views),
+          formatCompactNumber(resource.views),
           style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w600,
@@ -1353,7 +1354,7 @@ class ResourceCard extends StatelessWidget {
           ),
           const SizedBox(width: 2),
           Text(
-            _compactNumber(resource.likes),
+            formatCompactNumber(resource.likes),
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w600,
@@ -1447,19 +1448,4 @@ class ResourceCard extends StatelessWidget {
     GamePlatform.web => Icons.language_outlined,
     GamePlatform.other => Icons.devices_other_outlined,
   };
-
-  static String? _formatDuration(int? durationMs) {
-    if (durationMs == null || durationMs <= 0) return null;
-    final totalSeconds = (durationMs / 1000).round();
-    final hours = totalSeconds ~/ 3600;
-    final minutes = (totalSeconds % 3600) ~/ 60;
-    final seconds = totalSeconds % 60;
-    String two(int n) => '$n'.padLeft(2, '0');
-    return hours > 0
-        ? '$hours:${two(minutes)}:${two(seconds)}'
-        : '${two(minutes)}:${two(seconds)}';
-  }
-
-  static String _compactNumber(int value) =>
-      value < 10000 ? '$value' : '${(value / 10000).toStringAsFixed(1)}万';
 }

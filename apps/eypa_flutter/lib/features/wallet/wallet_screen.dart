@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
 import '../../core/paging/paged_list_view_model.dart';
+import '../../core/utils/formatters.dart';
 import '../../design_system/components/paged_list.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
@@ -86,7 +87,7 @@ class _WalletScreenState extends State<WalletScreen> {
     final pointsText = (profile?.points ?? '').trim().isEmpty
         ? '0'
         : profile!.points.trim();
-    final balanceText = _formatBalance(profile?.balance ?? '');
+    final balanceText = formatBalance(profile?.balance ?? '');
     final largeText = MediaQuery.textScalerOf(context).scale(14) > 19;
 
     return DefaultTabController(
@@ -281,15 +282,6 @@ class _WalletScreenState extends State<WalletScreen> {
         ),
       ),
     );
-  }
-
-  static String _formatBalance(String raw) {
-    final trimmed = raw.trim();
-    if (trimmed.isEmpty) return '0';
-    final parsed = double.tryParse(trimmed);
-    if (parsed == null || !parsed.isFinite) return '0';
-    if (parsed == parsed.roundToDouble()) return '${parsed.round()}';
-    return parsed.toStringAsFixed(2);
   }
 }
 

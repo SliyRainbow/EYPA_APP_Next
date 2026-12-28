@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import '../../core/utils/clipboard_utils.dart';
 import '../../domain/models/download_request.dart';
 import '../../domain/models/resource.dart';
 
@@ -34,13 +34,6 @@ class GameInfoSection extends StatelessWidget {
     GamePlatform.web => Icons.language_outlined,
     GamePlatform.other => Icons.sports_esports_outlined,
   };
-
-  void _copy(BuildContext context, String text, String label) {
-    Clipboard.setData(ClipboardData(text: text));
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text('已复制$label')));
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -314,7 +307,11 @@ class GameInfoSection extends StatelessWidget {
                   style: FilledButton.styleFrom(
                     visualDensity: VisualDensity.compact,
                   ),
-                  onPressed: () => _copy(context, revealed.url, '下载链接'),
+                  onPressed: () => copyToClipboard(
+                    revealed.url,
+                    context: context,
+                    feedbackMessage: '已复制下载链接',
+                  ),
                   icon: const Icon(Icons.copy, size: 15),
                   label: const Text('复制链接'),
                 ),
@@ -323,7 +320,11 @@ class GameInfoSection extends StatelessWidget {
                     style: OutlinedButton.styleFrom(
                       visualDensity: VisualDensity.compact,
                     ),
-                    onPressed: () => _copy(context, code, '提取码'),
+                    onPressed: () => copyToClipboard(
+                      code,
+                      context: context,
+                      feedbackMessage: '已复制提取码',
+                    ),
                     icon: const Icon(Icons.key_outlined, size: 15),
                     label: Text('提取码 $code'),
                   ),

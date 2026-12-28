@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/utils/formatters.dart';
 import '../../domain/models/resource.dart';
 
 /// Minimalist flat Material 3 single-row episode / track bar with symmetric
@@ -119,14 +120,6 @@ class _EpisodePickerSheet extends StatelessWidget {
   final ValueChanged<int> onSelect;
   final bool isMusic;
 
-  static String _formatDuration(int? durationMs) {
-    if (durationMs == null || durationMs <= 0) return '';
-    final totalSec = (durationMs / 1000).round();
-    final min = totalSec ~/ 60;
-    final sec = (totalSec % 60).toString().padLeft(2, '0');
-    return '$min:$sec';
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -183,7 +176,13 @@ class _EpisodePickerSheet extends StatelessWidget {
                   itemBuilder: (context, i) {
                     final selected = i == activeIndex;
                     final ep = episodes[i];
-                    final durationLabel = _formatDuration(ep.durationMs);
+                    final durationLabel =
+                        formatDurationMs(
+                          ep.durationMs,
+                          padMinutes: false,
+                          includeHours: false,
+                        ) ??
+                        '';
 
                     return Material(
                       color: selected
