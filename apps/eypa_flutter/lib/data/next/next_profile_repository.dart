@@ -131,18 +131,6 @@ class NextProfileRepository implements ProfileRepository {
   );
 
   @override
-  Future<void> report(
-    int id, {
-    required String reason,
-    required String description,
-  }) => reportTarget(
-    ReportTargetKind.user,
-    id,
-    reason: reason,
-    description: description,
-  );
-
-  @override
   Future<void> reportTarget(
     ReportTargetKind kind,
     int targetId, {

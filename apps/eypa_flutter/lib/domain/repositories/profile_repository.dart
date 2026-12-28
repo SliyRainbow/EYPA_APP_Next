@@ -16,11 +16,6 @@ abstract interface class ProfileRepository {
     int page,
     UserRelation relation,
   );
-  Future<void> report(
-    int id, {
-    required String reason,
-    required String description,
-  });
   Future<void> reportTarget(
     ReportTargetKind kind,
     int targetId, {
