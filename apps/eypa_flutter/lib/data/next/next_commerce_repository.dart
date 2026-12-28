@@ -288,10 +288,12 @@ class NextCommerceRepository implements CommerceRepository {
       query: {'keyword': trimmed},
     );
     if (raw is! List) return const [];
-    return List.unmodifiable([
-      for (final item in raw)
-        if (plainText(item).trim().isNotEmpty) plainText(item).trim(),
-    ]);
+    final results = <String>[];
+    for (final item in raw) {
+      final suggestion = plainText(item).trim();
+      if (suggestion.isNotEmpty) results.add(suggestion);
+    }
+    return List.unmodifiable(results);
   }
 
   @override
