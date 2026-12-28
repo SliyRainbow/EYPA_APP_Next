@@ -1,5 +1,5 @@
 
-import common from '@ohos.app.ability.common';
+import { common } from '@kit.AbilityKit';
 import { FlutterPage } from '@ohos/flutter_ohos'
 
 let storage = LocalStorage.getShared()
@@ -8,7 +8,6 @@ const EVENT_BACK_PRESS = 'EVENT_BACK_PRESS'
 @Entry(storage)
 @Component
 struct Index {
-  private context = getContext(this) as common.UIAbilityContext
   @LocalStorageLink('viewId') viewId: string = "";
 
   build() {
@@ -18,7 +17,8 @@ struct Index {
   }
 
   onBackPress(): boolean {
-    this.context.eventHub.emit(EVENT_BACK_PRESS)
+    const context: common.Context | undefined = this.getUIContext().getHostContext()
+    context?.eventHub.emit(EVENT_BACK_PRESS)
     return true
   }
 }

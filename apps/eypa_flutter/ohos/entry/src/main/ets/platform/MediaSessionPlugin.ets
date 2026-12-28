@@ -1,7 +1,7 @@
 import { common, wantAgent, WantAgent } from '@kit.AbilityKit';
 import { avSession } from '@kit.AVSessionKit';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
-import image from '@ohos.multimedia.image';
+import { image } from '@kit.ImageKit';
 import {
   FlutterPlugin,
   FlutterPluginBinding,
