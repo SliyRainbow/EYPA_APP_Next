@@ -257,6 +257,67 @@ class _FullscreenVideoScreen extends StatelessWidget {
   );
 }
 
+@immutable
+class _StagePlayerSnapshot {
+  const _StagePlayerSnapshot({
+    required this.initialized,
+    required this.playing,
+    required this.buffering,
+    required this.error,
+    required this.aspectRatio,
+    required this.volume,
+    required this.playbackSpeed,
+    required this.looping,
+  });
+
+  factory _StagePlayerSnapshot.fromPlayer(PlaybackAdapter player) =>
+      _StagePlayerSnapshot(
+        initialized: player.initialized,
+        playing: player.playing,
+        buffering: player.buffering,
+        error: player.error,
+        aspectRatio: player.aspectRatio,
+        volume: player.volume,
+        playbackSpeed: player.playbackSpeed,
+        looping: player.looping,
+      );
+
+  final bool initialized;
+  final bool playing;
+  final bool buffering;
+  final String? error;
+  final double aspectRatio;
+  final double volume;
+  final double playbackSpeed;
+  final bool looping;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _StagePlayerSnapshot &&
+          initialized == other.initialized &&
+          playing == other.playing &&
+          buffering == other.buffering &&
+          error == other.error &&
+          (aspectRatio == other.aspectRatio ||
+              (aspectRatio.isNaN && other.aspectRatio.isNaN)) &&
+          volume == other.volume &&
+          playbackSpeed == other.playbackSpeed &&
+          looping == other.looping;
+
+  @override
+  int get hashCode => Object.hash(
+    initialized,
+    playing,
+    buffering,
+    error,
+    aspectRatio.isNaN ? double.nan.hashCode : aspectRatio,
+    volume,
+    playbackSpeed,
+    looping,
+  );
+}
+
 enum _SideDrawerKind { none, speed, episodes, settings }
 
 class _VideoStageCore extends StatefulWidget {
@@ -287,8 +348,18 @@ class _VideoStageCore extends StatefulWidget {
 
 class _VideoStageCoreState extends State<_VideoStageCore> {
   static const List<double> _speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+  static final ThemeData _darkControlsTheme = ThemeData.dark(useMaterial3: true)
+      .copyWith(
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFFD0BCFF),
+          brightness: Brightness.dark,
+        ),
+      );
 
-  double? _dragPositionMs;
+  late final ValueNotifier<_StagePlayerSnapshot> _stageSnapshot = ValueNotifier(
+    _StagePlayerSnapshot.fromPlayer(widget.player),
+  );
+  final ValueNotifier<double?> _dragPositionMs = ValueNotifier<double?>(null);
   double? _gestureSeekStartMs;
   double _gestureSeekDeltaMs = 0;
   double? _gestureVolumeStart;
@@ -330,6 +401,7 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
     if (oldWidget.player != widget.player) {
       oldWidget.player.removeListener(_playbackChanged);
       widget.player.addListener(_playbackChanged);
+      _stageSnapshot.value = _StagePlayerSnapshot.fromPlayer(widget.player);
     }
   }
 
@@ -338,10 +410,13 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
     _hideControls?.cancel();
     _hudTimer?.cancel();
     widget.player.removeListener(_playbackChanged);
+    _stageSnapshot.dispose();
+    _dragPositionMs.dispose();
     super.dispose();
   }
 
   void _playbackChanged() {
+    _stageSnapshot.value = _StagePlayerSnapshot.fromPlayer(widget.player);
     if (widget.player.volume > 0.01) {
       _lastNonZeroVolume = widget.player.volume;
     }
@@ -359,7 +434,7 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
     _hideControls?.cancel();
     if (_accessibleNavigation ||
         !widget.player.playing ||
-        _dragPositionMs != null ||
+        _dragPositionMs.value != null ||
         _gestureSeekStartMs != null ||
         _drawer != _SideDrawerKind.none) {
       return;
@@ -537,9 +612,14 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
     setState(() => _drawer = _SideDrawerKind.episodes);
   }
 
-  Widget _buildVideoFrame(PlaybackAdapter player, VideoFitMode fit) {
-    final rawRatio = player.aspectRatio;
-    final safeRatio = rawRatio.isFinite && rawRatio > 0.1 ? rawRatio : 16 / 9;
+  Widget _buildVideoFrame(
+    PlaybackAdapter player,
+    double aspectRatio,
+    VideoFitMode fit,
+  ) {
+    final safeRatio = aspectRatio.isFinite && aspectRatio > 0.1
+        ? aspectRatio
+        : 16 / 9;
     return switch (fit) {
       VideoFitMode.contain => Center(
         child: AspectRatio(aspectRatio: safeRatio, child: player.surface()),
@@ -645,8 +725,8 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
           final previewMs = (startMs + _gestureSeekDeltaMs).clamp(0.0, totalMs);
           final deltaSec = ((previewMs - startMs) / 1000).round();
           final sign = deltaSec >= 0 ? '+$deltaSec' : '$deltaSec';
+          _dragPositionMs.value = previewMs;
           setState(() {
-            _dragPositionMs = previewMs;
             _hudIcon = deltaSec >= 0
                 ? Icons.fast_forward_rounded
                 : Icons.fast_rewind_rounded;
@@ -655,7 +735,7 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
           });
         },
         onHorizontalDragEnd: (_) {
-          final targetMs = _dragPositionMs;
+          final targetMs = _dragPositionMs.value;
           _gestureSeekStartMs = null;
           _gestureSeekDeltaMs = 0;
           if (targetMs != null) {
@@ -663,8 +743,8 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
               widget.player.seek(Duration(milliseconds: targetMs.round())),
             );
           }
+          _dragPositionMs.value = null;
           setState(() {
-            _dragPositionMs = null;
             _hudText = null;
             _hudIcon = null;
           });
@@ -696,8 +776,10 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
     },
   );
 
-  Widget _buildTopOverlay(_LivePlayerProps props) {
-    final player = widget.player;
+  Widget _buildTopOverlay(
+    _LivePlayerProps props,
+    _StagePlayerSnapshot snapshot,
+  ) {
     final hasMultiEpisodes = props.episodes.length > 1;
     final activeEp =
         hasMultiEpisodes &&
@@ -777,9 +859,9 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
               ],
             ] else
               const Spacer(),
-            if (player.initialized && !widget.audioOnly) ...[
+            if (snapshot.initialized && !widget.audioOnly) ...[
               IconButton(
-                tooltip: player.volume <= 0.01 ? '取消静音' : '静音',
+                tooltip: snapshot.volume <= 0.01 ? '取消静音' : '静音',
                 color: Colors.white,
                 visualDensity: VisualDensity.compact,
                 style: widget.isFullscreen
@@ -787,7 +869,7 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                     : IconButton.styleFrom(backgroundColor: Colors.black38),
                 onPressed: _toggleMute,
                 icon: Icon(
-                  player.volume <= 0.01
+                  snapshot.volume <= 0.01
                       ? Icons.volume_off_rounded
                       : Icons.volume_up_rounded,
                   size: 19,
@@ -826,8 +908,9 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
     final maxMs = player.duration.inMilliseconds > 0
         ? player.duration.inMilliseconds.toDouble()
         : 1.0;
-    final valMs = (_dragPositionMs ?? player.position.inMilliseconds.toDouble())
-        .clamp(0.0, maxMs);
+    final valMs =
+        (_dragPositionMs.value ?? player.position.inMilliseconds.toDouble())
+            .clamp(0.0, maxMs);
     final bufferedMs = player.bufferedPosition.inMilliseconds.toDouble().clamp(
       0.0,
       maxMs,
@@ -846,10 +929,10 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
         secondaryTrackValue: bufferedMs > valMs ? bufferedMs : null,
         max: maxMs,
         onChangeStart: (_) => _hideControls?.cancel(),
-        onChanged: (value) => setState(() => _dragPositionMs = value),
+        onChanged: (value) => _dragPositionMs.value = value,
         onChangeEnd: (value) {
           player.seek(Duration(milliseconds: value.round()));
-          setState(() => _dragPositionMs = null);
+          _dragPositionMs.value = null;
           _scheduleHide();
         },
         semanticFormatterCallback: (value) =>
@@ -858,16 +941,33 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
     );
   }
 
-  Widget _buildInlineBottomControls(_LivePlayerProps props) {
+  Widget _buildSeekRow(PlaybackAdapter player) => ListenableBuilder(
+    listenable: Listenable.merge([player, _dragPositionMs]),
+    builder: (context, _) {
+      final dragMs = _dragPositionMs.value;
+      final displayPos = dragMs != null
+          ? Duration(milliseconds: dragMs.round())
+          : player.position;
+      return Row(
+        children: [
+          Text(_time(displayPos)),
+          Expanded(child: _buildSliderWidget(player)),
+          Text(_time(player.duration)),
+        ],
+      );
+    },
+  );
+
+  Widget _buildInlineBottomControls(
+    _LivePlayerProps props,
+    _StagePlayerSnapshot snapshot,
+  ) {
     final player = widget.player;
     final hasNext =
         props.onSelectEpisode != null &&
         props.episodes.length > 1 &&
         props.activeEpisodeIndex + 1 < props.episodes.length;
-    final displayPos = _dragPositionMs != null
-        ? Duration(milliseconds: _dragPositionMs!.round())
-        : player.position;
-    final speedLabel = _speedLabel(player.playbackSpeed);
+    final speedLabel = _speedLabel(snapshot.playbackSpeed);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -877,12 +977,7 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
         final wideEnoughForSpeed = effectiveWidth >= 260;
         final wideEnoughForNext = effectiveWidth >= 305;
         return Theme(
-          data: ThemeData.dark(useMaterial3: true).copyWith(
-            colorScheme: ColorScheme.fromSeed(
-              seedColor: const Color(0xFFD0BCFF),
-              brightness: Brightness.dark,
-            ),
-          ),
+          data: _darkControlsTheme,
           child: DefaultTextStyle(
             style: const TextStyle(
               fontSize: 11.5,
@@ -895,13 +990,13 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                 children: [
                   IconButton(
                     visualDensity: VisualDensity.compact,
-                    tooltip: player.playing ? '暂停' : '播放',
+                    tooltip: snapshot.playing ? '暂停' : '播放',
                     onPressed: () {
                       player.toggle();
                       _scheduleHide();
                     },
                     icon: Icon(
-                      player.playing
+                      snapshot.playing
                           ? Icons.pause_rounded
                           : Icons.play_arrow_rounded,
                     ),
@@ -918,9 +1013,7 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                       },
                       icon: const Icon(Icons.skip_next_rounded, size: 21),
                     ),
-                  Text(_time(displayPos)),
-                  Expanded(child: _buildSliderWidget(player)),
-                  Text(_time(player.duration)),
+                  Expanded(child: _buildSeekRow(player)),
                   if (!widget.audioOnly && wideEnoughForSpeed) ...[
                     const SizedBox(width: 4),
                     Semantics(
@@ -942,7 +1035,8 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                               style: TextStyle(
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w700,
-                                color: (player.playbackSpeed - 1.0).abs() > 0.01
+                                color:
+                                    (snapshot.playbackSpeed - 1.0).abs() > 0.01
                                     ? const Color(0xFFD0BCFF)
                                     : Colors.white,
                               ),
@@ -971,24 +1065,19 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
     );
   }
 
-  Widget _buildFullscreenBottomDeck(_LivePlayerProps props) {
+  Widget _buildFullscreenBottomDeck(
+    _LivePlayerProps props,
+    _StagePlayerSnapshot snapshot,
+  ) {
     final player = widget.player;
     final hasMulti = props.episodes.length > 1 && props.onSelectEpisode != null;
     final canPrev = hasMulti && props.activeEpisodeIndex > 0;
     final canNext =
         hasMulti && props.activeEpisodeIndex + 1 < props.episodes.length;
-    final displayPos = _dragPositionMs != null
-        ? Duration(milliseconds: _dragPositionMs!.round())
-        : player.position;
-    final speedLabel = _speedLabel(player.playbackSpeed);
+    final speedLabel = _speedLabel(snapshot.playbackSpeed);
 
     return Theme(
-      data: ThemeData.dark(useMaterial3: true).copyWith(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFFD0BCFF),
-          brightness: Brightness.dark,
-        ),
-      ),
+      data: _darkControlsTheme,
       child: DefaultTextStyle(
         style: const TextStyle(
           fontSize: 12,
@@ -1002,13 +1091,7 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Row(
-                  children: [
-                    Text(_time(displayPos)),
-                    Expanded(child: _buildSliderWidget(player)),
-                    Text(_time(player.duration)),
-                  ],
-                ),
+                _buildSeekRow(player),
                 Row(
                   children: [
                     if (hasMulti)
@@ -1026,14 +1109,14 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                         icon: const Icon(Icons.skip_previous_rounded, size: 24),
                       ),
                     IconButton(
-                      tooltip: player.playing ? '暂停' : '播放',
+                      tooltip: snapshot.playing ? '暂停' : '播放',
                       visualDensity: VisualDensity.compact,
                       onPressed: () {
                         player.toggle();
                         _scheduleHide();
                       },
                       icon: Icon(
-                        player.playing
+                        snapshot.playing
                             ? Icons.pause_rounded
                             : Icons.play_arrow_rounded,
                         size: 28,
@@ -1116,7 +1199,7 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                     TextButton(
                       style: TextButton.styleFrom(
                         foregroundColor:
-                            (player.playbackSpeed - 1.0).abs() > 0.01
+                            (snapshot.playbackSpeed - 1.0).abs() > 0.01
                             ? const Color(0xFFD0BCFF)
                             : Colors.white,
                         visualDensity: VisualDensity.compact,
@@ -1147,7 +1230,10 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
     );
   }
 
-  Widget _buildFullscreenSideDrawer(_LivePlayerProps props) {
+  Widget _buildFullscreenSideDrawer(
+    _LivePlayerProps props,
+    _StagePlayerSnapshot snapshot,
+  ) {
     if (_drawer == _SideDrawerKind.none) return const SizedBox.shrink();
     return Positioned(
       top: 0,
@@ -1185,13 +1271,13 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                     title: Text(
                       '${s}x',
                       style: TextStyle(
-                        color: (widget.player.playbackSpeed - s).abs() < 0.02
+                        color: (snapshot.playbackSpeed - s).abs() < 0.02
                             ? const Color(0xFFD0BCFF)
                             : Colors.white,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    trailing: (widget.player.playbackSpeed - s).abs() < 0.02
+                    trailing: (snapshot.playbackSpeed - s).abs() < 0.02
                         ? const Icon(
                             Icons.check_rounded,
                             color: Color(0xFFD0BCFF),
@@ -1323,7 +1409,7 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                     '单集循环',
                     style: TextStyle(color: Colors.white, fontSize: 13.5),
                   ),
-                  value: widget.player.looping,
+                  value: snapshot.looping,
                   onChanged: (val) => widget.player.setLooping(val),
                 ),
               ],
@@ -1338,33 +1424,29 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([
-      widget.player,
+      _stageSnapshot,
       widget.liveProps,
       widget.fitMode,
     ]),
     builder: (context, _) {
       final player = widget.player;
+      final snapshot = _stageSnapshot.value;
       final props = widget.liveProps.value;
       final fit = widget.fitMode.value;
       final showControls =
-          _controlsVisible || !player.playing || _accessibleNavigation;
-      final progressRatio =
-          player.initialized && player.duration.inMilliseconds > 0
-          ? (player.position.inMilliseconds / player.duration.inMilliseconds)
-                .clamp(0.0, 1.0)
-          : 0.0;
+          _controlsVisible || !snapshot.playing || _accessibleNavigation;
 
       return ColoredBox(
         color: Colors.black,
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (!player.initialized && widget.poster != null)
+            if (!snapshot.initialized && widget.poster != null)
               Opacity(
-                opacity: player.error == null ? .55 : .25,
+                opacity: snapshot.error == null ? .55 : .25,
                 child: widget.poster,
               )
-            else if (player.initialized)
+            else if (snapshot.initialized)
               widget.audioOnly
                   ? const Center(
                       child: Icon(
@@ -1373,12 +1455,12 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                         color: Colors.white,
                       ),
                     )
-                  : _buildVideoFrame(player, fit),
+                  : _buildVideoFrame(player, snapshot.aspectRatio, fit),
             if (!widget.audioOnly &&
                 props.danmakuEnabled &&
                 props.danmakuItems.isNotEmpty &&
-                player.initialized &&
-                player.error == null)
+                snapshot.initialized &&
+                snapshot.error == null)
               Positioned.fill(
                 child: IgnorePointer(
                   child: DanmakuOverlay(
@@ -1387,7 +1469,7 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                   ),
                 ),
               ),
-            if (player.error != null)
+            if (snapshot.error != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(24, 40, 24, 12),
                 child: Center(
@@ -1396,7 +1478,7 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          player.error!,
+                          snapshot.error!,
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                             color: Colors.white,
@@ -1416,9 +1498,9 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                 ),
               )
             else ...[
-              if (player.initialized)
+              if (snapshot.initialized)
                 Positioned.fill(child: _buildGestureLayer(context)),
-              if (!player.initialized || player.buffering)
+              if (!snapshot.initialized || snapshot.buffering)
                 const IgnorePointer(
                   child: Center(
                     child: SizedBox.square(
@@ -1475,8 +1557,8 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
             // Top & Bottom Scrims + Controls (hidden when screen-locked!)
             if (!_locked &&
                 (showControls ||
-                    !player.initialized ||
-                    player.error != null)) ...[
+                    !snapshot.initialized ||
+                    snapshot.error != null)) ...[
               if (widget.showTopBar)
                 const Positioned(
                   left: 0,
@@ -1495,7 +1577,7 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                     ),
                   ),
                 ),
-              if (player.initialized && player.error == null)
+              if (snapshot.initialized && snapshot.error == null)
                 Positioned(
                   left: 0,
                   right: 0,
@@ -1518,16 +1600,16 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                   left: 0,
                   right: 0,
                   top: 0,
-                  child: _buildTopOverlay(props),
+                  child: _buildTopOverlay(props, snapshot),
                 ),
-              if (player.initialized && player.error == null)
+              if (snapshot.initialized && snapshot.error == null)
                 Positioned(
                   left: 0,
                   right: 0,
                   bottom: 0,
                   child: widget.isFullscreen
-                      ? _buildFullscreenBottomDeck(props)
-                      : _buildInlineBottomControls(props),
+                      ? _buildFullscreenBottomDeck(props, snapshot)
+                      : _buildInlineBottomControls(props, snapshot),
                 ),
             ],
             // Fullscreen lock/unlock button on left & right edge
@@ -1569,24 +1651,37 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
             // Thin bottom progress line when controls auto-hide during playback
             if (!showControls &&
                 !widget.isFullscreen &&
-                player.initialized &&
-                player.error == null)
+                snapshot.initialized &&
+                snapshot.error == null)
               Positioned(
                 left: 0,
                 right: 0,
                 bottom: 0,
                 height: 2,
                 child: IgnorePointer(
-                  child: LinearProgressIndicator(
-                    value: progressRatio,
-                    backgroundColor: Colors.white12,
-                    valueColor: const AlwaysStoppedAnimation<Color>(
-                      Color(0xFFD0BCFF),
-                    ),
+                  child: ListenableBuilder(
+                    listenable: player,
+                    builder: (context, _) {
+                      final progressRatio =
+                          player.initialized &&
+                              player.duration.inMilliseconds > 0
+                          ? (player.position.inMilliseconds /
+                                    player.duration.inMilliseconds)
+                                .clamp(0.0, 1.0)
+                          : 0.0;
+                      return LinearProgressIndicator(
+                        value: progressRatio,
+                        backgroundColor: Colors.white12,
+                        valueColor: const AlwaysStoppedAnimation<Color>(
+                          Color(0xFFD0BCFF),
+                        ),
+                      );
+                    },
                   ),
                 ),
               ),
-            if (widget.isFullscreen) _buildFullscreenSideDrawer(props),
+            if (widget.isFullscreen)
+              _buildFullscreenSideDrawer(props, snapshot),
           ],
         ),
       );

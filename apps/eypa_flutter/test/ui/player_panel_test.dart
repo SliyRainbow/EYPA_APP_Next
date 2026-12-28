@@ -491,4 +491,357 @@ void main() {
       expect(find.textContaining('2/3 · 第二集：唤醒'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'pure position ticks do not rebuild video surface with controls visible or hidden',
+    (tester) async {
+      var surfaceBuilds = 0;
+      final player = _CountingPlayer(
+        playing: true,
+        duration: const Duration(minutes: 2),
+        onSurfaceBuild: () => surfaceBuilds++,
+      );
+      addTearDown(() {
+        if (!player.disposed) player.dispose();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PlayerPanel(
+              player: player,
+              source: 'fixture',
+              showTopBar: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(surfaceBuilds, 1);
+
+      // 60 pure position ticks while inline controls are visible.
+      for (var i = 1; i <= 60; i++) {
+        player.emitPosition(Duration(seconds: i));
+        await tester.pump();
+      }
+      expect(surfaceBuilds, 1);
+      expect(find.text('1:00'), findsOneWidget);
+
+      // Wait for controls to auto-hide so the 2px LinearProgressIndicator renders.
+      await tester.pump(const Duration(seconds: 4));
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      final buildsBeforeHiddenTicks = surfaceBuilds;
+
+      // 60 more position ticks while controls are hidden.
+      for (var i = 61; i <= 120; i++) {
+        player.emitPosition(Duration(seconds: i));
+        await tester.pump();
+      }
+      expect(surfaceBuilds, buildsBeforeHiddenTicks);
+      final progress = tester.widget<LinearProgressIndicator>(
+        find.byType(LinearProgressIndicator),
+      );
+      expect(progress.value, closeTo(1.0, 0.001));
+    },
+  );
+
+  testWidgets(
+    'dragging the seek slider across 20 steps updates preview timestamp without rebuilding video surface',
+    (tester) async {
+      var surfaceBuilds = 0;
+      final player = _CountingPlayer(
+        playing: false,
+        duration: const Duration(minutes: 2),
+        onSurfaceBuild: () => surfaceBuilds++,
+      );
+      addTearDown(() {
+        if (!player.disposed) player.dispose();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PlayerPanel(
+              player: player,
+              source: 'fixture',
+              showTopBar: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(surfaceBuilds, 1);
+      expect(find.text('0:00'), findsOneWidget);
+
+      final sliderRect = tester.getRect(find.byType(Slider));
+      final gesture = await tester.startGesture(
+        Offset(sliderRect.left + 8, sliderRect.center.dy),
+      );
+      await tester.pump();
+
+      final stepDx = (sliderRect.width - 16) / 20;
+      for (var i = 0; i < 20; i++) {
+        await gesture.moveBy(Offset(stepDx, 0));
+        await tester.pump();
+      }
+
+      // Video surface never rebuilt during scrubbing, preview moved off 0:00, and no seek dispatched yet.
+      expect(surfaceBuilds, 1);
+      expect(find.text('0:00'), findsNothing);
+      expect(player.seeks, isEmpty);
+
+      await gesture.up();
+      await tester.pump();
+      expect(surfaceBuilds, 1);
+      expect(player.seeks, hasLength(1));
+      expect(player.seeks.single, greaterThan(Duration.zero));
+    },
+  );
+
+  testWidgets(
+    'low-frequency player state toggles update controls and overlays, and inline/fullscreen share cached dark ThemeData',
+    (tester) async {
+      final player = _CountingPlayer(
+        playing: false,
+        duration: const Duration(minutes: 2),
+      );
+      addTearDown(() {
+        if (!player.disposed) player.dispose();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PlayerPanel(
+              player: player,
+              source: 'fixture',
+              showTopBar: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final inlineTheme = tester
+          .widget<Theme>(
+            find
+                .ancestor(of: find.byType(Slider), matching: find.byType(Theme))
+                .first,
+          )
+          .data;
+
+      // Toggle playing -> pause icon appears.
+      expect(find.byTooltip('播放'), findsOneWidget);
+      player.setPlaying(true);
+      await tester.pump();
+      expect(find.byTooltip('暂停'), findsOneWidget);
+
+      // Toggle buffering -> CircularProgressIndicator appears and clears.
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      player.setBuffering(true);
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      player.setBuffering(false);
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+
+      // Toggle error -> error message and reload button appear and clear.
+      player.setError('播放失败测试');
+      await tester.pump();
+      expect(find.text('播放失败测试'), findsOneWidget);
+      expect(find.text('重新加载'), findsOneWidget);
+      player.setError(null);
+      await tester.pump();
+      expect(find.text('播放失败测试'), findsNothing);
+
+      // Toggle aspectRatio -> video frame AspectRatio updates.
+      player.setAspectRatio(4 / 3);
+      await tester.pump();
+      final videoAspect = tester.widget<AspectRatio>(
+        find
+            .ancestor(
+              of: find.byKey(const ValueKey('counting-video-surface')),
+              matching: find.byType(AspectRatio),
+            )
+            .first,
+      );
+      expect(videoAspect.aspectRatio, closeTo(4 / 3, 0.001));
+
+      // Toggle volume -> mute icon/tooltip updates.
+      await player.setVolume(0.0);
+      await tester.pump();
+      expect(find.byTooltip('取消静音'), findsOneWidget);
+
+      // Toggle playbackSpeed -> speed label updates.
+      await player.setPlaybackSpeed(1.5);
+      await tester.pump();
+      expect(find.text('1.5x'), findsOneWidget);
+
+      // Pause to keep controls visible and verify looping state toggle updates settings sheet.
+      player.setPlaying(false);
+      await tester.pump();
+      await tester.tap(find.byTooltip('播放设置'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+        isFalse,
+      );
+      await player.setLooping(true);
+      await tester.pump();
+      expect(
+        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+        isTrue,
+      );
+      Navigator.of(tester.element(find.byType(SwitchListTile))).pop();
+      await tester.pumpAndSettle();
+
+      // Enter fullscreen and verify cached ThemeData instance is reused.
+      await tester.tap(find.byKey(const ValueKey('video-fullscreen-button')));
+      await tester.pumpAndSettle();
+
+      final fullscreenTheme = tester
+          .widget<Theme>(
+            find
+                .ancestor(of: find.byType(Slider), matching: find.byType(Theme))
+                .first,
+          )
+          .data;
+      expect(identical(inlineTheme, fullscreenTheme), isTrue);
+
+      // Clean exit from fullscreen.
+      await tester.tap(find.byIcon(Icons.fullscreen_exit_rounded));
+      await tester.pumpAndSettle();
+    },
+  );
+}
+
+class _CountingPlayer extends PlaybackAdapter {
+  _CountingPlayer({
+    bool playing = false,
+    Duration position = Duration.zero,
+    this.duration = const Duration(minutes: 1),
+    this.onSurfaceBuild,
+  }) : _playing = playing,
+       _position = position;
+
+  final VoidCallback? onSurfaceBuild;
+  final List<Duration> seeks = [];
+  bool _initialized = true;
+  bool _playing;
+  bool _buffering = false;
+  Duration _position;
+  double _aspectRatio = 16 / 9;
+  double _playbackSpeed = 1.0;
+  double _volume = 1.0;
+  bool _looping = false;
+  String? _error;
+  bool disposed = false;
+
+  @override
+  bool get initialized => _initialized;
+  @override
+  bool get playing => _playing;
+  @override
+  bool get buffering => _buffering;
+  @override
+  Duration get position => _position;
+  @override
+  final Duration duration;
+  @override
+  Duration get bufferedPosition => const Duration(seconds: 35);
+  @override
+  double get aspectRatio => _aspectRatio;
+  @override
+  double get playbackSpeed => _playbackSpeed;
+  @override
+  double get volume => _volume;
+  @override
+  bool get looping => _looping;
+  @override
+  String? get error => _error;
+
+  void emitPosition(Duration next) {
+    _position = next;
+    notifyListeners();
+  }
+
+  void setPlaying(bool value) {
+    _playing = value;
+    notifyListeners();
+  }
+
+  void setBuffering(bool value) {
+    _buffering = value;
+    notifyListeners();
+  }
+
+  void setError(String? value) {
+    _error = value;
+    notifyListeners();
+  }
+
+  void setAspectRatio(double value) {
+    _aspectRatio = value;
+    notifyListeners();
+  }
+
+  void setInitialized(bool value) {
+    _initialized = value;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> open(String source) async {}
+
+  @override
+  Future<void> toggle() async {
+    _playing = !_playing;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> pause() async {
+    if (!_playing) return;
+    _playing = false;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> seek(Duration position) async {
+    seeks.add(position);
+    _position = position;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> setPlaybackSpeed(double speed) async {
+    _playbackSpeed = speed;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> setVolume(double volume) async {
+    _volume = volume;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> setLooping(bool loop) async {
+    _looping = loop;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    disposed = true;
+    super.dispose();
+  }
+
+  @override
+  Widget surface() => Builder(
+    builder: (_) {
+      onSurfaceBuild?.call();
+      return const SizedBox.expand(key: ValueKey('counting-video-surface'));
+    },
+  );
 }
