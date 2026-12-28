@@ -107,19 +107,13 @@ class _CommentEditorState extends State<CommentEditor> {
   }
 
   void _insertSmiley(Smiley smiley) {
-    final value = _text.value;
-    final sel = value.selection;
-    final start = sel.isValid ? sel.start : value.text.length;
-    final end = sel.isValid ? sel.end : value.text.length;
-    final nextText = value.text.replaceRange(start, end, smiley.code);
-    if (nextText.characters.length > CommentsViewModel.maxContentLength) {
-      return;
-    }
-    _text.value = TextEditingValue(
-      text: nextText,
-      selection: TextSelection.collapsed(offset: start + smiley.code.length),
+    final inserted = insertSmileyIntoController(
+      _text,
+      smiley,
+      canInsert: (nextText) =>
+          nextText.characters.length <= CommentsViewModel.maxContentLength,
     );
-    _changed(nextText);
+    if (inserted) _changed(_text.text);
   }
 
   Future<void> _send() async {

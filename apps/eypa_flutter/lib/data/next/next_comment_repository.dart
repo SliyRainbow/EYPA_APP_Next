@@ -52,19 +52,7 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
     final source = '${rawHtml ?? ''}';
     if (source.isEmpty) return '';
     final fragment = html.parseFragment(source);
-    for (final img in fragment.querySelectorAll('img[src]')) {
-      final src = img.attributes['src'] ?? '';
-      final match = RegExp(r'^/smilies/([^/?#]+)/([^/?#]+)$').firstMatch(src);
-      if (match != null) {
-        try {
-          final cat = Uri.decodeComponent(match[1]!);
-          final file = Uri.decodeComponent(match[2]!);
-          img.replaceWith(html.parseFragment('[g=$cat/$file]'));
-        } on ArgumentError {
-          img.remove();
-        }
-      }
-    }
+    nextReplaceHtmlSmileyImages(fragment);
     for (final br in fragment.querySelectorAll('br')) {
       br.replaceWith(html.parseFragment('\n'));
     }

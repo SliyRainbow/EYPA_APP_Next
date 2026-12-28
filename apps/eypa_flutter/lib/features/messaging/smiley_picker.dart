@@ -1,6 +1,30 @@
 import 'package:flutter/material.dart';
 import '../../domain/models/message_content.dart';
 
+/// Inserts [smiley]'s shortcode at [controller]'s current selection (or appends
+/// when the selection is invalid), updating the cursor to a collapsed position
+/// right after the inserted code. Returns `false` without mutating [controller]
+/// when [canInsert] rejects the resulting text.
+bool insertSmileyIntoController(
+  TextEditingController controller,
+  Smiley smiley, {
+  bool Function(String nextText)? canInsert,
+}) {
+  final value = controller.value;
+  final selection = value.selection;
+  final start = selection.isValid ? selection.start : value.text.length;
+  final end = selection.isValid ? selection.end : value.text.length;
+  final nextText = value.text.replaceRange(start, end, smiley.code);
+  if (canInsert != null && !canInsert(nextText)) {
+    return false;
+  }
+  controller.value = TextEditingValue(
+    text: nextText,
+    selection: TextSelection.collapsed(offset: start + smiley.code.length),
+  );
+  return true;
+}
+
 class SmileyPicker extends StatefulWidget {
   const SmileyPicker({
     super.key,
