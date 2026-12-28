@@ -89,15 +89,7 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
   }
 
   void _insertSmiley(Smiley smiley) {
-    final value = _body.value;
-    final sel = value.selection;
-    final start = sel.isValid ? sel.start : value.text.length;
-    final end = sel.isValid ? sel.end : value.text.length;
-    final inserted = value.text.replaceRange(start, end, smiley.code);
-    _body.value = TextEditingValue(
-      text: inserted,
-      selection: TextSelection.collapsed(offset: start + smiley.code.length),
-    );
+    insertSmileyIntoController(_body, smiley);
   }
 
   void _addTag(String raw) {

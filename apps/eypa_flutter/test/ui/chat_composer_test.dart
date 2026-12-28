@@ -1,14 +1,23 @@
 import 'dart:convert';
 import 'package:eypa/app/app_dependencies.dart';
+import 'package:eypa/core/auth/session.dart';
+import 'package:eypa/data/demo/memory_token_store.dart';
 import 'package:eypa/data/next/next_message_connection.dart';
 import 'package:eypa/data/next/next_message_repository.dart';
+import 'package:eypa/data/next/next_smiley_catalog.dart';
 import 'package:eypa/design_system/components/user_avatar.dart';
+import 'package:eypa/domain/models/community_post.dart';
+import 'package:eypa/domain/models/message_content.dart';
+import 'package:eypa/features/comments/comment_editor.dart';
+import 'package:eypa/features/comments/comments_view_model.dart';
+import 'package:eypa/features/community/topic_composer_screen.dart';
 import 'package:eypa/features/messaging/chat_screen.dart';
 import 'package:eypa/features/messaging/chat_message_text.dart';
 import 'package:eypa/features/messaging/chat_view_model.dart';
 import 'package:eypa/features/messaging/smiley_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import '../support/comment_fixture.dart';
 import '../support/message_socket_fixture.dart';
 import '../support/next_fixture.dart';
 import '../support/ui_dependencies.dart';
@@ -179,4 +188,219 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  test(
+    'insertSmileyIntoController handles invalid selection, range replacement, cursor placement, and canInsert guard',
+    () {
+      const smiley = Smiley(
+        '[g=经典/aini.gif]',
+        'assets/smilies/classic/aini.gif',
+        'aini.gif',
+      );
+      final controller = TextEditingController(text: 'hello');
+      addTearDown(controller.dispose);
+
+      // Invalid selection appends at end and places collapsed cursor at end.
+      controller.value = const TextEditingValue(
+        text: 'hello',
+        selection: TextSelection.collapsed(offset: -1),
+      );
+      expect(insertSmileyIntoController(controller, smiley), isTrue);
+      expect(controller.text, 'hello[g=经典/aini.gif]');
+      expect(
+        controller.selection,
+        TextSelection.collapsed(offset: 'hello'.length + smiley.code.length),
+      );
+
+      // Selected range is replaced and cursor collapses right after inserted code.
+      controller.value = const TextEditingValue(
+        text: 'abCDcd',
+        selection: TextSelection(baseOffset: 2, extentOffset: 4),
+      );
+      expect(insertSmileyIntoController(controller, smiley), isTrue);
+      expect(controller.text, 'ab[g=经典/aini.gif]cd');
+      expect(
+        controller.selection,
+        TextSelection.collapsed(offset: 2 + smiley.code.length),
+      );
+
+      // Rejecting via canInsert leaves text and selection untouched.
+      const before = TextEditingValue(
+        text: 'limit',
+        selection: TextSelection(baseOffset: 1, extentOffset: 3),
+      );
+      controller.value = before;
+      expect(
+        insertSmileyIntoController(
+          controller,
+          smiley,
+          canInsert: (nextText) => nextText.length <= 10,
+        ),
+        isFalse,
+      );
+      expect(controller.value, before);
+    },
+  );
+
+  testWidgets(
+    'ChatScreen checks UTF-16 length > 2000 with SnackBar and collapses cursor after insertion',
+    (tester) async {
+      await showChat(tester);
+      final field = find.byType(TextField);
+      final controller = tester.widget<TextField>(field).controller!;
+
+      // 995 surrogate-pair emojis = 1990 UTF-16 code units (< 2000),
+      // inserting a 15-code-unit smiley pushes UTF-16 length to 2005 (> 2000).
+      final nearLimit = List.filled(995, '🙂').join();
+      controller.value = TextEditingValue(
+        text: nearLimit,
+        selection: TextSelection.collapsed(offset: nearLimit.length),
+      );
+      await tester.tap(find.byTooltip('表情'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byTooltip('aini.gif'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.text, nearLimit);
+      expect(find.text('私信最多 2000 字，请缩短后再添加表情'), findsOneWidget);
+
+      // Replacing a range within the limit updates text and collapses cursor.
+      controller.value = const TextEditingValue(
+        text: 'hi!!',
+        selection: TextSelection(baseOffset: 2, extentOffset: 3),
+      );
+      await tester.tap(find.byTooltip('aini.gif'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.text, 'hi[g=经典/aini.gif]!');
+      expect(
+        controller.selection,
+        const TextSelection.collapsed(offset: 2 + '[g=经典/aini.gif]'.length),
+      );
+    },
+  );
+
+  testWidgets(
+    'CommentEditor enforces grapheme cluster maxContentLength silently and updates draft on valid insertion',
+    (tester) async {
+      final session = Session(AccountFixture(), MemoryTokenStore());
+      await session.login('first', 'fixture');
+      final repo = _SmileyCommentFixture();
+      final model = CommentsViewModel(repo, 7, session);
+      addTearDown(() {
+        model.dispose();
+        session.dispose();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CommentEditor(
+              model: model,
+              identityGeneration: session.generation,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final field = find.byKey(const ValueKey('comment-input'));
+      final controller = tester.widget<TextField>(field).controller!;
+      await tester.tap(find.byTooltip('表情'));
+      await tester.pumpAndSettle();
+
+      // 3990 emojis = 3990 grapheme clusters (7980 UTF-16 code units).
+      // Inserting a 15-grapheme smiley -> 4005 > 4000: silently ignored.
+      final tooLong = List.filled(3990, '🙂').join();
+      controller.value = TextEditingValue(
+        text: tooLong,
+        selection: TextSelection.collapsed(offset: tooLong.length),
+      );
+      await tester.tap(find.byTooltip('aini.gif'));
+      await tester.pumpAndSettle();
+      expect(controller.text, tooLong);
+      expect(model.draft(), '');
+      expect(find.byType(SnackBar), findsNothing);
+
+      // 3985 emojis = 3985 grapheme clusters (7970 UTF-16 code units).
+      // Inserting a 15-grapheme smiley -> 4000 <= 4000: allowed!
+      final exactFit = List.filled(3985, '🙂').join();
+      controller.value = TextEditingValue(
+        text: exactFit,
+        selection: TextSelection.collapsed(offset: exactFit.length),
+      );
+      await tester.tap(find.byTooltip('aini.gif'));
+      await tester.pumpAndSettle();
+      const code = '[g=经典/aini.gif]';
+      expect(controller.text, '$exactFit$code');
+      expect(
+        controller.selection,
+        TextSelection.collapsed(offset: exactFit.length + code.length),
+      );
+      expect(model.draft(), '$exactFit$code');
+    },
+  );
+
+  testWidgets(
+    'TopicComposerScreen allows uncapped smiley insertion and places cursor after inserted code',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TopicComposerScreen(
+            boards: const [
+              ForumBoard(
+                id: 1,
+                slug: 'general',
+                name: '综合',
+                description: '',
+                categoryName: '',
+                icon: '',
+                topicCount: 0,
+                replyCount: 0,
+                followCount: 0,
+                followed: false,
+                canPost: true,
+              ),
+            ],
+            smileyCategories: nextSmileyCategories,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final bodyField = find.byKey(const ValueKey('topic-body-input'));
+      final controller = tester.widget<TextField>(bodyField).controller!;
+      final longText = List.filled(2500, 'a').join();
+      controller.value = TextEditingValue(
+        text: longText,
+        selection: const TextSelection(baseOffset: 5, extentOffset: 10),
+      );
+      await tester.pumpAndSettle();
+
+      final smileyButton = find.text('插入表情');
+      await tester.ensureVisible(smileyButton);
+      await tester.pumpAndSettle();
+      await tester.tap(smileyButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('aini.gif'));
+      await tester.pumpAndSettle();
+
+      const code = '[g=经典/aini.gif]';
+      expect(
+        controller.text,
+        '${longText.substring(0, 5)}$code${longText.substring(10)}',
+      );
+      expect(
+        controller.selection,
+        TextSelection.collapsed(offset: 5 + code.length),
+      );
+    },
+  );
+}
+
+class _SmileyCommentFixture extends CommentFixture {
+  @override
+  List<SmileyCategory> get smileyCategories => nextSmileyCategories;
 }
