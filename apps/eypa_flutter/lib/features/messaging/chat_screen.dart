@@ -45,20 +45,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         widget.model.sending) {
       return;
     }
-    final selection = _draft.selection;
-    final start = selection.isValid ? selection.start : _draft.text.length;
-    final end = selection.isValid ? selection.end : start;
-    final next = _draft.text.replaceRange(start, end, smiley.code);
-    if (next.length > 2000) {
+    final inserted = insertSmileyIntoController(
+      _draft,
+      smiley,
+      canInsert: (nextText) => nextText.length <= 2000,
+    );
+    if (!inserted) {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('私信最多 2000 字，请缩短后再添加表情')));
-      return;
     }
-    _draft.value = TextEditingValue(
-      text: next,
-      selection: TextSelection.collapsed(offset: start + smiley.code.length),
-    );
   }
 
   void _syncVisibility() {

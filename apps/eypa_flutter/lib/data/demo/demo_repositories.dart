@@ -527,12 +527,6 @@ class DemoProfileRepository implements ProfileRepository {
     UserRelation relation,
   ) async => PageSlice([], false);
   @override
-  Future<void> report(
-    int id, {
-    required String reason,
-    required String description,
-  }) async => _offline();
-  @override
   Future<void> reportTarget(
     ReportTargetKind kind,
     int targetId, {

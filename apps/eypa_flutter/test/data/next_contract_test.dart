@@ -329,7 +329,12 @@ void main() {
         )).items.single.id,
         8,
       );
-      await profiles.report(8, reason: '垃圾广告', description: '详情');
+      await profiles.reportTarget(
+        ReportTargetKind.user,
+        8,
+        reason: '垃圾广告',
+        description: '详情',
+      );
       expect(fixture.requests.last.url.path, '/api/v1/moderation/reports');
       expect(jsonDecode(fixture.requests.last.body), {
         'targetType': 'USER',

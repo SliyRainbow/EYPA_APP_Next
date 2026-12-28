@@ -21,19 +21,7 @@ class NextCommunityRepository implements CommunityRepository {
         .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
         .replaceAll(RegExp(r'</p>\s*<p[^>]*>', caseSensitive: false), '\n\n');
     final fragment = html.parseFragment(normalized);
-    for (final img in fragment.querySelectorAll('img[src]')) {
-      final src = img.attributes['src'] ?? '';
-      final match = RegExp(r'^/smilies/([^/?#]+)/([^/?#]+)$').firstMatch(src);
-      if (match != null) {
-        try {
-          final cat = Uri.decodeComponent(match[1]!);
-          final file = Uri.decodeComponent(match[2]!);
-          img.replaceWith(html.parseFragment('[g=$cat/$file]'));
-        } on ArgumentError {
-          img.remove();
-        }
-      }
-    }
+    nextReplaceHtmlSmileyImages(fragment);
     return (fragment.text ?? '').trim();
   }
 

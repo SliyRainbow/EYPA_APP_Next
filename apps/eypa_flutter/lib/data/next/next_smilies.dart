@@ -47,6 +47,23 @@ String nextMessagePreview(String text) => nextMessageParts(
   text,
 ).map((part) => part is MessageSmiley ? '[表情]' : part.text).join();
 
+/// Replaces `/smilies/{cat}/{file}` image elements in [fragment] with
+/// `[g=分类/文件]` shortcodes, removing nodes whose URI escapes are malformed.
+void nextReplaceHtmlSmileyImages(dom.DocumentFragment fragment) {
+  for (final img in fragment.querySelectorAll('img[src]')) {
+    final src = img.attributes['src'] ?? '';
+    final match = _smileySrcPattern.firstMatch(src);
+    if (match == null) continue;
+    try {
+      final cat = Uri.decodeComponent(match[1]!);
+      final file = Uri.decodeComponent(match[2]!);
+      img.replaceWith(dom.Text('[g=$cat/$file]'));
+    } on ArgumentError {
+      img.remove();
+    }
+  }
+}
+
 /// Converts catalogued `[g=分类/文件]` shortcodes in HTML text nodes (outside
 /// `<pre>`/`<code>`) and `/smilies/分类/文件` `<img>` tags into safe local asset
 /// markers `<img data-eypa-smiley="assets/smilies/..." alt="...">` for [ResourceBody].

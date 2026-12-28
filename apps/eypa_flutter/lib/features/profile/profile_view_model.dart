@@ -273,26 +273,6 @@ class ProfileViewModel extends SessionViewModel {
     }
   }
 
-  Future<bool> report(String reason, String description) async {
-    if (busy || id == null || disposed) return false;
-    final request = revision;
-    busy = true;
-    actionError = null;
-    notifyListeners();
-    try {
-      await repository.report(id!, reason: reason, description: description);
-      return !disposed && request == revision;
-    } catch (exception) {
-      if (!disposed && request == revision) actionError = exception.toString();
-      return false;
-    } finally {
-      if (!disposed && request == revision) {
-        busy = false;
-        notifyListeners();
-      }
-    }
-  }
-
   @override
   void onIdentityChanged() {
     profile = null;
