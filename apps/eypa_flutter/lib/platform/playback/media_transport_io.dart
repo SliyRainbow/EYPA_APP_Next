@@ -31,6 +31,8 @@ class LoopbackMediaTransport implements MediaTransport {
   final Session session;
   final http.Client Function() _clientFactory;
   late int _generation;
+  http.Client? _client;
+  int? _clientGeneration;
   HttpServer? _server;
   Future<HttpServer>? _starting;
   final Map<String, _ProxySource> _sources = {};
@@ -92,18 +94,23 @@ class LoopbackMediaTransport implements MediaTransport {
       await output.close();
       return;
     }
-    final client = _clientFactory();
-    source.attach(client);
+    final abort = Completer<void>();
+    source.attach(abort);
     var disconnected = false;
+    var completed = false;
     unawaited(
       output.done.then(
         (_) {
           disconnected = true;
-          source.detach(client);
+          if (!completed) {
+            source.detach(abort, abortRequest: true);
+          }
         },
         onError: (_) {
           disconnected = true;
-          source.detach(client);
+          if (!completed) {
+            source.detach(abort, abortRequest: true);
+          }
         },
       ),
     );
@@ -116,14 +123,20 @@ class LoopbackMediaTransport implements MediaTransport {
             source.owner != session.generation) {
           throw StateError('Session or connection closed');
         }
-        final input = http.Request(request.method, media.uri)
-          ..followRedirects = false
-          ..headers.addAll(media.headers)
-          ..headers['Accept-Encoding'] = 'identity';
+        final input =
+            http.AbortableRequest(
+                request.method,
+                media.uri,
+                abortTrigger: abort.future,
+              )
+              ..followRedirects = false
+              ..headers.addAll(media.headers)
+              ..headers['Accept-Encoding'] = 'identity';
         for (final name in ['Range', 'If-Range']) {
           final value = request.headers.value(name);
           if (value != null) input.headers[name] = value;
         }
+        final client = _clientFor(source.owner);
         upstream = await sendHttpRequest(
           client,
           input,
@@ -188,6 +201,7 @@ class LoopbackMediaTransport implements MediaTransport {
         }
       }
       await output.close();
+      completed = true;
     } catch (_) {
       try {
         output.statusCode = HttpStatus.badGateway;
@@ -200,8 +214,29 @@ class LoopbackMediaTransport implements MediaTransport {
         /* Player may have disconnected during a seek. */
       }
     } finally {
-      source.detach(client);
+      source.detach(abort, abortRequest: !completed);
     }
+  }
+
+  http.Client _clientFor(int generation) {
+    if (_closed || generation != session.generation) {
+      throw StateError('Session or transport closed');
+    }
+    if (_client != null && _clientGeneration == generation) {
+      return _client!;
+    }
+    _closeClient();
+    final client = _clientFactory();
+    _client = client;
+    _clientGeneration = generation;
+    return client;
+  }
+
+  void _closeClient() {
+    final client = _client;
+    _client = null;
+    _clientGeneration = null;
+    client?.close();
   }
 
   void _sessionChanged() {
@@ -210,6 +245,7 @@ class LoopbackMediaTransport implements MediaTransport {
     for (final source in _sources.values.toList()) {
       unawaited(source.close());
     }
+    _closeClient();
   }
 
   @override
@@ -220,6 +256,7 @@ class LoopbackMediaTransport implements MediaTransport {
     for (final source in _sources.values.toList()) {
       await source.close();
     }
+    _closeClient();
     await _server?.close(force: true);
   }
 }
@@ -231,20 +268,21 @@ class _ProxySource implements PlaybackSource {
   @override
   final Uri uri;
   final void Function() _remove;
-  final Set<http.Client> _clients = {};
+  final Set<Completer<void>> _aborts = {};
   bool closed = false;
 
-  void attach(http.Client client) {
+  void attach(Completer<void> abort) {
     if (closed) {
-      client.close();
+      if (!abort.isCompleted) abort.complete();
       return;
     }
-    _clients.add(client);
+    _aborts.add(abort);
   }
 
-  void detach(http.Client client) {
-    if (_clients.remove(client)) {
-      client.close();
+  void detach(Completer<void> abort, {bool abortRequest = false}) {
+    _aborts.remove(abort);
+    if (abortRequest && !abort.isCompleted) {
+      abort.complete();
     }
   }
 
@@ -253,10 +291,10 @@ class _ProxySource implements PlaybackSource {
     if (closed) return;
     closed = true;
     _remove();
-    final active = _clients.toList(growable: false);
-    _clients.clear();
-    for (final client in active) {
-      client.close();
+    final active = _aborts.toList(growable: false);
+    _aborts.clear();
+    for (final abort in active) {
+      if (!abort.isCompleted) abort.complete();
     }
   }
 }

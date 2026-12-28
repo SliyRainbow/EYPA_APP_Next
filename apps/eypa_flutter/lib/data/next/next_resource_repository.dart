@@ -483,32 +483,27 @@ class NextResourceRepository
     final owner = client.session.generation;
     final authorized = await coordinator.authorize(source);
     _checkOwner(owner);
-    final transport = http.Client();
-    try {
-      final request = http.Request('GET', authorized.uri)
-        ..followRedirects = false
-        ..headers.addAll(authorized.headers);
-      final response = await sendHttpRequest(
-        transport,
-        request,
-      ).timeout(const Duration(seconds: 20));
-      final bytes = await readBounded(
-        response.stream,
-        512 * 1024,
-      ).timeout(const Duration(seconds: 20));
-      if (response.statusCode != 200) {
-        throw ApiException('歌词暂时无法加载', statusCode: response.statusCode);
-      }
-      _checkOwner(owner);
-      final decoded = utf8.decode(bytes, allowMalformed: true);
-      _lyricsCache[key] = decoded;
-      while (_lyricsCache.length > 24) {
-        _lyricsCache.remove(_lyricsCache.keys.first);
-      }
-      return decoded;
-    } finally {
-      transport.close();
+    final request = http.Request('GET', authorized.uri)
+      ..followRedirects = false
+      ..headers.addAll(authorized.headers);
+    final response = await sendHttpRequest(
+      coordinator.transport,
+      request,
+    ).timeout(const Duration(seconds: 20));
+    final bytes = await readBounded(
+      response.stream,
+      512 * 1024,
+    ).timeout(const Duration(seconds: 20));
+    if (response.statusCode != 200) {
+      throw ApiException('歌词暂时无法加载', statusCode: response.statusCode);
     }
+    _checkOwner(owner);
+    final decoded = utf8.decode(bytes, allowMalformed: true);
+    _lyricsCache[key] = decoded;
+    while (_lyricsCache.length > 24) {
+      _lyricsCache.remove(_lyricsCache.keys.first);
+    }
+    return decoded;
   }
 
   @override

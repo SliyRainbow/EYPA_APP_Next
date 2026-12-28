@@ -1,8 +1,61 @@
 import 'dart:async';
+import 'dart:convert';
+import 'package:eypa/core/media/media_access_coordinator.dart';
+import 'package:eypa/core/media/media_gateway.dart';
 import 'package:eypa/core/network/api_client.dart';
 import 'package:eypa/data/next/next_resource_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import '../support/next_fixture.dart';
+
+class _TrackingLyricsClient extends http.BaseClient {
+  final requests = <http.BaseRequest>[];
+  int closeCalls = 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (closeCalls > 0) {
+      throw StateError('Media transport was unexpectedly closed');
+    }
+    requests.add(request);
+    if (request.url.path.endsWith('.png')) {
+      return http.StreamedResponse(
+        Stream<List<int>>.value(const [137, 80, 78, 71]),
+        200,
+        headers: const {'content-type': 'image/png'},
+      );
+    }
+    final body = utf8.encode('[00:01.00]Lyric for ${request.url.path}\n');
+    return http.StreamedResponse(
+      Stream<List<int>>.value(body),
+      200,
+      contentLength: body.length,
+      headers: const {'content-type': 'text/plain; charset=utf-8'},
+    );
+  }
+
+  @override
+  void close() {
+    closeCalls++;
+  }
+}
+
+class _StubMediaGateway implements MediaGateway {
+  @override
+  String keyFor(String source) => source;
+
+  @override
+  Future<MediaGrant> preview(String source, String credential) async =>
+      MediaGrant(Uri.parse(source), const {
+        'Cookie': 'lease=lyrics',
+      }, const Duration(seconds: 120));
+
+  @override
+  void clear() {}
+
+  @override
+  void dispose() {}
+}
 
 void main() {
   test(
@@ -162,4 +215,49 @@ void main() {
       hasLength(2),
     );
   });
+
+  test(
+    'fetchLyricsText sends through MediaAccessCoordinator.transport and leaves it open',
+    () async {
+      final fixture = NextFixture((request) => const {});
+      final transport = _TrackingLyricsClient();
+      final coordinator = MediaAccessCoordinator(
+        _StubMediaGateway(),
+        fixture.session,
+        transport: transport,
+      );
+      addTearDown(() {
+        coordinator.dispose();
+        fixture.dispose();
+      });
+
+      final repository = NextResourceRepository(
+        fixture.client,
+        media: coordinator,
+      );
+
+      final first = await repository.fetchLyricsText(
+        'https://media.example/lyrics/song1.lrc',
+      );
+      final second = await repository.fetchLyricsText(
+        'https://media.example/lyrics/song2.lrc',
+      );
+
+      expect(first, '[00:01.00]Lyric for /lyrics/song1.lrc\n');
+      expect(second, '[00:01.00]Lyric for /lyrics/song2.lrc\n');
+      expect(transport.requests, hasLength(2));
+      expect(
+        transport.requests.every((r) => r.headers['Cookie'] == 'lease=lyrics'),
+        isTrue,
+      );
+      expect(transport.closeCalls, 0);
+
+      final image = await coordinator.imageBytes(
+        'https://media.example/covers/song1.png',
+      );
+      expect(image, [137, 80, 78, 71]);
+      expect(transport.requests, hasLength(3));
+      expect(transport.closeCalls, 0);
+    },
+  );
 }
