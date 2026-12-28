@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
 import 'package:html/parser.dart' as html;
 
 import 'package:eypa/core/media/media_image_cache.dart';
+import 'package:eypa/core/utils/clipboard_utils.dart';
 import 'package:eypa/design_system/components/media_image.dart';
 
 /// Render published HTML without executing web content. Media always uses the
@@ -230,7 +230,7 @@ class _ResourceBodyState extends State<ResourceBody> {
                   const SizedBox(height: 20),
                   FilledButton.icon(
                     onPressed: () {
-                      Clipboard.setData(ClipboardData(text: url));
+                      copyToClipboard(url);
                       Navigator.pop(context);
                     },
                     icon: const Icon(Icons.copy),

@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import '../../core/utils/clipboard_utils.dart';
 import '../../domain/models/download_request.dart';
 import '../../domain/models/resource.dart';
 import 'resource_detail_view_model.dart';
@@ -89,13 +89,6 @@ class _ResourceDownloadSheet extends StatelessWidget {
       return Icons.movie_outlined;
     }
     return Icons.insert_drive_file_outlined;
-  }
-
-  void _copy(BuildContext context, String text, String label) {
-    Clipboard.setData(ClipboardData(text: text));
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text('已复制$label')));
   }
 
   @override
@@ -414,13 +407,21 @@ class _ResourceDownloadSheet extends StatelessWidget {
                     visualDensity: VisualDensity.compact,
                     avatar: const Icon(Icons.key_outlined, size: 15),
                     label: Text('提取码 $code'),
-                    onPressed: () => _copy(context, code, '提取码'),
+                    onPressed: () => copyToClipboard(
+                      code,
+                      context: context,
+                      feedbackMessage: '已复制提取码',
+                    ),
                   ),
                 ActionChip(
                   visualDensity: VisualDensity.compact,
                   avatar: const Icon(Icons.copy_rounded, size: 15),
                   label: const Text('复制下载链接'),
-                  onPressed: () => _copy(context, revealed.url, '下载链接'),
+                  onPressed: () => copyToClipboard(
+                    revealed.url,
+                    context: context,
+                    feedbackMessage: '已复制下载链接',
+                  ),
                 ),
               ],
             ),

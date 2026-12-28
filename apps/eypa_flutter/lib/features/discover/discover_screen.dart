@@ -628,9 +628,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
           if (_searching) _buildSearchScopeBar(scheme),
           SizeTransition(
             sizeFactor: ReverseAnimation(_searchCurve),
-            // Keep the field supported by the locked Flutter OH 1.0.2 SDK.
-            // ignore: deprecated_member_use
-            axisAlignment: -1,
+            alignment: AlignmentDirectional.topStart,
             child: IgnorePointer(
               ignoring: _searching,
               child: ExcludeFocus(

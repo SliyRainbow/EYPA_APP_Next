@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import '../../core/utils/clipboard_utils.dart';
 import '../../platform/sharing/share_service.dart';
 
 Future<void> showResourceShareSheet(
@@ -49,7 +49,7 @@ class _ResourceShareSheetState extends State<_ResourceShareSheet> {
     });
     try {
       if (copy) {
-        await Clipboard.setData(ClipboardData(text: widget.url.toString()));
+        await copyToClipboard(widget.url.toString());
       } else {
         await widget.sharing.shareLink(widget.url, title: widget.title);
       }

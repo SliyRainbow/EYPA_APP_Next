@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/media/media_image_cache.dart';
+import '../../core/utils/clipboard_utils.dart';
 import '../../design_system/app_system_ui.dart';
 import '../../design_system/components/content_report_dialog.dart';
 import '../../design_system/components/media_image.dart';
@@ -470,12 +471,11 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
           for (final tag in resource.tags)
             InkWell(
               borderRadius: BorderRadius.circular(999),
-              onTap: () {
-                Clipboard.setData(ClipboardData(text: tag));
-                ScaffoldMessenger.of(
-                  context,
-                ).showSnackBar(SnackBar(content: Text('已复制标签 #$tag')));
-              },
+              onTap: () => copyToClipboard(
+                tag,
+                context: context,
+                feedbackMessage: '已复制标签 #$tag',
+              ),
               child: Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,

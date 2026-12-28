@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/utils/color_utils.dart';
 import '../../domain/models/resource.dart';
 import '../../platform/playback/playback_adapter.dart';
 
@@ -13,15 +14,6 @@ class DanmakuOverlay extends StatelessWidget {
   static const double _scrollDurationSec = 6.5;
   static const double _pinnedDurationSec = 4.0;
   static const int _laneCount = 4;
-
-  static Color _parseHexColor(String raw) {
-    final cleaned = raw.replaceFirst('#', '').trim();
-    if (cleaned.length == 6) {
-      final value = int.tryParse('FF$cleaned', radix: 16);
-      if (value != null) return Color(value);
-    }
-    return Colors.white;
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -111,7 +103,7 @@ class DanmakuOverlay extends StatelessWidget {
     style: TextStyle(
       fontSize: 13.5,
       fontWeight: FontWeight.w600,
-      color: _parseHexColor(item.colorHex),
+      color: parseHexColor(item.colorHex),
       shadows: const [
         Shadow(color: Colors.black87, blurRadius: 3, offset: Offset(0.8, 0.8)),
         Shadow(
