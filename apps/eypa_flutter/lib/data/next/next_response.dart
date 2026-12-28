@@ -40,8 +40,21 @@ List<JsonMap> objects(dynamic value) {
   return value.map(jsonObject).toList(growable: false);
 }
 
-String plainText(dynamic value) =>
-    html.parseFragment('${value ?? ''}').text ?? '';
+String plainText(dynamic value) {
+  if (value == null) return '';
+  final raw = value is String ? value : '$value';
+  if (raw.isEmpty) return '';
+  for (var i = 0; i < raw.length; i++) {
+    final codeUnit = raw.codeUnitAt(i);
+    if (codeUnit == 0x3C || // '<'
+        codeUnit == 0x26 || // '&'
+        codeUnit == 0x0D || // '\r'
+        codeUnit == 0x00) {
+      return html.parseFragment(raw).text ?? '';
+    }
+  }
+  return raw;
+}
 
 /// Converts NEXT ISO timestamps into UTC+08:00 `YYYY-MM-DD HH:mm` without raw ISO markers.
 String nextTimestamp(dynamic value, {bool includeTime = true}) {
