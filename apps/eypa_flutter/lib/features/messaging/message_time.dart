@@ -1,3 +1,8 @@
+final RegExp _messageTimePattern = RegExp(
+  r'^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})?$',
+  caseSensitive: false,
+);
+
 /// Message dates use the same UTC+08:00 display timezone as the website.
 String formatMessageTime(
   String value, {
@@ -6,10 +11,7 @@ String formatMessageTime(
 }) {
   final text = value.trim();
   if (const ['今天', '昨天', '刚刚'].contains(text)) return text;
-  final match = RegExp(
-    r'^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})?$',
-    caseSensitive: false,
-  ).firstMatch(text);
+  final match = _messageTimePattern.firstMatch(text);
   if (match == null) return '';
   final fields = [for (var i = 1; i <= 6; i++) int.parse(match[i] ?? '0')];
   final checked = DateTime.utc(
