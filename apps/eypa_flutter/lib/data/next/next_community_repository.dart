@@ -11,15 +11,29 @@ import 'next_response.dart';
 import 'next_smilies.dart';
 
 class NextCommunityRepository implements CommunityRepository {
-  NextCommunityRepository(this.client);
+  NextCommunityRepository(
+    this.client, {
+    String Function(String rawHtml)? editablePlainText,
+  }) : _parseEditableText = editablePlainText ?? parseEditablePlainText;
+
   final NextClient client;
+  final String Function(String rawHtml) _parseEditableText;
   final _cursor = NextCursorPager<CommunityPost>();
+
+  static final _brTagPattern = RegExp(r'<br\s*/?>', caseSensitive: false);
+  static final _paragraphBreakPattern = RegExp(
+    r'</p>\s*<p[^>]*>',
+    caseSensitive: false,
+  );
+
+  static String parseEditablePlainText(String rawHtml) =>
+      _editablePlainText(rawHtml);
 
   static String _editablePlainText(String rawHtml) {
     if (rawHtml.trim().isEmpty) return '';
     final normalized = rawHtml
-        .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
-        .replaceAll(RegExp(r'</p>\s*<p[^>]*>', caseSensitive: false), '\n\n');
+        .replaceAll(_brTagPattern, '\n')
+        .replaceAll(_paragraphBreakPattern, '\n\n');
     final fragment = html.parseFragment(normalized);
     nextReplaceHtmlSmileyImages(fragment);
     return (fragment.text ?? '').trim();
@@ -101,6 +115,10 @@ class NextCommunityRepository implements CommunityRepository {
     final version = rawVersion == null ? null : int.tryParse('$rawVersion');
     final rawHtml =
         '${value['contentHtml'] ?? value['content'] ?? value['excerpt'] ?? ''}';
+    String? cachedEditableText;
+    final resolveEditableText = rawHtml.trim().isEmpty
+        ? null
+        : () => cachedEditableText ??= _parseEditableText(rawHtml);
     return CommunityPost(
       id: identifier(value['id']),
       title: plainText(value['title']),
@@ -111,7 +129,8 @@ class NextCommunityRepository implements CommunityRepository {
       authorLevel: parsedLevel != null && parsedLevel > 0 ? parsedLevel : null,
       avatar: '${author['avatarUrl'] ?? value['authorAvatar'] ?? ''}',
       body: nextExpandHtmlSmilies(rawHtml),
-      editableText: _editablePlainText(rawHtml),
+      editableText: '',
+      resolveEditableText: resolveEditableText,
       plate: plainText(value['boardName']),
       boardSlug: '${value['boardSlug'] ?? ''}',
       topicSubject: topicSubject,
