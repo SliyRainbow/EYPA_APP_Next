@@ -5,6 +5,7 @@ import '../../core/auth/session.dart';
 import '../../core/paging/paged_list_view_model.dart';
 import '../../domain/models/community_post.dart';
 import '../../domain/models/content_section.dart';
+import '../../domain/models/following_feed.dart';
 import '../../domain/models/page_slice.dart';
 import '../../domain/models/recommendation_preferences.dart';
 import '../../domain/models/resource.dart';
@@ -79,6 +80,129 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
         }
         return repo.searchUsers(page, q);
       }, (item) => item.id);
+
+  late final PagedListViewModel<FollowingFeedItem> followingItems =
+      PagedListViewModel<FollowingFeedItem>(
+        _fetchFollowingPage,
+        (item) => item.key,
+      );
+
+  FollowingFeedSource _followingSource = FollowingFeedSource.all;
+  bool _followingAnyone = true;
+  bool _followingLoaded = false;
+  List<SuggestedCreator> _suggestedCreators = const [];
+  bool _suggestedCreatorsLoading = false;
+  String? _suggestedCreatorsError;
+  final Set<int> _followPendingIds = {};
+  int _suggestionsRevision = 0;
+  int _suggestionsLoadedGeneration = -1;
+  bool _suggestionsLoaded = false;
+
+  FollowingFeedSource get followingSource => _followingSource;
+  bool get followingAnyone => _followingAnyone;
+  bool get followingLoaded => _followingLoaded;
+  List<SuggestedCreator> get suggestedCreators => _suggestedCreators;
+  bool get suggestedCreatorsLoading => _suggestedCreatorsLoading;
+  String? get suggestedCreatorsError => _suggestedCreatorsError;
+  bool isFollowPending(int creatorId) => _followPendingIds.contains(creatorId);
+
+  Future<FollowingFeedPage> _fetchFollowingPage(int page) async {
+    final owner = session?.generation ?? -1;
+    final requestedSource = _followingSource;
+    final result = await _request.repository.followingFeed(
+      page,
+      source: requestedSource,
+    );
+    if (_closed ||
+        owner != (session?.generation ?? -1) ||
+        requestedSource != _followingSource) {
+      return result;
+    }
+    if (page == 1) {
+      _followingAnyone = result.followingAnyone;
+      _followingLoaded = true;
+      notifyListeners();
+      if (!result.followingAnyone || result.items.isEmpty) {
+        unawaited(loadSuggestedCreators());
+      }
+    }
+    return result;
+  }
+
+  Future<void> setFollowingSource(FollowingFeedSource source) {
+    if (_closed || _followingSource == source) return Future.value();
+    _followingSource = source;
+    notifyListeners();
+    return followingItems.refresh(discard: true);
+  }
+
+  Future<void> refreshFollowing({bool discard = false}) {
+    if (_closed) return Future.value();
+    return followingItems.refresh(discard: discard);
+  }
+
+  Future<void> loadSuggestedCreators({bool force = false, int size = 8}) async {
+    if (_closed || !isLoggedIn) return;
+    final gen = session?.generation ?? -1;
+    if (!force && _suggestionsLoaded && _suggestionsLoadedGeneration == gen) {
+      return;
+    }
+    final rev = ++_suggestionsRevision;
+    _suggestedCreatorsLoading = true;
+    _suggestedCreatorsError = null;
+    notifyListeners();
+    try {
+      final creators = await _request.repository.suggestedCreators(size: size);
+      if (_closed || rev != _suggestionsRevision) return;
+      _suggestedCreators = List.unmodifiable(creators);
+      _suggestionsLoaded = true;
+      _suggestionsLoadedGeneration = gen;
+      _suggestedCreatorsError = null;
+    } catch (exception) {
+      if (_closed || rev != _suggestionsRevision) return;
+      _suggestionsLoaded = false;
+      _suggestedCreatorsError = exception.toString();
+    } finally {
+      if (!_closed && rev == _suggestionsRevision) {
+        _suggestedCreatorsLoading = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<bool?> toggleFollowSuggestedCreator(int creatorId) async {
+    final repo = profiles;
+    if (_closed ||
+        !isLoggedIn ||
+        repo == null ||
+        _followPendingIds.contains(creatorId)) {
+      return null;
+    }
+    final index = _suggestedCreators.indexWhere((c) => c.id == creatorId);
+    if (index < 0) return null;
+    final current = _suggestedCreators[index];
+    final nextActive = !current.following;
+    final owner = session?.generation ?? -1;
+    _followPendingIds.add(creatorId);
+    notifyListeners();
+    try {
+      final result = await repo.setFollowing(creatorId, nextActive);
+      if (_closed || owner != (session?.generation ?? -1)) return null;
+      _suggestedCreators = List.unmodifiable([
+        for (final creator in _suggestedCreators)
+          creator.id == creatorId
+              ? creator.copyWith(following: result)
+              : creator,
+      ]);
+      notifyListeners();
+      return result;
+    } finally {
+      _followPendingIds.remove(creatorId);
+      if (!_closed && owner == (session?.generation ?? -1)) {
+        notifyListeners();
+      }
+    }
+  }
 
   List<ContentSection> _sections = const [ContentSection(null, '推荐')];
   List<TaxonomyTerm> _allTaxonomy = const [];
@@ -170,8 +294,22 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     if (_request.homeMode == HomeFeedMode.following && !isLoggedIn) {
       _request.homeMode = HomeFeedMode.recommended;
     }
+    _followingAnyone = true;
+    _followingLoaded = false;
+    _suggestionsRevision++;
+    _suggestionsLoaded = false;
+    _suggestionsLoadedGeneration = -1;
+    _suggestedCreators = const [];
+    _suggestedCreatorsLoading = false;
+    _suggestedCreatorsError = null;
+    _followPendingIds.clear();
+    followingItems.reset();
     if (query == null && category == null) {
-      refresh(discard: true);
+      if (_request.homeMode == HomeFeedMode.following) {
+        refreshFollowing(discard: true);
+      } else {
+        refresh(discard: true);
+      }
     } else {
       notifyListeners();
     }
@@ -507,6 +645,9 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
       _request.renewRecommendations();
     }
     notifyListeners();
+    if (mode == HomeFeedMode.following) {
+      return refreshFollowing(discard: true);
+    }
     return super.refresh(discard: true);
   }
 
@@ -646,12 +787,20 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     return super.refresh(discard: discard || changed);
   }
 
-  Future<void> reload() => refresh(
-    query: query,
-    category: category,
-    taxonomyKey: taxonomyKey,
-    searchAllCategories: _request.searchAllCategories,
-  );
+  Future<void> reload() {
+    if (query == null &&
+        category == null &&
+        !hasActiveSearch &&
+        _request.homeMode == HomeFeedMode.following) {
+      return refreshFollowing();
+    }
+    return refresh(
+      query: query,
+      category: category,
+      taxonomyKey: taxonomyKey,
+      searchAllCategories: _request.searchAllCategories,
+    );
+  }
 
   @override
   void dispose() {
@@ -661,6 +810,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     _settings?.removeListener(_onSettingsChanged);
     topicResults.dispose();
     userResults.dispose();
+    followingItems.dispose();
     super.dispose();
   }
 }
@@ -709,7 +859,7 @@ class _DiscoverQuery {
           seed: _seed,
         ),
         HomeFeedMode.latest => repository.latestFeed(page),
-        HomeFeedMode.following => repository.followingFeed(page),
+        HomeFeedMode.following => Future.value(PageSlice(const [], false)),
       };
     }
     if (taxonomyKey != null && taxonomyKey!.isNotEmpty) {

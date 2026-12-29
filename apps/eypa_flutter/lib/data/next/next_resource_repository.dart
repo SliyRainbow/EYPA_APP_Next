@@ -3,7 +3,9 @@ import 'package:http/http.dart' as http;
 import '../../core/media/media_access_coordinator.dart';
 import '../../core/network/api_client.dart';
 import '../../domain/models/collection_folder.dart';
+import '../../domain/models/community_post.dart';
 import '../../domain/models/content_section.dart';
+import '../../domain/models/following_feed.dart';
 import '../../domain/models/page_slice.dart';
 import '../../domain/models/recommendation_preferences.dart';
 import '../../domain/models/resource.dart';
@@ -23,6 +25,9 @@ class NextResourceRepository
   final NextClient client;
   final MediaAccessCoordinator? media;
   final _cursor = NextCursorPager<Resource>();
+  final _followingCursor = NextCursorPager<FollowingFeedItem>();
+  final _followingMeta =
+      <String, ({bool followingAnyone, String? nextCursor})>{};
   final _details = <String, Future<Resource>>{};
   final _reactions = <int, Resource>{};
   final _lyricsCache = <String, String>{};
@@ -86,42 +91,171 @@ class NextResourceRepository
     _decode,
   );
 
+  static String? _followingSourceQuery(FollowingFeedSource source) =>
+      switch (source) {
+        FollowingFeedSource.all => null,
+        FollowingFeedSource.content => 'CONTENT',
+        FollowingFeedSource.forumTopic => 'FORUM_TOPIC',
+      };
+
+  FollowingFeedItem _decodeFollowingEntry(JsonMap entry) {
+    final kind = '${entry['kind'] ?? ''}'.toUpperCase();
+    final publishedAt = nextTimestamp(entry['publishedAt']);
+    if (kind == 'FORUM_TOPIC' && entry['topic'] is Map) {
+      final topic = jsonObject(entry['topic']);
+      final author = objectOrEmpty(topic['author']);
+      final tags = <String>[];
+      var topicSubject = '';
+      if (topic['labels'] is List) {
+        for (final rawLabel in topic['labels'] as List) {
+          if (rawLabel is Map) {
+            final labelKind = '${rawLabel['kind'] ?? ''}'.toUpperCase();
+            final name = plainText(rawLabel['name']).trim();
+            if (name.isEmpty) continue;
+            if (labelKind == 'TOPIC' && topicSubject.isEmpty) {
+              topicSubject = name;
+            } else if (!tags.contains(name)) {
+              tags.add(name);
+            }
+          }
+        }
+      }
+      final images = <String>[];
+      if (topic['images'] is List) {
+        for (final rawImage in topic['images'] as List) {
+          final image = '${rawImage ?? ''}'.trim();
+          if (image.isNotEmpty) images.add(image);
+        }
+      }
+      final topicPublishedAt = nextTimestamp(
+        topic['publishedAt'] ?? entry['publishedAt'],
+      );
+      final excerpt = plainText(topic['excerpt']).trim();
+      final favorited = entry['favorited'] == true;
+      final post = CommunityPost(
+        id: identifier(topic['id']),
+        title: plainText(topic['title']).trim(),
+        author: plainText(author['displayName'] ?? '用户').trim(),
+        authorId: number(author['id']),
+        avatar: '${author['avatarUrl'] ?? ''}'.trim(),
+        body: excerpt,
+        plate: plainText(topic['boardName']).trim(),
+        boardSlug: '${topic['boardSlug'] ?? ''}'.trim(),
+        topicSubject: topicSubject,
+        type: '${topic['type'] ?? 'DISCUSSION'}',
+        solved: topic['solved'] == true,
+        date: topicPublishedAt,
+        cover: '${topic['coverImage'] ?? ''}'.trim(),
+        replies: number(topic['replyCount']),
+        views: number(topic['viewCount']),
+        favorites: number(topic['favoriteCount']),
+        isFavorited: favorited,
+        tags: tags,
+      );
+      return FollowingForumTopicItem(
+        topic: post,
+        publishedAt: topicPublishedAt.isNotEmpty
+            ? topicPublishedAt
+            : publishedAt,
+        excerpt: excerpt,
+        images: images,
+        previewWithheld: topic['previewWithheld'] == true,
+        viewAccess: '${topic['viewAccess'] ?? 'PUBLIC'}'.toUpperCase(),
+        favorited: favorited,
+      );
+    }
+    final content = jsonObject(entry['content']);
+    final decoded = _decode(content);
+    final liked = entry['liked'] == true;
+    final resource = liked
+        ? decoded.copyWith(like: LikeState(true, decoded.likes))
+        : decoded;
+    return FollowingContentItem(
+      content: resource,
+      publishedAt: publishedAt.isNotEmpty ? publishedAt : resource.date,
+      liked: liked,
+    );
+  }
+
   @override
-  Future<PageSlice<Resource>> followingFeed(int page) => _cursor.page(
-    '${client.session.generation}:feed:following',
-    page,
-    (cursor) async {
+  Future<FollowingFeedPage> followingFeed(
+    int page, {
+    FollowingFeedSource source = FollowingFeedSource.all,
+  }) async {
+    final key = '${client.session.generation}:feed:following:${source.name}';
+    final sourceParam = _followingSourceQuery(source);
+    final slice = await _followingCursor.page(key, page, (cursor) async {
       final raw = jsonObject(
         await client.request(
           'GET',
           '/api/v1/feed/following',
           requireLogin: true,
-          query: {'source': 'CONTENT', 'size': '20', 'cursor': ?cursor},
+          query: {'source': ?sourceParam, 'size': '20', 'cursor': ?cursor},
         ),
       );
-      final mappedItems = <JsonMap>[];
-      for (final entry in objects(raw['items'] ?? [])) {
-        if (entry['kind'] == 'CONTENT' && entry['content'] is Map) {
-          final content = jsonObject(entry['content']);
-          if (entry['liked'] == true) {
-            content['_followingLiked'] = true;
-          }
-          mappedItems.add(content);
+      final rawCursor = raw['nextCursor'];
+      final nextCursor = rawCursor == null || '$rawCursor'.isEmpty
+          ? null
+          : '$rawCursor';
+      final followingAnyone = raw['followingAnyone'] is bool
+          ? raw['followingAnyone'] as bool
+          : true;
+      _followingMeta['$key:$page'] = (
+        followingAnyone: followingAnyone,
+        nextCursor: nextCursor,
+      );
+      final validItems = <JsonMap>[];
+      for (final entry in objects(raw['items'] ?? const [])) {
+        final kind = '${entry['kind'] ?? ''}'.toUpperCase();
+        if ((kind == 'CONTENT' && entry['content'] is Map) ||
+            (kind == 'FORUM_TOPIC' && entry['topic'] is Map)) {
+          validItems.add(entry);
         }
       }
       return {
-        'items': mappedItems,
+        'items': validItems,
         'nextCursor': raw['nextCursor'],
         'hasMore': raw['hasMore'] == true,
       };
-    },
-    (item) {
-      final decoded = _decode(item);
-      return item['_followingLiked'] == true
-          ? decoded.copyWith(like: LikeState(true, decoded.likes))
-          : decoded;
-    },
-  );
+    }, _decodeFollowingEntry);
+    final meta = _followingMeta['$key:$page'];
+    return FollowingFeedPage(
+      slice.items,
+      slice.hasMore,
+      followingAnyone: meta?.followingAnyone ?? true,
+      nextCursor: meta?.nextCursor,
+    );
+  }
+
+  @override
+  Future<List<SuggestedCreator>> suggestedCreators({int size = 8}) async {
+    final clampedSize = size.clamp(1, 24);
+    final raw = await client.request(
+      'GET',
+      '/api/v1/feed/following/suggestions',
+      requireLogin: true,
+      query: {'size': '$clampedSize'},
+    );
+    if (raw is! List) return const [];
+    final creators = <SuggestedCreator>[];
+    for (final item in objects(raw)) {
+      final id = int.tryParse('${item['id']}') ?? 0;
+      if (id <= 0) continue;
+      final name = plainText(item['displayName']).trim();
+      creators.add(
+        SuggestedCreator(
+          id: id,
+          displayName: name.isEmpty ? '创作者' : name,
+          avatarUrl: '${item['avatarUrl'] ?? ''}'.trim(),
+          bio: plainText(item['bio']).trim(),
+          level: number(item['level']),
+          works: number(item['works']),
+          likes: number(item['likes']),
+        ),
+      );
+    }
+    return List.unmodifiable(creators);
+  }
 
   @override
   Future<PageSlice<Resource>> page(
@@ -1103,5 +1237,7 @@ class NextResourceRepository
     _lyricsCache.clear();
     _taxonomyCache = null;
     _cursor.clear();
+    _followingCursor.clear();
+    _followingMeta.clear();
   }
 }
