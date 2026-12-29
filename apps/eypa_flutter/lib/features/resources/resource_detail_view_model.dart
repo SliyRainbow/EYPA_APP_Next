@@ -90,6 +90,7 @@ class ResourceDetailViewModel extends SessionViewModel {
           ? 1
           : -1);
   bool reactionsPending = false, reactionsFailed = false;
+  ({int revision, bool liked, bool collected})? _resolvedReaction;
   bool get canReact =>
       !disposed && !saving && !loading && error == null && reactionsReady;
   bool get reactionsReady => !reactionsPending && !reactionsFailed;
@@ -104,6 +105,7 @@ class ResourceDetailViewModel extends SessionViewModel {
       return;
     }
     final token = revision;
+    _resolvedReaction = null;
     reactionsPending = true;
     reactionsFailed = false;
     notifyListeners();
@@ -111,16 +113,21 @@ class ResourceDetailViewModel extends SessionViewModel {
       final state = await (source as ResourceReactionRepository).reactionStatus(
         resource.id,
       );
-      if (token == revision) {
+      if (!disposed && token == revision) {
+        _resolvedReaction = (
+          revision: token,
+          liked: state.liked,
+          collected: state.collected,
+        );
         resource = resource.copyWith(
           like: LikeState(state.liked, resource.likes),
           isFavorited: state.collected,
         );
       }
     } catch (_) {
-      if (token == revision) reactionsFailed = true;
+      if (!disposed && token == revision) reactionsFailed = true;
     } finally {
-      if (token == revision) {
+      if (!disposed && token == revision) {
         reactionsPending = false;
         notifyListeners();
       }
@@ -177,6 +184,7 @@ class ResourceDetailViewModel extends SessionViewModel {
       watchingCount = 0;
     }
     final request = ++revision;
+    _resolvedReaction = null;
     reactionsFailed = reactionsPending = false;
     saving = false;
     inlineChapter = null;
@@ -189,10 +197,18 @@ class ResourceDetailViewModel extends SessionViewModel {
     actionError = null;
     notifyListeners();
     try {
-      final result = await repository.detail(resource.id);
-      if (disposed || request != revision) return;
-      resource = result;
+      final detailFuture = repository.detail(resource.id);
       unawaited(refreshReactions());
+      unawaited(loadRelated());
+      final result = await detailFuture;
+      if (disposed || request != revision) return;
+      final resolved = _resolvedReaction;
+      resource = resolved != null && resolved.revision == request
+          ? result.copyWith(
+              like: LikeState(resolved.liked, result.likes),
+              isFavorited: resolved.collected,
+            )
+          : result;
       if (resource.literature?.chapters.length == 1) {
         unawaited(loadInlineChapter());
       }
@@ -206,7 +222,6 @@ class ResourceDetailViewModel extends SessionViewModel {
         unawaited(_recordHistorySafe(resource.id));
       }
       unawaited(_loadAuthor(request));
-      unawaited(loadRelated());
     } catch (exception) {
       if (!disposed && request == revision) error = exception.toString();
     } finally {

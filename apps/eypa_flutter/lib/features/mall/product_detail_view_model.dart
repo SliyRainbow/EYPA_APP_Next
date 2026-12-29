@@ -48,43 +48,53 @@ class ProductDetailViewModel extends SessionViewModel {
     error = null;
     notifyListeners();
     try {
-      final detail = await repository.productDetail(product.id);
-      if (token != revision) return;
+      final productId = product.id;
+      final detailFuture = repository.productDetail(productId);
+      unawaited(_loadIndependentExtras(productId, token));
+      final detail = await detailFuture;
+      if (disposed || token != revision) return;
       product = detail;
       final first = detail.skus.indexWhere((s) => s.active && s.inStock);
       selectedSkuIndex = first < 0 ? 0 : first;
       quantity = 1;
-      unawaited(_loadExtras(detail, token));
+      unawaited(_loadMerchantExtras(detail, token));
     } catch (e) {
-      if (token == revision) error = e.toString();
+      if (!disposed && token == revision) error = e.toString();
     } finally {
-      if (token == revision) {
+      if (!disposed && token == revision) {
         loading = false;
         notifyListeners();
       }
     }
   }
 
-  Future<void> _loadExtras(StorefrontProduct detail, int token) async {
+  Future<void> _loadIndependentExtras(int productId, int token) async {
     unawaited(refreshCartCount());
-    final (offersResult, summary, items, profile) = await (
+    final (summary, items) = await (
+      repository
+          .evaluationSummary(productId)
+          .catchError((_) => const ProductEvaluationSummary()),
+      repository
+          .topEvaluations(productId)
+          .catchError((_) => const <ProductEvaluationItem>[]),
+    ).wait;
+    if (disposed || token != revision) return;
+    evalSummary = summary;
+    evaluations = items;
+    notifyListeners();
+  }
+
+  Future<void> _loadMerchantExtras(StorefrontProduct detail, int token) async {
+    final (offersResult, profile) = await (
       detail.merchantId > 0
           ? repository.shopOffers(detail.merchantId).catchError((_) => null)
           : Future<ShopOffers?>.value(),
-      repository
-          .evaluationSummary(detail.id)
-          .catchError((_) => const ProductEvaluationSummary()),
-      repository
-          .topEvaluations(detail.id)
-          .catchError((_) => const <ProductEvaluationItem>[]),
       detail.merchantId > 0
           ? repository.shopProfile(detail.merchantId).catchError((_) => null)
           : Future<StorefrontShop?>.value(),
     ).wait;
-    if (token != revision) return;
+    if (disposed || token != revision) return;
     offers = offersResult;
-    evalSummary = summary;
-    evaluations = items;
     shop = profile;
     notifyListeners();
   }

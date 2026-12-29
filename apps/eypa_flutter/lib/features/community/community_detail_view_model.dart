@@ -46,17 +46,19 @@ class CommunityDetailViewModel extends SessionViewModel {
       isOwnTopic && (post?.isQuestion ?? false) && !(post?.solved ?? true);
 
   Future<void> load() async {
+    if (disposed) return;
     final request = ++revision;
     loading = true;
     error = null;
     notifyListeners();
     try {
-      final result = await repository.detail(summary.id);
+      final detailFuture = repository.detail(summary.id);
+      unawaited(_loadExtras(request, summary.id));
+      final result = await detailFuture;
       if (disposed || request != revision) return;
       post = result;
       score = CommunityScore(result.score, result.vote);
       selectedPollOptions = {...?result.poll?.votedOptionIds};
-      unawaited(_loadExtras(request, summary.id));
     } catch (exception) {
       if (!disposed && request == revision) error = exception.toString();
     } finally {

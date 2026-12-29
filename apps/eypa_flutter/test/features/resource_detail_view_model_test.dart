@@ -6,6 +6,7 @@ import 'package:eypa/data/demo/memory_token_store.dart';
 import 'package:eypa/domain/models/resource.dart';
 import 'package:eypa/domain/models/user_profile.dart';
 import 'package:eypa/domain/models/page_slice.dart';
+import 'package:eypa/domain/repositories/resource_repository.dart';
 import 'package:eypa/features/resources/resource_detail_view_model.dart';
 import '../support/account_fixture.dart';
 
@@ -51,6 +52,81 @@ class RelatedResources extends DemoResourceRepository {
           avatar: '',
           kind: ResourceKind.article,
         ),
+    ];
+  }
+}
+
+class GatedResourceRepo extends DemoResourceRepository
+    implements ResourceReactionRepository {
+  final detailGates = <Completer<Resource>>[];
+  final reactionGates = <Completer<({bool liked, bool collected})>>[];
+  final relatedGates = <Completer<List<Resource>>>[];
+
+  @override
+  Future<Resource> detail(int id) {
+    final gate = Completer<Resource>();
+    detailGates.add(gate);
+    return gate.future;
+  }
+
+  @override
+  Future<({bool liked, bool collected})> reactionStatus(int id) {
+    final gate = Completer<({bool liked, bool collected})>();
+    reactionGates.add(gate);
+    return gate.future;
+  }
+
+  @override
+  Future<List<Resource>> related(Resource resource) {
+    final gate = Completer<List<Resource>>();
+    relatedGates.add(gate);
+    return gate.future;
+  }
+}
+
+class RecordingUserCenter extends DemoUserCenterRepository {
+  final recordedIds = <int>[];
+
+  @override
+  Future<void> recordHistory(int articleId) async {
+    recordedIds.add(articleId);
+  }
+}
+
+class DelayedResourceRepo extends DemoResourceRepository
+    implements ResourceReactionRepository {
+  DelayedResourceRepo(this.delay);
+
+  final Duration delay;
+
+  @override
+  Future<Resource> detail(int id) async {
+    await Future<void>.delayed(delay);
+    return DemoResourceRepository.resources.first.copyWith(
+      like: const LikeState(false, 42),
+      isFavorited: false,
+    );
+  }
+
+  @override
+  Future<({bool liked, bool collected})> reactionStatus(int id) async {
+    await Future<void>.delayed(delay);
+    return (liked: true, collected: true);
+  }
+
+  @override
+  Future<List<Resource>> related(Resource resource) async {
+    await Future<void>.delayed(delay);
+    return [
+      Resource(
+        id: 99,
+        title: '相关推荐',
+        cover: '',
+        author: '作者',
+        authorId: 2,
+        avatar: '',
+        kind: ResourceKind.article,
+      ),
     ];
   }
 }
@@ -117,6 +193,214 @@ void main() {
       expect(resources.authorReads, 0);
       model.selectEpisode(1);
       expect(resources.relatedReads, 1);
+    },
+  );
+
+  test(
+    'reactionStatus and related start before detail completes and early reaction merges safely',
+    () async {
+      final session = Session(AccountFixture(), MemoryTokenStore());
+      await session.login('first', 'password');
+      final repo = GatedResourceRepo();
+      final profiles = GatedProfiles();
+      final userCenter = RecordingUserCenter();
+      final summary = DemoResourceRepository.resources.first;
+      final model = ResourceDetailViewModel(
+        repo,
+        summary,
+        session,
+        profiles: profiles,
+        userCenter: userCenter,
+      );
+      addTearDown(() {
+        model.dispose();
+        session.dispose();
+      });
+
+      final loadFuture = model.load();
+
+      // Independent secondary reads must start before detail() resolves.
+      expect(repo.detailGates, hasLength(1));
+      expect(repo.reactionGates, hasLength(1));
+      expect(repo.relatedGates, hasLength(1));
+      // Write side effects and detail-dependent reads wait for detail().
+      expect(userCenter.recordedIds, isEmpty);
+      expect(profiles.gets, isEmpty);
+
+      // Complete reactionStatus BEFORE detail() resolves.
+      repo.reactionGates.single.complete((liked: true, collected: true));
+      await Future<void>.delayed(Duration.zero);
+      expect(model.reactionsPending, isFalse);
+
+      // Complete detail() with fresh like count but default false reaction flags.
+      repo.detailGates.single.complete(
+        summary.copyWith(like: const LikeState(false, 42), isFavorited: false),
+      );
+      repo.relatedGates.single.complete([
+        Resource(
+          id: 99,
+          title: '相关作品',
+          cover: '',
+          author: '作者',
+          authorId: 2,
+          avatar: '',
+          kind: ResourceKind.article,
+        ),
+      ]);
+      await loadFuture;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(model.loading, isFalse);
+      expect(model.error, isNull);
+      expect(model.resource.isLiked, isTrue);
+      expect(model.resource.isFavorited, isTrue);
+      expect(model.resource.likes, 42);
+      expect(model.canReact, isTrue);
+      expect(model.related.map((item) => item.id), [99]);
+      expect(userCenter.recordedIds, [summary.id]);
+      expect(profiles.gets, hasLength(1));
+    },
+  );
+
+  test(
+    'late reactionStatus still updates detail and secondary errors stay isolated',
+    () async {
+      final session = Session(AccountFixture(), MemoryTokenStore());
+      await session.login('first', 'password');
+      final repo = GatedResourceRepo();
+      final summary = DemoResourceRepository.resources.first;
+      final model = ResourceDetailViewModel(
+        repo,
+        summary,
+        session,
+        profiles: DemoProfileRepository(),
+      );
+      addTearDown(() {
+        model.dispose();
+        session.dispose();
+      });
+
+      final loadFuture = model.load();
+      repo.detailGates.single.complete(
+        summary.copyWith(like: const LikeState(false, 17), isFavorited: false),
+      );
+      repo.relatedGates.single.completeError(Exception('related offline'));
+      await loadFuture;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(model.error, isNull);
+      expect(model.relatedError, isNotNull);
+
+      repo.reactionGates.single.complete((liked: true, collected: false));
+      await Future<void>.delayed(Duration.zero);
+      expect(model.resource.isLiked, isTrue);
+      expect(model.resource.isFavorited, isFalse);
+      expect(model.resource.likes, 17);
+    },
+  );
+
+  test(
+    'detail failure skips recordHistory and identity change discards stale in-flight fetches',
+    () async {
+      final session = Session(AccountFixture(), MemoryTokenStore());
+      await session.login('first', 'password');
+      final repo = GatedResourceRepo();
+      final profiles = GatedProfiles();
+      final userCenter = RecordingUserCenter();
+      final summary = DemoResourceRepository.resources.first;
+      final model = ResourceDetailViewModel(
+        repo,
+        summary,
+        session,
+        profiles: profiles,
+        userCenter: userCenter,
+      );
+      addTearDown(() {
+        model.dispose();
+        session.dispose();
+      });
+
+      final failedLoad = model.load();
+      repo.detailGates.first.completeError(Exception('detail failed'));
+      repo.reactionGates.first.completeError(Exception('reaction failed'));
+      repo.relatedGates.first.complete(const []);
+      await failedLoad;
+
+      expect(model.error, isNotNull);
+      expect(userCenter.recordedIds, isEmpty);
+      expect(profiles.gets, isEmpty);
+
+      // Start a new load, then switch identity before any gate completes.
+      final supersededLoad = model.load();
+      final staleDetail = repo.detailGates.last;
+      final staleReaction = repo.reactionGates.last;
+      final staleRelated = repo.relatedGates.last;
+
+      await session.login('second', 'password');
+      staleReaction.complete((liked: true, collected: true));
+      staleRelated.complete([
+        Resource(
+          id: 500,
+          title: '旧账号相关',
+          cover: '',
+          author: '作者',
+          authorId: 2,
+          avatar: '',
+          kind: ResourceKind.article,
+        ),
+      ]);
+      staleDetail.complete(
+        summary.copyWith(like: const LikeState(false, 99), isFavorited: false),
+      );
+      await supersededLoad;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(model.resource.isLiked, isFalse);
+      expect(model.resource.isFavorited, isFalse);
+      expect(model.related, isEmpty);
+    },
+  );
+
+  test(
+    'parallelized detail, reactionStatus, and related complete in roughly one RTT',
+    () async {
+      const rtt = Duration(milliseconds: 120);
+      final session = Session(AccountFixture(), MemoryTokenStore());
+      await session.login('first', 'password');
+      final model = ResourceDetailViewModel(
+        DelayedResourceRepo(rtt),
+        DemoResourceRepository.resources.first,
+        session,
+        profiles: DemoProfileRepository(),
+      );
+      addTearDown(() {
+        model.dispose();
+        session.dispose();
+      });
+
+      final ready = Completer<void>();
+      void checkReady() {
+        if (!ready.isCompleted &&
+            !model.loading &&
+            !model.reactionsPending &&
+            model.related.isNotEmpty) {
+          ready.complete();
+        }
+      }
+
+      model.addListener(checkReady);
+      final watch = Stopwatch()..start();
+      await model.load();
+      checkReady();
+      await ready.future;
+      watch.stop();
+      model.removeListener(checkReady);
+
+      expect(model.resource.isLiked, isTrue);
+      expect(model.resource.isFavorited, isTrue);
+      expect(model.resource.likes, 42);
+      expect(model.related, hasLength(1));
+      expect(watch.elapsedMilliseconds, lessThan(210));
     },
   );
 }
