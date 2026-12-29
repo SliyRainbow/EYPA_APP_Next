@@ -2,28 +2,58 @@ import 'dart:async';
 import '../../core/auth/session_view_model.dart';
 import '../../domain/models/commerce.dart';
 import '../../domain/repositories/commerce_repository.dart';
+import '../../domain/repositories/profile_repository.dart';
+import '../../platform/oauth/oauth_launcher.dart';
 
 enum OrderAction { cancel, payPoints, payBalance, confirm }
 
 class OrderDetailViewModel extends SessionViewModel {
-  OrderDetailViewModel(this.repository, this.orderId, super.session) {
+  OrderDetailViewModel(
+    this.repository,
+    this.orderId,
+    super.session, {
+    this.oauth,
+    this.profiles,
+    this.demo = false,
+  }) {
     if (isLoggedIn) {
       unawaited(load());
     } else {
       onIdentityChanged();
     }
   }
+
   final CommerceRepository repository;
   final int orderId;
+  final OAuthLauncher? oauth;
+  final ProfileRepository? profiles;
+  final bool demo;
+
   ShopOrder? order;
-  bool loading = false, busy = false, invalid = false;
+  List<OnlinePaymentChannel> channels = const [];
+  OnlinePaymentChannel? selectedChannel;
+  bool loading = false,
+      busy = false,
+      syncingPayment = false,
+      awaitingOnlinePayment = false,
+      invalid = false;
   String? error;
+
   @override
   void onIdentityChanged() {
     invalid = true;
     order = null;
-    loading = busy = false;
+    channels = const [];
+    selectedChannel = null;
+    loading = busy = syncingPayment = awaitingOnlinePayment = false;
     error = '登录状态已改变，请返回订单列表';
+  }
+
+  void selectChannel(OnlinePaymentChannel channel) {
+    if (disposed || invalid || selectedChannel == channel) return;
+    if (!channels.contains(channel)) return;
+    selectedChannel = channel;
+    notifyListeners();
   }
 
   Future<void> load() async {
@@ -34,7 +64,17 @@ class OrderDetailViewModel extends SessionViewModel {
     notifyListeners();
     try {
       final result = await repository.orderDetail(orderId);
-      if (token == revision) order = result;
+      if (token != revision) return;
+      order = result;
+      if (!result.canPay) {
+        awaitingOnlinePayment = false;
+      }
+      if (result.canPay && result.isCashPayable && !demo) {
+        await _loadChannels(token);
+      } else {
+        channels = const [];
+        selectedChannel = null;
+      }
     } catch (e) {
       if (token == revision) error = e.toString();
     } finally {
@@ -45,11 +85,30 @@ class OrderDetailViewModel extends SessionViewModel {
     }
   }
 
+  Future<void> _loadChannels(int token) async {
+    try {
+      final available = await repository.paymentChannels();
+      if (token != revision) return;
+      channels = available;
+      if (available.isEmpty) {
+        selectedChannel = null;
+      } else if (selectedChannel == null ||
+          !available.contains(selectedChannel)) {
+        selectedChannel = available.first;
+      }
+    } catch (_) {
+      if (token != revision) return;
+      channels = const [];
+      selectedChannel = null;
+    }
+  }
+
   Future<String?> perform(OrderAction action) async {
     final current = order;
     if (disposed ||
         invalid ||
         busy ||
+        syncingPayment ||
         loading ||
         !isLoggedIn ||
         current == null) {
@@ -77,6 +136,12 @@ class OrderDetailViewModel extends SessionViewModel {
       };
       if (token != revision) return null;
       order = result;
+      if (!result.canPay) {
+        awaitingOnlinePayment = false;
+      }
+      if (action == OrderAction.payPoints || action == OrderAction.payBalance) {
+        unawaited(_refreshProfile(token));
+      }
       return switch (action) {
         OrderAction.cancel => '订单已取消',
         OrderAction.confirm => '已确认收货',
@@ -94,6 +159,121 @@ class OrderDetailViewModel extends SessionViewModel {
         busy = false;
         notifyListeners();
       }
+    }
+  }
+
+  Future<String?> payOnline([OnlinePaymentChannel? channel]) async {
+    final current = order;
+    if (disposed ||
+        invalid ||
+        busy ||
+        syncingPayment ||
+        loading ||
+        !isLoggedIn ||
+        current == null ||
+        !current.canPay ||
+        !current.isCashPayable) {
+      return null;
+    }
+    if (demo) return '离线演示不支持在线支付';
+    final chosen = channel ?? selectedChannel;
+    if (chosen == null) return '请选择在线支付渠道';
+    final launcher = oauth;
+    if (launcher == null) return '当前平台暂不支持打开系统浏览器完成在线支付';
+
+    final token = revision;
+    busy = true;
+    notifyListeners();
+    try {
+      String? returnTarget;
+      try {
+        returnTarget = (await launcher.paymentReturnUri()).toString();
+      } catch (_) {
+        returnTarget = null;
+      }
+      if (token != revision) return null;
+      final initiation = await repository.payOrderOnline(
+        orderId,
+        channel: chosen,
+        returnTarget: returnTarget,
+      );
+      if (token != revision) return null;
+      order = initiation.order;
+      if (!initiation.order.canPay) {
+        awaitingOnlinePayment = false;
+        unawaited(_refreshProfile(token));
+        return '订单支付状态已更新';
+      }
+      final launchUri = OAuthLauncher.parseValidHttpsLaunchUrl(
+        initiation.launchUrl,
+      );
+      if (launchUri == null) {
+        return '在线支付链接无效，请稍后重试';
+      }
+      await launcher.openBrowser(launchUri);
+      if (token != revision) return null;
+      awaitingOnlinePayment = true;
+      return '已在系统浏览器中打开${chosen.label}，完成支付后返回应用将自动同步';
+    } catch (e) {
+      if (token != revision) return null;
+      return '$e';
+    } finally {
+      if (token == revision) {
+        busy = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<String?> syncPayment({bool automatic = false}) async {
+    final current = order;
+    if (disposed ||
+        invalid ||
+        busy ||
+        syncingPayment ||
+        loading ||
+        !isLoggedIn ||
+        current == null ||
+        !current.canPay) {
+      return null;
+    }
+    if (demo) return automatic ? null : '离线演示不支持同步支付状态';
+    final token = revision;
+    syncingPayment = true;
+    notifyListeners();
+    try {
+      final updated = await repository.syncOrderPayment(orderId);
+      if (token != revision) return null;
+      order = updated;
+      if (!updated.canPay) {
+        awaitingOnlinePayment = false;
+        unawaited(_refreshProfile(token));
+        return updated.status == OrderStatus.paid
+            ? '支付成功，订单状态已更新'
+            : '订单状态已更新为${updated.status.label}';
+      }
+      return automatic ? null : '暂未查询到支付完成记录，请稍后再试';
+    } catch (e) {
+      if (token != revision) return null;
+      return automatic ? null : '同步支付状态失败：$e';
+    } finally {
+      if (token == revision) {
+        syncingPayment = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> _refreshProfile(int token) async {
+    final repo = profiles;
+    if (repo == null) return;
+    try {
+      final refreshed = await repo.getMyProfile();
+      if (token == revision) {
+        session.syncProfile(refreshed);
+      }
+    } catch (_) {
+      /* Profile balance refresh is best-effort after settlement. */
     }
   }
 }

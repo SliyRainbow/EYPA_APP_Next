@@ -14,16 +14,27 @@ class PlatformOAuthLauncher implements OAuthLauncher {
 
   final MethodChannel _channel;
   final _callbacks = StreamController<Uri>.broadcast();
+  final _paymentCallbacks = StreamController<Uri>.broadcast();
   bool _initialConsumed = false;
   bool _disposed = false;
 
-  @override
-  Stream<Uri> get callbacks {
+  void _ensureInitialConsumed() {
     if (!_initialConsumed && !_disposed) {
       _initialConsumed = true;
       unawaited(_consumeInitial());
     }
+  }
+
+  @override
+  Stream<Uri> get callbacks {
+    _ensureInitialConsumed();
     return _callbacks.stream;
+  }
+
+  @override
+  Stream<Uri> get paymentCallbacks {
+    _ensureInitialConsumed();
+    return _paymentCallbacks.stream;
   }
 
   Future<void> _consumeInitial() async {
@@ -47,8 +58,12 @@ class PlatformOAuthLauncher implements OAuthLauncher {
   void _deliver(String? raw) {
     if (_disposed || raw == null || raw.isEmpty || raw.length > 4096) return;
     final uri = Uri.tryParse(raw);
-    if (uri == null || !isAllowedCallbackUri(uri)) return;
-    _callbacks.add(uri);
+    if (uri == null) return;
+    if (isAllowedCallbackUri(uri)) {
+      _callbacks.add(uri);
+    } else if (isAllowedPaymentReturnUri(uri)) {
+      _paymentCallbacks.add(uri);
+    }
   }
 
   @override
@@ -69,13 +84,23 @@ class PlatformOAuthLauncher implements OAuthLauncher {
   }
 
   @override
+  Future<Uri> paymentReturnUri() async {
+    final oauthCallback = await callbackUri();
+    final uri = Uri(
+      scheme: oauthCallback.scheme,
+      host: 'payment',
+      path: '/return',
+    );
+    if (!isAllowedPaymentReturnUri(uri, allowQuery: false)) {
+      throw PlatformException(code: 'payment_config', message: '支付回跳地址不可用');
+    }
+    return uri;
+  }
+
+  @override
   Future<void> openBrowser(Uri url) async {
-    if (url.scheme != 'https' ||
-        url.host.isEmpty ||
-        url.userInfo.isNotEmpty ||
-        url.hasFragment ||
-        url.toString().length > 4096) {
-      throw PlatformException(code: 'oauth_url', message: '授权地址无效');
+    if (OAuthLauncher.parseValidHttpsLaunchUrl(url.toString()) == null) {
+      throw PlatformException(code: 'oauth_url', message: '外部页面地址无效');
     }
     await _channel.invokeMethod<void>('openBrowser', {'url': url.toString()});
   }
@@ -86,12 +111,21 @@ class PlatformOAuthLauncher implements OAuthLauncher {
     _disposed = true;
     _channel.setMethodCallHandler(null);
     unawaited(_callbacks.close());
+    unawaited(_paymentCallbacks.close());
   }
 
   static bool isAllowedCallbackUri(Uri uri, {bool allowQuery = true}) =>
       (uri.scheme == 'eypa' || uri.scheme == 'eypa-dev') &&
       uri.host == 'oauth' &&
       uri.path == '/callback' &&
+      uri.userInfo.isEmpty &&
+      !uri.hasFragment &&
+      (allowQuery || !uri.hasQuery);
+
+  static bool isAllowedPaymentReturnUri(Uri uri, {bool allowQuery = true}) =>
+      (uri.scheme == 'eypa' || uri.scheme == 'eypa-dev') &&
+      uri.host == 'payment' &&
+      uri.path == '/return' &&
       uri.userInfo.isEmpty &&
       !uri.hasFragment &&
       (allowQuery || !uri.hasQuery);

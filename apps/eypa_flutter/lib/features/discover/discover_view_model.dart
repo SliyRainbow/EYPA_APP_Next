@@ -78,6 +78,15 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
   int? get category => _request.category;
   String? get taxonomyKey => _request.taxonomyKey;
   HomeFeedMode get homeMode => _request.homeMode;
+  SearchFilter get searchFilter => _request.searchFilter;
+  SearchSort get searchSort => _request.searchFilter.sort;
+  SearchPublishedWithin get publishedWithin =>
+      _request.searchFilter.publishedWithin;
+  List<String> get includeTags => _request.searchFilter.tags;
+  List<String> get excludeTags => _request.searchFilter.excludeTags;
+  bool get hasActiveSearchFilters => _request.searchFilter.hasActiveFilters;
+  bool get hasActiveSearch =>
+      query != null || _request.searchFilter.hasIncludedTags;
   bool get isLoggedIn => session?.isLoggedIn ?? false;
 
   List<TaxonomyTerm> get activeTaxonomyTerms {
@@ -178,6 +187,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     _request.category = null;
     _request.taxonomyKey = null;
     _request.query = null;
+    _request.searchFilter = SearchFilter.empty;
     if (mode == HomeFeedMode.recommended) {
       _request.renewRecommendations();
     }
@@ -194,6 +204,83 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     return super.refresh(discard: true);
   }
 
+  Future<void> setSearchSort(SearchSort sort) {
+    if (_closed || _request.searchFilter.sort == sort) {
+      return Future.value();
+    }
+    _request.searchFilter = _request.searchFilter.copyWith(sort: sort);
+    notifyListeners();
+    if (hasActiveSearch) {
+      return super.refresh(discard: true);
+    }
+    return Future.value();
+  }
+
+  Future<void> setPublishedWithin(SearchPublishedWithin window) {
+    if (_closed || _request.searchFilter.publishedWithin == window) {
+      return Future.value();
+    }
+    _request.searchFilter = _request.searchFilter.copyWith(
+      publishedWithin: window,
+    );
+    notifyListeners();
+    if (hasActiveSearch) {
+      return super.refresh(discard: true);
+    }
+    return Future.value();
+  }
+
+  Future<void> setTagFilters({
+    required List<String> tags,
+    required List<String> excludeTags,
+  }) {
+    if (_closed) return Future.value();
+    final normalizedTags = SearchFilter.normalizeTags(tags);
+    final includedLower = normalizedTags.map((t) => t.toLowerCase()).toSet();
+    final normalizedExcludeTags = SearchFilter.normalizeTags(excludeTags)
+        .where((t) => !includedLower.contains(t.toLowerCase()))
+        .toList(growable: false);
+    final nextFilter = _request.searchFilter.copyWith(
+      tags: normalizedTags,
+      excludeTags: normalizedExcludeTags,
+    );
+    if (nextFilter == _request.searchFilter) {
+      return Future.value();
+    }
+    final hadSearch = hasActiveSearch;
+    _request.searchFilter = nextFilter;
+    notifyListeners();
+    if (hasActiveSearch || hadSearch) {
+      return super.refresh(discard: true);
+    }
+    return Future.value();
+  }
+
+  Future<void> removeIncludeTag(String tag) => setTagFilters(
+    tags: includeTags.where((item) => item != tag).toList(growable: false),
+    excludeTags: excludeTags,
+  );
+
+  Future<void> removeExcludeTag(String tag) => setTagFilters(
+    tags: includeTags,
+    excludeTags: excludeTags
+        .where((item) => item != tag)
+        .toList(growable: false),
+  );
+
+  Future<void> clearSearchFilters() {
+    if (_closed || !_request.searchFilter.hasActiveFilters) {
+      return Future.value();
+    }
+    final hadSearch = hasActiveSearch;
+    _request.searchFilter = SearchFilter.empty;
+    notifyListeners();
+    if (hasActiveSearch || hadSearch) {
+      return super.refresh(discard: true);
+    }
+    return Future.value();
+  }
+
   @override
   Future<void> refresh({
     bool discard = false,
@@ -201,16 +288,22 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     int? category,
     String? taxonomyKey,
     bool searchAllCategories = false,
+    SearchFilter? searchFilter,
+    bool resetSearchFilters = false,
   }) {
     if (_closed) return Future.value();
     final normalized = query?.trim();
     final nextQuery = normalized == null || normalized.isEmpty
         ? null
         : normalized;
+    final nextFilter = resetSearchFilters
+        ? SearchFilter.empty
+        : (searchFilter ?? _request.searchFilter);
+    final inSearch = nextQuery != null || nextFilter.hasIncludedTags;
     final nextCategory = searchAllCategories
         ? null
-        : (category ?? (nextQuery == null ? null : ResourceKind.video.index));
-    final nextTaxonomy = nextQuery != null || nextCategory == null
+        : (category ?? (!inSearch ? null : ResourceKind.video.index));
+    final nextTaxonomy = inSearch || nextCategory == null
         ? null
         : (taxonomyKey ??
               (nextCategory == _request.category
@@ -220,15 +313,17 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
         nextQuery != _request.query ||
         nextCategory != _request.category ||
         nextTaxonomy != _request.taxonomyKey ||
-        searchAllCategories != _request.searchAllCategories;
+        searchAllCategories != _request.searchAllCategories ||
+        nextFilter != _request.searchFilter;
     _request.query = nextQuery;
     _request.category = nextCategory;
     _request.taxonomyKey = nextTaxonomy;
     _request.searchAllCategories = searchAllCategories;
-    if (nextCategory != null && nextQuery == null) {
+    _request.searchFilter = nextFilter;
+    if (nextCategory != null && !inSearch) {
       unawaited(ensureTaxonomyLoaded());
     }
-    if (nextQuery == null &&
+    if (!inSearch &&
         nextCategory == null &&
         _request.homeMode == HomeFeedMode.recommended) {
       _request.renewRecommendations();
@@ -265,6 +360,7 @@ class _DiscoverQuery {
   int? category;
   String? taxonomyKey;
   bool searchAllCategories = false;
+  SearchFilter searchFilter = SearchFilter.empty;
   HomeFeedMode homeMode = HomeFeedMode.recommended;
 
   void renewRecommendations() {
@@ -274,7 +370,23 @@ class _DiscoverQuery {
   }
 
   Future<PageSlice<Resource>> fetch(int page) {
-    if (query == null && category == null) {
+    final hasKeyword = query != null && query!.isNotEmpty;
+    final hasIncludedTags = searchFilter.hasIncludedTags;
+    if (hasKeyword || hasIncludedTags) {
+      if (!searchFilter.hasActiveFilters && hasKeyword) {
+        return repository.page(page, query: query, category: category);
+      }
+      return repository.searchAll(
+        page,
+        query: query ?? '',
+        category: category,
+        sort: searchFilter.sort,
+        publishedWithin: searchFilter.publishedWithin,
+        tags: searchFilter.tags,
+        excludeTags: searchFilter.excludeTags,
+      );
+    }
+    if (category == null) {
       return switch (homeMode) {
         HomeFeedMode.recommended => repository.recommendations(
           page,
@@ -284,10 +396,7 @@ class _DiscoverQuery {
         HomeFeedMode.following => repository.followingFeed(page),
       };
     }
-    if (query == null &&
-        category != null &&
-        taxonomyKey != null &&
-        taxonomyKey!.isNotEmpty) {
+    if (taxonomyKey != null && taxonomyKey!.isNotEmpty) {
       return repository.categoryFeed(
         page,
         category: category!,

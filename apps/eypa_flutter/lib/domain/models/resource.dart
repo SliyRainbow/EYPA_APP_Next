@@ -243,6 +243,7 @@ class Resource {
 
   Resource copyWith({
     bool? isFavorited,
+    int? favorites,
     LikeState? like,
     String? recommendReason,
   }) => Resource(
@@ -274,7 +275,7 @@ class Resource {
     excerpt: excerpt,
     date: date,
     views: views,
-    favorites: favorites,
+    favorites: favorites ?? this.favorites,
     comments: comments,
     isFavorited: isFavorited ?? this.isFavorited,
     isLiked: like?.isLiked ?? isLiked,

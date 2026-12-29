@@ -571,3 +571,61 @@ class ShopOrder {
   bool get isCashPayable =>
       lines.isNotEmpty && lines.every((l) => l.unitPriceAmount != null);
 }
+
+enum OnlinePaymentChannel {
+  alipay('支付宝'),
+  wechat('微信支付');
+
+  const OnlinePaymentChannel(this.label);
+  final String label;
+}
+
+class CashOrderPayment {
+  const CashOrderPayment({required this.order, this.launchUrl});
+
+  final ShopOrder order;
+  final String? launchUrl;
+}
+
+enum WalletRechargeStatus {
+  pending('待支付'),
+  paid('已到账'),
+  refunded('已退款'),
+  closed('已关闭'),
+  unknown('未知状态');
+
+  const WalletRechargeStatus(this.label);
+  final String label;
+
+  bool get isPaid => this == WalletRechargeStatus.paid;
+  bool get isTerminal =>
+      this == WalletRechargeStatus.paid ||
+      this == WalletRechargeStatus.refunded ||
+      this == WalletRechargeStatus.closed;
+}
+
+class WalletRechargeInitiation {
+  const WalletRechargeInitiation({
+    required this.payNo,
+    required this.amount,
+    this.launchUrl,
+  });
+
+  final String payNo;
+  final String amount;
+  final String? launchUrl;
+}
+
+class WalletRechargeResult {
+  const WalletRechargeResult({
+    required this.payNo,
+    required this.status,
+    required this.amount,
+    this.paidAt = '',
+  });
+
+  final String payNo;
+  final WalletRechargeStatus status;
+  final String amount;
+  final String paidAt;
+}

@@ -1,29 +1,46 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../core/utils/color_utils.dart';
+import '../../domain/models/danmaku_settings.dart';
 import '../../domain/models/resource.dart';
 import '../../platform/playback/playback_adapter.dart';
 
 /// Position-driven video danmaku overlay with zero background timers so paused
 /// playback and widget tests settle deterministically.
 class DanmakuOverlay extends StatelessWidget {
-  const DanmakuOverlay({super.key, required this.player, required this.items});
+  const DanmakuOverlay({
+    super.key,
+    required this.player,
+    required this.items,
+    this.settings = const DanmakuSettings.defaults(),
+  });
 
   final PlaybackAdapter player;
   final List<VideoDanmakuItem> items;
-
-  static const double _scrollDurationSec = 6.5;
-  static const double _pinnedDurationSec = 4.0;
-  static const int _laneCount = 4;
+  final DanmakuSettings settings;
 
   @override
   Widget build(BuildContext context) {
     if (items.isEmpty) return const SizedBox.shrink();
+    final filter = settings.compileFilter();
+    final scrollDurationSec = settings.scrollDurationSec;
+    const pinnedDurationSec = DanmakuSettings.pinnedDurationSec;
+    final maxWindowSec = math.max(scrollDurationSec, pinnedDurationSec);
+    final lineHeight = settings.fontSize * 1.65;
+
     return IgnorePointer(
       child: LayoutBuilder(
         builder: (context, constraints) {
           final width = constraints.maxWidth;
           final height = constraints.maxHeight;
           if (width <= 0 || height <= 0) return const SizedBox.shrink();
+          final usableHeight = math.max(
+            lineHeight,
+            (height - 10.0) * settings.displayArea,
+          );
+          final laneCount = math.max(1, (usableHeight / lineHeight).floor());
+          final maxPinnedSlots = math.min(3, laneCount);
+
           return ListenableBuilder(
             listenable: player,
             builder: (context, _) {
@@ -34,11 +51,7 @@ class DanmakuOverlay extends StatelessWidget {
               var bottomSlot = 0;
 
               var start = 0, end = items.length;
-              final oldest =
-                  nowSec -
-                  (_scrollDurationSec > _pinnedDurationSec
-                      ? _scrollDurationSec
-                      : _pinnedDurationSec);
+              final oldest = nowSec - maxWindowSec;
               while (start < end) {
                 final mid = (start + end) >>> 1;
                 if (items[mid].timeSeconds < oldest) {
@@ -54,11 +67,12 @@ class DanmakuOverlay extends StatelessWidget {
                   if (item.timeSeconds > nowSec + 1.0) break;
                   continue;
                 }
+                if (!filter.shouldDisplay(item)) continue;
                 if (item.mode == 1 || item.mode == 2) {
-                  if (elapsed > _pinnedDurationSec) continue;
+                  if (elapsed > pinnedDurationSec) continue;
                   final slot = item.mode == 1 ? topSlot++ : bottomSlot++;
-                  if (slot >= 3) continue;
-                  final offsetY = 10.0 + slot * 24.0;
+                  if (slot >= maxPinnedSlots) continue;
+                  final offsetY = 10.0 + slot * lineHeight;
                   children.add(
                     Positioned(
                       left: 16,
@@ -69,16 +83,20 @@ class DanmakuOverlay extends StatelessWidget {
                     ),
                   );
                 } else {
-                  if (elapsed > _scrollDurationSec) continue;
-                  final progress = (elapsed / _scrollDurationSec).clamp(
+                  if (elapsed > scrollDurationSec) continue;
+                  final progress = (elapsed / scrollDurationSec).clamp(
                     0.0,
                     1.0,
                   );
-                  final lane = (i + scrollIndex++) % _laneCount;
-                  final estTextWidth = item.text.length * 14.0 + 24.0;
+                  final lane = (i + scrollIndex++) % laneCount;
+                  final estTextWidth =
+                      item.text.length * settings.fontSize + 24.0;
                   final x = width - (width + estTextWidth) * progress;
-                  final y = 10.0 + lane * 24.0;
-                  if (y + 22 > height) continue;
+                  final y = 10.0 + lane * lineHeight;
+                  if (lane > 0 &&
+                      y + lineHeight > math.min(height, usableHeight + 10.0)) {
+                    continue;
+                  }
                   children.add(
                     Positioned(left: x, top: y, child: _danmakuText(item)),
                   );
@@ -95,25 +113,33 @@ class DanmakuOverlay extends StatelessWidget {
     );
   }
 
-  Widget _danmakuText(VideoDanmakuItem item) => Text(
-    item.text,
-    maxLines: 1,
-    softWrap: false,
-    overflow: TextOverflow.visible,
-    style: TextStyle(
-      fontSize: 13.5,
-      fontWeight: FontWeight.w600,
-      color: parseHexColor(item.colorHex),
-      shadows: const [
-        Shadow(color: Colors.black87, blurRadius: 3, offset: Offset(0.8, 0.8)),
-        Shadow(
-          color: Colors.black87,
-          blurRadius: 2,
-          offset: Offset(-0.6, -0.6),
-        ),
-      ],
-    ),
-  );
+  Widget _danmakuText(VideoDanmakuItem item) {
+    final alpha = settings.opacity;
+    final shadowColor = Colors.black.withValues(alpha: 0.87 * alpha);
+    return Text(
+      item.text,
+      maxLines: 1,
+      softWrap: false,
+      overflow: TextOverflow.visible,
+      style: TextStyle(
+        fontSize: settings.fontSize,
+        fontWeight: FontWeight.w600,
+        color: parseHexColor(item.colorHex).withValues(alpha: alpha),
+        shadows: [
+          Shadow(
+            color: shadowColor,
+            blurRadius: 3,
+            offset: const Offset(0.8, 0.8),
+          ),
+          Shadow(
+            color: shadowColor,
+            blurRadius: 2,
+            offset: const Offset(-0.6, -0.6),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 Future<void> showDanmakuComposerSheet(

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../domain/models/danmaku_settings.dart';
 import '../../domain/models/resource.dart';
 import '../../platform/playback/playback_adapter.dart';
 import 'danmaku_control_pill.dart';
@@ -15,6 +16,19 @@ enum VideoFitMode {
   final String label;
 }
 
+@immutable
+class _AutoplayNotice {
+  const _AutoplayNotice({
+    required this.nextIndex,
+    required this.nextTitle,
+    required this.remainingSeconds,
+  });
+
+  final int nextIndex;
+  final String nextTitle;
+  final int remainingSeconds;
+}
+
 class _LivePlayerProps {
   const _LivePlayerProps({
     required this.source,
@@ -23,10 +37,14 @@ class _LivePlayerProps {
     required this.activeEpisodeIndex,
     required this.danmakuItems,
     required this.danmakuEnabled,
+    required this.danmakuSettings,
+    required this.autoPlayNext,
     required this.watchingCount,
     required this.onSelectEpisode,
+    required this.onToggleAutoPlayNext,
     required this.onToggleDanmaku,
     required this.onComposeDanmaku,
+    required this.onOpenDanmakuSettings,
     required this.onReport,
   });
 
@@ -36,10 +54,14 @@ class _LivePlayerProps {
   final int activeEpisodeIndex;
   final List<VideoDanmakuItem> danmakuItems;
   final bool danmakuEnabled;
+  final DanmakuSettings danmakuSettings;
+  final bool autoPlayNext;
   final int watchingCount;
   final ValueChanged<int>? onSelectEpisode;
+  final ValueChanged<bool>? onToggleAutoPlayNext;
   final VoidCallback? onToggleDanmaku;
   final VoidCallback? onComposeDanmaku;
+  final VoidCallback? onOpenDanmakuSettings;
   final VoidCallback? onReport;
 }
 
@@ -54,10 +76,20 @@ class PlayerPanel extends StatefulWidget {
     this.episodes = const [],
     this.activeEpisodeIndex = 0,
     this.onSelectEpisode,
+    this.autoPlayNext = false,
+    this.onToggleAutoPlayNext,
+    this.autoplayCountdown = const Duration(seconds: 3),
     this.danmakuItems = const [],
     this.danmakuEnabled = true,
+    this.danmakuSettings = const DanmakuSettings.defaults(),
     this.onToggleDanmaku,
     this.onComposeDanmaku,
+    this.onOpenDanmakuSettings,
+    this.resumeKey,
+    this.resolveResumePosition,
+    this.onSaveResumePosition,
+    this.onClearResumePosition,
+    this.resumeSaveInterval = const Duration(seconds: 5),
     this.watchingCount = 0,
     this.showTopBar = false,
     this.onReport,
@@ -71,10 +103,21 @@ class PlayerPanel extends StatefulWidget {
   final List<Episode> episodes;
   final int activeEpisodeIndex;
   final ValueChanged<int>? onSelectEpisode;
+  final bool autoPlayNext;
+  final ValueChanged<bool>? onToggleAutoPlayNext;
+  final Duration autoplayCountdown;
   final List<VideoDanmakuItem> danmakuItems;
   final bool danmakuEnabled;
+  final DanmakuSettings danmakuSettings;
   final VoidCallback? onToggleDanmaku;
   final VoidCallback? onComposeDanmaku;
+  final VoidCallback? onOpenDanmakuSettings;
+  final String? resumeKey;
+  final Duration? Function(Duration duration)? resolveResumePosition;
+  final void Function(Duration position, Duration duration)?
+  onSaveResumePosition;
+  final VoidCallback? onClearResumePosition;
+  final Duration resumeSaveInterval;
   final int watchingCount;
   final bool showTopBar;
   final VoidCallback? onReport;
@@ -84,13 +127,27 @@ class PlayerPanel extends StatefulWidget {
 }
 
 class _PlayerPanelState extends State<PlayerPanel> {
+  static const Duration _resumeEdgeThreshold = Duration(seconds: 5);
+
   late final ValueNotifier<_LivePlayerProps> _liveProps = ValueNotifier(
     _snapshotFromWidget(),
   );
   final ValueNotifier<VideoFitMode> _fitMode = ValueNotifier(
     VideoFitMode.contain,
   );
+  final ValueNotifier<Duration?> _resumeNotice = ValueNotifier<Duration?>(null);
+  final ValueNotifier<_AutoplayNotice?> _autoplayNotice =
+      ValueNotifier<_AutoplayNotice?>(null);
+
   bool _fullscreenActive = false;
+  int _openRevision = 0;
+  bool _resumeApplied = false;
+  bool _autoplayDismissed = false;
+  bool _wasPlaying = false;
+  DateTime? _lastResumeSaveAt;
+  int _lastSavedPositionSec = -1;
+  Timer? _resumeNoticeTimer;
+  Timer? _autoplayTimer;
 
   _LivePlayerProps _snapshotFromWidget() => _LivePlayerProps(
     source: widget.source,
@@ -99,35 +156,277 @@ class _PlayerPanelState extends State<PlayerPanel> {
     activeEpisodeIndex: widget.activeEpisodeIndex,
     danmakuItems: widget.danmakuItems,
     danmakuEnabled: widget.danmakuEnabled,
+    danmakuSettings: widget.danmakuSettings,
+    autoPlayNext: widget.autoPlayNext,
     watchingCount: widget.watchingCount,
     onSelectEpisode: widget.onSelectEpisode,
+    onToggleAutoPlayNext: widget.onToggleAutoPlayNext,
     onToggleDanmaku: widget.onToggleDanmaku,
     onComposeDanmaku: widget.onComposeDanmaku,
+    onOpenDanmakuSettings: widget.onOpenDanmakuSettings,
     onReport: widget.onReport,
   );
 
   @override
   void initState() {
     super.initState();
+    widget.player.addListener(_onPlayerTick);
+    _wasPlaying = widget.player.playing;
     if (widget.source.isNotEmpty) {
-      unawaited(widget.player.open(widget.source));
+      _openCurrentSource();
     }
   }
 
   @override
   void didUpdateWidget(PlayerPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.player != widget.player) {
+      oldWidget.player.removeListener(_onPlayerTick);
+      widget.player.addListener(_onPlayerTick);
+      _wasPlaying = widget.player.playing;
+    }
     _liveProps.value = _snapshotFromWidget();
-    if (oldWidget.source != widget.source && widget.source.isNotEmpty) {
-      unawaited(widget.player.open(widget.source));
+    if (oldWidget.autoPlayNext && !widget.autoPlayNext) {
+      _cancelAutoplay(dismiss: false);
+    }
+    final episodeChanged =
+        oldWidget.source != widget.source ||
+        oldWidget.resumeKey != widget.resumeKey;
+    if (episodeChanged) {
+      _flushResumeFor(oldWidget.onSaveResumePosition, oldWidget.player);
+      if (widget.source.isNotEmpty) {
+        _openCurrentSource();
+      } else {
+        _resetEpisodeSession();
+      }
     }
   }
 
   @override
   void dispose() {
+    _flushResumeFor(widget.onSaveResumePosition, widget.player);
+    _resumeNoticeTimer?.cancel();
+    _autoplayTimer?.cancel();
+    widget.player.removeListener(_onPlayerTick);
     _liveProps.dispose();
     _fitMode.dispose();
+    _resumeNotice.dispose();
+    _autoplayNotice.dispose();
     super.dispose();
+  }
+
+  void _resetEpisodeSession() {
+    _openRevision++;
+    _resumeApplied = false;
+    _autoplayDismissed = false;
+    _lastResumeSaveAt = null;
+    _lastSavedPositionSec = -1;
+    _resumeNoticeTimer?.cancel();
+    _resumeNoticeTimer = null;
+    _resumeNotice.value = null;
+    _autoplayTimer?.cancel();
+    _autoplayTimer = null;
+    _autoplayNotice.value = null;
+  }
+
+  void _openCurrentSource() {
+    _resetEpisodeSession();
+    final rev = _openRevision;
+    unawaited(
+      widget.player.open(widget.source).then((_) {
+        _maybeRestoreResume(rev);
+      }),
+    );
+  }
+
+  void _maybeRestoreResume(int rev) {
+    if (!mounted || rev != _openRevision || _resumeApplied) return;
+    final player = widget.player;
+    if (!player.initialized ||
+        player.error != null ||
+        player.duration <= Duration.zero) {
+      return;
+    }
+    _resumeApplied = true;
+    final resolver = widget.resolveResumePosition;
+    if (resolver == null) return;
+    final target = resolver(player.duration);
+    if (target == null) return;
+    if (target < _resumeEdgeThreshold ||
+        player.duration <= _resumeEdgeThreshold * 2 ||
+        target >= player.duration - _resumeEdgeThreshold) {
+      return;
+    }
+    unawaited(player.seek(target));
+    _resumeNoticeTimer?.cancel();
+    _resumeNotice.value = target;
+    _resumeNoticeTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) _resumeNotice.value = null;
+    });
+  }
+
+  void _restartFromBeginning() {
+    _resumeNoticeTimer?.cancel();
+    _resumeNoticeTimer = null;
+    _resumeNotice.value = null;
+    widget.onClearResumePosition?.call();
+    _lastSavedPositionSec = 0;
+    _lastResumeSaveAt = DateTime.now();
+    unawaited(widget.player.seek(Duration.zero));
+  }
+
+  void _flushResumeFor(
+    void Function(Duration position, Duration duration)? saver,
+    PlaybackAdapter player,
+  ) {
+    if (saver == null ||
+        !player.initialized ||
+        player.error != null ||
+        player.duration <= Duration.zero) {
+      return;
+    }
+    saver(player.position, player.duration);
+  }
+
+  void _saveResumeProgress({bool force = false}) {
+    final saver = widget.onSaveResumePosition;
+    final player = widget.player;
+    if (saver == null ||
+        !player.initialized ||
+        player.error != null ||
+        player.duration <= Duration.zero) {
+      return;
+    }
+    final pos = player.position;
+    final dur = player.duration;
+    final withinEnd =
+        dur > _resumeEdgeThreshold * 2 && pos >= dur - _resumeEdgeThreshold;
+    final now = DateTime.now();
+    if (!force && !withinEnd) {
+      if (_lastResumeSaveAt != null &&
+          now.difference(_lastResumeSaveAt!) < widget.resumeSaveInterval) {
+        return;
+      }
+      if (pos.inSeconds == _lastSavedPositionSec) return;
+    }
+    _lastResumeSaveAt = now;
+    _lastSavedPositionSec = pos.inSeconds;
+    saver(pos, dur);
+  }
+
+  void _onPlayerTick() {
+    if (!mounted) return;
+    final player = widget.player;
+    if (!_resumeApplied &&
+        player.initialized &&
+        player.error == null &&
+        player.duration > Duration.zero) {
+      _maybeRestoreResume(_openRevision);
+    }
+
+    final justPaused = _wasPlaying && !player.playing;
+    _wasPlaying = player.playing;
+    if (justPaused) {
+      _saveResumeProgress(force: true);
+    } else if (player.playing ||
+        (player.duration > Duration.zero &&
+            player.position >= player.duration - _resumeEdgeThreshold)) {
+      _saveResumeProgress();
+    }
+
+    _checkAutoplayCompletion();
+  }
+
+  void _checkAutoplayCompletion() {
+    final player = widget.player;
+    final dur = player.duration;
+    final pos = player.position;
+    final hasNext =
+        !widget.audioOnly &&
+        widget.onSelectEpisode != null &&
+        widget.episodes.length > 1 &&
+        widget.activeEpisodeIndex + 1 < widget.episodes.length;
+
+    final atEnd =
+        player.initialized &&
+        player.error == null &&
+        !player.looping &&
+        dur >= const Duration(seconds: 1) &&
+        pos >= dur - const Duration(milliseconds: 350) &&
+        (!player.playing || pos >= dur);
+
+    if (!atEnd) {
+      if (dur > const Duration(seconds: 2) &&
+          pos < dur - const Duration(seconds: 2)) {
+        _autoplayDismissed = false;
+      }
+      if (_autoplayNotice.value != null) {
+        _cancelAutoplay(dismiss: false);
+      }
+      return;
+    }
+
+    if (!widget.autoPlayNext ||
+        !hasNext ||
+        _autoplayDismissed ||
+        _autoplayNotice.value != null) {
+      return;
+    }
+
+    _startAutoplayCountdown();
+  }
+
+  void _startAutoplayCountdown() {
+    final nextIndex = widget.activeEpisodeIndex + 1;
+    if (nextIndex >= widget.episodes.length) return;
+    final nextTitle = widget.episodes[nextIndex].title;
+    var remaining = widget.autoplayCountdown.inSeconds;
+    if (remaining <= 0) {
+      _advanceToNextEpisode(nextIndex);
+      return;
+    }
+    _autoplayTimer?.cancel();
+    _autoplayNotice.value = _AutoplayNotice(
+      nextIndex: nextIndex,
+      nextTitle: nextTitle,
+      remainingSeconds: remaining,
+    );
+    _autoplayTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      remaining--;
+      if (remaining <= 0) {
+        timer.cancel();
+        _autoplayTimer = null;
+        _autoplayNotice.value = null;
+        _advanceToNextEpisode(nextIndex);
+      } else {
+        _autoplayNotice.value = _AutoplayNotice(
+          nextIndex: nextIndex,
+          nextTitle: nextTitle,
+          remainingSeconds: remaining,
+        );
+      }
+    });
+  }
+
+  void _cancelAutoplay({bool dismiss = true}) {
+    _autoplayTimer?.cancel();
+    _autoplayTimer = null;
+    if (dismiss) _autoplayDismissed = true;
+    if (_autoplayNotice.value != null) {
+      _autoplayNotice.value = null;
+    }
+  }
+
+  void _advanceToNextEpisode(int nextIndex) {
+    _autoplayTimer?.cancel();
+    _autoplayTimer = null;
+    _autoplayNotice.value = null;
+    _autoplayDismissed = true;
+    widget.onSelectEpisode?.call(nextIndex);
   }
 
   void _applySystemFullscreen(bool fullscreen, {bool landscape = true}) {
@@ -181,6 +480,11 @@ class _PlayerPanelState extends State<PlayerPanel> {
               player: widget.player,
               liveProps: _liveProps,
               fitMode: _fitMode,
+              resumeNotice: _resumeNotice,
+              autoplayNotice: _autoplayNotice,
+              onRestartFromBeginning: _restartFromBeginning,
+              onCancelAutoplay: _cancelAutoplay,
+              onPlayNextNow: _advanceToNextEpisode,
               poster: widget.poster,
             ),
           ),
@@ -217,6 +521,11 @@ class _PlayerPanelState extends State<PlayerPanel> {
         player: widget.player,
         liveProps: _liveProps,
         fitMode: _fitMode,
+        resumeNotice: _resumeNotice,
+        autoplayNotice: _autoplayNotice,
+        onRestartFromBeginning: _restartFromBeginning,
+        onCancelAutoplay: _cancelAutoplay,
+        onPlayNextNow: _advanceToNextEpisode,
         audioOnly: widget.audioOnly,
         poster: widget.poster,
         showTopBar: widget.showTopBar,
@@ -232,12 +541,22 @@ class _FullscreenVideoScreen extends StatelessWidget {
     required this.player,
     required this.liveProps,
     required this.fitMode,
+    required this.resumeNotice,
+    required this.autoplayNotice,
+    required this.onRestartFromBeginning,
+    required this.onCancelAutoplay,
+    required this.onPlayNextNow,
     this.poster,
   });
 
   final PlaybackAdapter player;
   final ValueNotifier<_LivePlayerProps> liveProps;
   final ValueNotifier<VideoFitMode> fitMode;
+  final ValueNotifier<Duration?> resumeNotice;
+  final ValueNotifier<_AutoplayNotice?> autoplayNotice;
+  final VoidCallback onRestartFromBeginning;
+  final VoidCallback onCancelAutoplay;
+  final ValueChanged<int> onPlayNextNow;
   final Widget? poster;
 
   @override
@@ -248,6 +567,11 @@ class _FullscreenVideoScreen extends StatelessWidget {
       player: player,
       liveProps: liveProps,
       fitMode: fitMode,
+      resumeNotice: resumeNotice,
+      autoplayNotice: autoplayNotice,
+      onRestartFromBeginning: onRestartFromBeginning,
+      onCancelAutoplay: onCancelAutoplay,
+      onPlayNextNow: onPlayNextNow,
       audioOnly: false,
       poster: poster,
       showTopBar: true,
@@ -326,6 +650,11 @@ class _VideoStageCore extends StatefulWidget {
     required this.player,
     required this.liveProps,
     required this.fitMode,
+    required this.resumeNotice,
+    required this.autoplayNotice,
+    required this.onRestartFromBeginning,
+    required this.onCancelAutoplay,
+    required this.onPlayNextNow,
     required this.audioOnly,
     required this.showTopBar,
     required this.isFullscreen,
@@ -336,6 +665,11 @@ class _VideoStageCore extends StatefulWidget {
   final PlaybackAdapter player;
   final ValueNotifier<_LivePlayerProps> liveProps;
   final ValueNotifier<VideoFitMode> fitMode;
+  final ValueNotifier<Duration?> resumeNotice;
+  final ValueNotifier<_AutoplayNotice?> autoplayNotice;
+  final VoidCallback onRestartFromBeginning;
+  final VoidCallback onCancelAutoplay;
+  final ValueChanged<int> onPlayNextNow;
   final bool audioOnly;
   final Widget? poster;
   final bool showTopBar;
@@ -1157,6 +1491,9 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                                   toggleKey: const ValueKey(
                                     'fullscreen-danmaku-toggle',
                                   ),
+                                  settingsKey: const ValueKey(
+                                    'fullscreen-danmaku-settings',
+                                  ),
                                   enabled: props.danmakuEnabled,
                                   onToggle: props.onToggleDanmaku == null
                                       ? null
@@ -1169,6 +1506,13 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                                       : () {
                                           _hideControls?.cancel();
                                           props.onComposeDanmaku?.call();
+                                        },
+                                  onSettings:
+                                      props.onOpenDanmakuSettings == null
+                                      ? null
+                                      : () {
+                                          _hideControls?.cancel();
+                                          props.onOpenDanmakuSettings?.call();
                                         },
                                   placeholder: '发个弹幕见证当下…',
                                   toggleLeading: true,
@@ -1297,25 +1641,58 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                 if (rawIndex == 0) {
                   return Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          '选择分集',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                          ),
+                        Row(
+                          children: [
+                            const Text(
+                              '选择分集',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const Spacer(),
+                            Text(
+                              '${props.activeEpisodeIndex + 1}/${props.episodes.length}',
+                              style: const TextStyle(
+                                color: Colors.white60,
+                                fontSize: 12,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                          ],
                         ),
-                        const Spacer(),
-                        Text(
-                          '${props.activeEpisodeIndex + 1}/${props.episodes.length}',
-                          style: const TextStyle(
-                            color: Colors.white60,
-                            fontSize: 12,
-                            fontFeatures: [FontFeature.tabularFigures()],
+                        if (props.onToggleAutoPlayNext != null) ...[
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              const Text(
+                                '自动连播',
+                                style: TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                              const Spacer(),
+                              Transform.scale(
+                                scale: 0.78,
+                                alignment: Alignment.centerRight,
+                                child: Switch.adaptive(
+                                  key: const ValueKey(
+                                    'fullscreen-episode-autoplay-switch',
+                                  ),
+                                  value: props.autoPlayNext,
+                                  onChanged: props.onToggleAutoPlayNext,
+                                  materialTapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
+                        ],
                       ],
                     ),
                   );
@@ -1466,6 +1843,7 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                   child: DanmakuOverlay(
                     player: player,
                     items: props.danmakuItems,
+                    settings: props.danmakuSettings,
                   ),
                 ),
               ),
@@ -1680,6 +2058,140 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                   ),
                 ),
               ),
+            // Resume position toast with one-tap restart option
+            Positioned(
+              left: 12,
+              bottom: widget.isFullscreen ? 94 : 52,
+              child: ValueListenableBuilder<Duration?>(
+                valueListenable: widget.resumeNotice,
+                builder: (context, resumedAt, _) {
+                  if (resumedAt == null) return const SizedBox.shrink();
+                  return Material(
+                    key: const ValueKey('playback-resume-toast'),
+                    color: const Color(0xD9141218),
+                    borderRadius: BorderRadius.circular(999),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 5, 6, 5),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '已续播至 ${_time(resumedAt)}',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          InkWell(
+                            key: const ValueKey('playback-resume-restart'),
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: widget.onRestartFromBeginning,
+                            child: const Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              child: Text(
+                                '从头播放',
+                                style: TextStyle(
+                                  color: Color(0xFFD0BCFF),
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            // Cancelable autoplay next episode transition banner
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: widget.isFullscreen ? 96 : 54,
+              child: ValueListenableBuilder<_AutoplayNotice?>(
+                valueListenable: widget.autoplayNotice,
+                builder: (context, notice, _) {
+                  if (notice == null) return const SizedBox.shrink();
+                  return Align(
+                    alignment: Alignment.centerLeft,
+                    child: Material(
+                      key: const ValueKey('autoplay-next-banner'),
+                      color: const Color(0xE6141218),
+                      borderRadius: BorderRadius.circular(12),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                '${notice.remainingSeconds}s 后播放下一集：${notice.nextTitle}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            InkWell(
+                              key: const ValueKey('autoplay-next-now'),
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () =>
+                                  widget.onPlayNextNow(notice.nextIndex),
+                              child: const Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
+                                child: Text(
+                                  '立即播放',
+                                  style: TextStyle(
+                                    color: Color(0xFFD0BCFF),
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            InkWell(
+                              key: const ValueKey('autoplay-next-cancel'),
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: widget.onCancelAutoplay,
+                              child: const Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
+                                child: Text(
+                                  '取消',
+                                  style: TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
             if (widget.isFullscreen)
               _buildFullscreenSideDrawer(props, snapshot),
           ],

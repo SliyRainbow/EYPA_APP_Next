@@ -47,7 +47,9 @@ class NextAccountRepository
   }
 
   @override
-  Future<AuthenticatedUser> authorize() async {
+  Future<AuthenticatedUser> authorize({
+    AuthMode authMode = AuthMode.login,
+  }) async {
     if (clientId.trim().isEmpty) {
       throw const ApiException('客户端未配置 OAuth Client ID');
     }
@@ -67,18 +69,25 @@ class NextAccountRepository
     });
 
     try {
+      final queryParameters = <String, String>{
+        'response_type': 'code',
+        'client_id': clientId,
+        'redirect_uri': redirectUri.toString(),
+        'code_challenge': pkce.challenge,
+        'code_challenge_method': 'S256',
+        'state': pkce.state,
+      };
+      final modeParam = switch (authMode) {
+        AuthMode.login => null,
+        AuthMode.register => 'register',
+        AuthMode.forgotPassword => 'forgot-password',
+      };
+      if (modeParam != null) {
+        queryParameters['auth_mode'] = modeParam;
+      }
       final authorizeUri = api.baseUri
           .resolve('/oauth/authorize')
-          .replace(
-            queryParameters: {
-              'response_type': 'code',
-              'client_id': clientId,
-              'redirect_uri': redirectUri.toString(),
-              'code_challenge': pkce.challenge,
-              'code_challenge_method': 'S256',
-              'state': pkce.state,
-            },
-          );
+          .replace(queryParameters: queryParameters);
       await oauth.openBrowser(authorizeUri);
       final callback = await pending.callback.future.timeout(
         authorizationTimeout,
