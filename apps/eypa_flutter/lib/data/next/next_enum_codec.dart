@@ -163,3 +163,21 @@ ProfileVisibilityLevel decodeProfileVisibilityLevel(String raw) =>
       'PRIVATE' => ProfileVisibilityLevel.privateProfile,
       _ => ProfileVisibilityLevel.publicProfile,
     };
+
+extension NextSearchSort on SearchSort {
+  String get wireValue => switch (this) {
+    SearchSort.relevance => 'RELEVANCE',
+    SearchSort.newest => 'NEWEST',
+    SearchSort.popular => 'POPULAR',
+  };
+}
+
+extension NextSearchPublishedWithin on SearchPublishedWithin {
+  String get wireValue => switch (this) {
+    SearchPublishedWithin.all => 'ALL',
+    SearchPublishedWithin.day => 'DAY',
+    SearchPublishedWithin.week => 'WEEK',
+    SearchPublishedWithin.month => 'MONTH',
+    SearchPublishedWithin.year => 'YEAR',
+  };
+}

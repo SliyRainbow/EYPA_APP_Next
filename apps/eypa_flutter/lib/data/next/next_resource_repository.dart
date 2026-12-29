@@ -251,9 +251,15 @@ class NextResourceRepository
     required String query,
     int? category,
     String? tag,
+    SearchSort? sort,
+    SearchPublishedWithin? publishedWithin,
+    List<String> tags = const [],
+    List<String> excludeTags = const [],
   }) async {
     final type = category == null ? 'ALL' : nextContentTypes[category];
     final trimmedTag = tag?.trim() ?? '';
+    final normalizedTags = SearchFilter.normalizeTags(tags);
+    final normalizedExcludeTags = SearchFilter.normalizeTags(excludeTags);
     return numberedPage(
       await client.request(
         'GET',
@@ -264,6 +270,12 @@ class NextResourceRepository
           'page': '$page',
           'size': '20',
           if (trimmedTag.isNotEmpty) 'tag': trimmedTag,
+          if (sort != null) 'sort': sort.wireValue,
+          if (publishedWithin != null)
+            'publishedWithin': publishedWithin.wireValue,
+          if (normalizedTags.isNotEmpty) 'tags': normalizedTags.join(','),
+          if (normalizedExcludeTags.isNotEmpty)
+            'excludeTags': normalizedExcludeTags.join(','),
         },
       ),
       _decode,
