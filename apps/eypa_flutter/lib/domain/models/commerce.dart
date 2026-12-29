@@ -155,6 +155,39 @@ class ProductEvaluationItem {
   final List<String> imageUrls;
 }
 
+class MyOrderEvaluation {
+  MyOrderEvaluation({
+    required this.id,
+    required this.orderLineId,
+    required this.score,
+    this.content = '',
+    Iterable<String> imageUrls = const [],
+    this.anonymous = false,
+    this.systemDefault = false,
+    this.createdAt = '',
+    this.replyContent = '',
+    this.repliedAt = '',
+    this.hidden = false,
+    this.hiddenReason = '',
+  }) : imageUrls = List.unmodifiable(imageUrls);
+
+  static const int maxContentLength = 500;
+  static const int maxImages = 9;
+
+  final int id;
+  final int orderLineId;
+  final int score;
+  final String content;
+  final List<String> imageUrls;
+  final bool anonymous;
+  final bool systemDefault;
+  final String createdAt;
+  final String replyContent;
+  final String repliedAt;
+  final bool hidden;
+  final String hiddenReason;
+}
+
 class ShopContactTarget {
   const ShopContactTarget({
     required this.userId,
@@ -780,6 +813,63 @@ class CashOrderPayment {
 
   final ShopOrder order;
   final String? launchUrl;
+}
+
+enum PaymentGroupStatus {
+  created('待支付'),
+  paid('已支付'),
+  cancelled('已失效'),
+  unapplied('待退款处理'),
+  unknown('未知状态');
+
+  const PaymentGroupStatus(this.label);
+  final String label;
+
+  bool get isPaid => this == PaymentGroupStatus.paid;
+  bool get isTerminal =>
+      this == PaymentGroupStatus.paid ||
+      this == PaymentGroupStatus.cancelled ||
+      this == PaymentGroupStatus.unapplied;
+}
+
+class PaymentGroupLaunchResult {
+  PaymentGroupLaunchResult({
+    required this.groupId,
+    required this.outTradeNo,
+    required this.totalAmount,
+    Iterable<int> orderIds = const [],
+    Iterable<ShopOrder> orders = const [],
+    this.launchUrl,
+  }) : orderIds = List.unmodifiable(orderIds),
+       orders = List.unmodifiable(orders);
+
+  final int groupId;
+  final String outTradeNo;
+  final String totalAmount;
+  final List<int> orderIds;
+  final List<ShopOrder> orders;
+  final String? launchUrl;
+}
+
+class PaymentGroupSyncResult {
+  PaymentGroupSyncResult({
+    required this.groupId,
+    required this.outTradeNo,
+    required this.status,
+    required this.totalAmount,
+    this.paidAt = '',
+    Iterable<int> orderIds = const [],
+    Iterable<ShopOrder> orders = const [],
+  }) : orderIds = List.unmodifiable(orderIds),
+       orders = List.unmodifiable(orders);
+
+  final int groupId;
+  final String outTradeNo;
+  final PaymentGroupStatus status;
+  final String totalAmount;
+  final String paidAt;
+  final List<int> orderIds;
+  final List<ShopOrder> orders;
 }
 
 enum WalletRechargeStatus {

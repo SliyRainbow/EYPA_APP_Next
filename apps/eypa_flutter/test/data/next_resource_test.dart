@@ -349,4 +349,55 @@ void main() {
       expect(timeValues, {'ALL', 'DAY', 'WEEK', 'MONTH', 'YEAR'});
     },
   );
+
+  test(
+    'trendingSearchTerms decodes TrendingSearchTerm entries, clamps limit, and skips blank terms',
+    () async {
+      final fixture = NextFixture((request) {
+        if (request.url.path == '/api/v1/search/trending') {
+          return [
+            {
+              'term': ' 音乐 ',
+              'tagId': '9007199254740993',
+              'count': 42,
+              'score': 12.5,
+            },
+            {'term': '   ', 'tagId': '2', 'count': 5, 'score': 1.0},
+            {'term': '同人短片', 'tagId': null, 'count': '18', 'score': 8},
+          ];
+        }
+        return const [];
+      });
+      addTearDown(fixture.dispose);
+      final repository = NextResourceRepository(fixture.client);
+
+      final defaultTerms = await repository.trendingSearchTerms();
+      expect(fixture.requests.last.url.path, '/api/v1/search/trending');
+      expect(fixture.requests.last.url.queryParameters['limit'], '10');
+      expect(defaultTerms, const [
+        TrendingSearchTerm(
+          term: '音乐',
+          tagId: '9007199254740993',
+          count: 42,
+          score: 12.5,
+        ),
+        TrendingSearchTerm(term: '同人短片', tagId: null, count: 18, score: 8.0),
+      ]);
+
+      final clampedHigh = await repository.trendingSearchTerms(limit: 99);
+      expect(fixture.requests.last.url.queryParameters['limit'], '10');
+      expect(clampedHigh, hasLength(2));
+
+      final clampedLow = await repository.trendingSearchTerms(limit: 0);
+      expect(fixture.requests.last.url.queryParameters['limit'], '1');
+      expect(clampedLow, const [
+        TrendingSearchTerm(
+          term: '音乐',
+          tagId: '9007199254740993',
+          count: 42,
+          score: 12.5,
+        ),
+      ]);
+    },
+  );
 }

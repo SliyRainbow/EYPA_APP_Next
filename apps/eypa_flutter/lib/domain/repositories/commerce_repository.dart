@@ -53,6 +53,12 @@ abstract interface class CommerceRepository {
     String? returnTarget,
   });
   Future<ShopOrder> syncOrderPayment(int orderId);
+  Future<PaymentGroupLaunchResult> payOrdersBatch(
+    List<int> orderIds, {
+    required OnlinePaymentChannel channel,
+    String? returnTarget,
+  });
+  Future<PaymentGroupSyncResult> syncPaymentGroup(int groupId);
   Future<WalletRechargeInitiation> initiateWalletRecharge({
     required String amount,
     required OnlinePaymentChannel channel,
@@ -61,6 +67,16 @@ abstract interface class CommerceRepository {
   Future<WalletRechargeResult> syncWalletRecharge(String payNo);
   Future<ShopOrder> cancelOrder(int orderId);
   Future<ShopOrder> confirmReceipt(int orderId);
+  Future<List<MyOrderEvaluation>> orderEvaluations(int orderId);
+  Future<MyOrderEvaluation> submitOrderLineEvaluation(
+    int orderId,
+    int lineId, {
+    required int score,
+    required String content,
+    List<String> imageUrls = const [],
+    bool anonymous = false,
+  });
+  Future<String> uploadEvaluationImage(UploadableImage image);
   Future<PageSlice<AfterSaleClaim>> afterSales(int page);
   Future<List<AfterSaleClaim>> orderAfterSales(int orderId);
   Future<AfterSaleDetail> afterSaleDetail(int afterSaleId);

@@ -802,6 +802,101 @@ class NextCommerceRepository implements CommerceRepository {
     return _decodeOrder(jsonObject(raw['order'] ?? raw));
   }
 
+  List<int> _decodeOrderIds(Object? raw, List<ShopOrder> fallbackOrders) {
+    if (raw is List) {
+      final ids = <int>[];
+      for (final entry in raw) {
+        final parsed = identifier(entry);
+        if (parsed > 0) ids.add(parsed);
+      }
+      if (ids.isNotEmpty) return List.unmodifiable(ids);
+    }
+    return List.unmodifiable(
+      fallbackOrders.map((order) => order.id).where((id) => id > 0),
+    );
+  }
+
+  @override
+  Future<PaymentGroupLaunchResult> payOrdersBatch(
+    List<int> orderIds, {
+    required OnlinePaymentChannel channel,
+    String? returnTarget,
+  }) async {
+    final normalizedIds = <int>[];
+    final seen = <int>{};
+    for (final id in orderIds) {
+      if (id <= 0) {
+        throw const ApiException('待支付订单编号无效');
+      }
+      if (seen.add(id)) {
+        normalizedIds.add(id);
+      }
+    }
+    if (normalizedIds.isEmpty) {
+      throw const ApiException('请选择至少一笔待支付订单');
+    }
+    final target = returnTarget?.trim() ?? '';
+    final raw = jsonObject(
+      await client.request(
+        'POST',
+        '/api/v1/commerce/orders/pay-batch',
+        requireLogin: true,
+        body: {
+          'orderIds': normalizedIds,
+          'method': 'CASH',
+          'channel': channel.wireValue,
+          if (target.isNotEmpty) 'returnTarget': target,
+        },
+      ),
+    );
+    final groupId = identifier(raw['groupId']);
+    if (groupId <= 0) {
+      throw const ApiException('合并支付单号缺失，请稍后核对订单状态');
+    }
+    final orders = objects(
+      raw['orders'] ?? const [],
+    ).map(_decodeOrder).toList(growable: false);
+    final launchRaw = raw['launchUrl'];
+    final launchUrl = launchRaw is String && launchRaw.trim().isNotEmpty
+        ? launchRaw.trim()
+        : null;
+    return PaymentGroupLaunchResult(
+      groupId: groupId,
+      outTradeNo: '${raw['outTradeNo'] ?? ''}'.trim(),
+      totalAmount: _moneyOrZero(raw['totalAmount']),
+      orderIds: _decodeOrderIds(raw['orderIds'], orders),
+      orders: orders,
+      launchUrl: launchUrl,
+    );
+  }
+
+  @override
+  Future<PaymentGroupSyncResult> syncPaymentGroup(int groupId) async {
+    if (groupId <= 0) {
+      throw const ApiException('合并支付单号无效');
+    }
+    final raw = jsonObject(
+      await client.request(
+        'POST',
+        '/api/v1/commerce/payment-groups/$groupId/sync',
+        requireLogin: true,
+      ),
+    );
+    final resolvedGroupId = identifier(raw['groupId']);
+    final orders = objects(
+      raw['orders'] ?? const [],
+    ).map(_decodeOrder).toList(growable: false);
+    return PaymentGroupSyncResult(
+      groupId: resolvedGroupId > 0 ? resolvedGroupId : groupId,
+      outTradeNo: '${raw['outTradeNo'] ?? ''}'.trim(),
+      status: decodePaymentGroupStatus('${raw['status'] ?? ''}'),
+      totalAmount: _moneyOrZero(raw['totalAmount']),
+      paidAt: '${raw['paidAt'] ?? ''}'.trim(),
+      orderIds: _decodeOrderIds(raw['orderIds'], orders),
+      orders: orders,
+    );
+  }
+
   @override
   Future<WalletRechargeInitiation> initiateWalletRecharge({
     required String amount,
@@ -875,6 +970,96 @@ class NextCommerceRepository implements CommerceRepository {
       ),
     ),
   );
+
+  MyOrderEvaluation _decodeMyOrderEvaluation(JsonMap item) {
+    final reply = objectOrEmpty(item['reply']);
+    final images = <String>[];
+    if (item['imageUrls'] is List) {
+      for (final img in item['imageUrls'] as List) {
+        final s = '$img'.trim();
+        if (s.isNotEmpty) images.add(s);
+      }
+    }
+    return MyOrderEvaluation(
+      id: identifier(item['id']),
+      orderLineId: identifier(item['orderLineId']),
+      score: number(item['score']).clamp(1, 5),
+      content: plainText(item['content']).trim(),
+      imageUrls: images,
+      anonymous: item['anonymous'] == true,
+      systemDefault: item['systemDefault'] == true,
+      createdAt: nextTimestamp(item['createdAt'], includeTime: false),
+      replyContent: plainText(reply['content']).trim(),
+      repliedAt: nextTimestamp(reply['repliedAt'], includeTime: false),
+      hidden: item['hidden'] == true,
+      hiddenReason: plainText(item['hiddenReason']).trim(),
+    );
+  }
+
+  List<String> _normalizeEvaluationImageUrls(List<String> raw) {
+    if (raw.isEmpty) return const [];
+    final unique = <String>[];
+    for (final entry in raw) {
+      final url = entry.trim();
+      if (url.isEmpty || unique.contains(url)) continue;
+      unique.add(url);
+    }
+    if (unique.length > MyOrderEvaluation.maxImages) {
+      throw const ApiException('评价图片最多上传 ${MyOrderEvaluation.maxImages} 张');
+    }
+    return List.unmodifiable(unique);
+  }
+
+  @override
+  Future<List<MyOrderEvaluation>> orderEvaluations(int orderId) async {
+    final rows = objects(
+      await client.request(
+        'GET',
+        '/api/v1/commerce/orders/$orderId/evaluations',
+        requireLogin: true,
+      ),
+    );
+    return List.unmodifiable(rows.map(_decodeMyOrderEvaluation));
+  }
+
+  @override
+  Future<MyOrderEvaluation> submitOrderLineEvaluation(
+    int orderId,
+    int lineId, {
+    required int score,
+    required String content,
+    List<String> imageUrls = const [],
+    bool anonymous = false,
+  }) async {
+    if (score < 1 || score > 5) {
+      throw const ApiException('请选择 1 到 5 星评分');
+    }
+    final trimmedContent = content.trim();
+    if (trimmedContent.length > MyOrderEvaluation.maxContentLength) {
+      throw const ApiException(
+        '评价内容不能超过 ${MyOrderEvaluation.maxContentLength} 字',
+      );
+    }
+    final normalizedImages = _normalizeEvaluationImageUrls(imageUrls);
+    final raw = jsonObject(
+      await client.request(
+        'POST',
+        '/api/v1/commerce/orders/$orderId/lines/$lineId/evaluation',
+        requireLogin: true,
+        body: {
+          'score': score,
+          'content': trimmedContent.isEmpty ? null : trimmedContent,
+          'imageUrls': normalizedImages,
+          'anonymous': anonymous,
+        },
+      ),
+    );
+    return _decodeMyOrderEvaluation(raw);
+  }
+
+  @override
+  Future<String> uploadEvaluationImage(UploadableImage image) =>
+      _uploader.uploadPublicImage(image);
 
   AfterSaleEvidence _decodeEvidence(JsonMap item) {
     final assetId = identifier(item['assetId']);

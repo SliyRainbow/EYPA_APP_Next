@@ -10,6 +10,7 @@ import 'package:eypa/domain/models/download_request.dart';
 import 'package:eypa/domain/models/literature.dart';
 import 'package:eypa/domain/models/message_content.dart';
 import 'package:eypa/domain/models/message_summary.dart';
+import 'package:eypa/domain/models/moderation.dart';
 import 'package:eypa/domain/models/user_center.dart';
 import 'package:eypa/domain/models/user_profile.dart';
 import 'package:eypa/domain/models/page_slice.dart';
@@ -335,6 +336,39 @@ class DemoResourceRepository implements ResourceRepository {
 
   @override
   Future<List<String>> searchSuggestions(String query) async => const [];
+
+  @override
+  Future<List<TrendingSearchTerm>> trendingSearchTerms({int limit = 10}) async {
+    final clampedLimit = limit.clamp(1, 10);
+    final counts = <String, ({int count, double score})>{};
+    for (final resource in resources) {
+      for (final rawTag in resource.tags) {
+        final tag = rawTag.trim();
+        if (tag.isEmpty) continue;
+        final existing = counts[tag];
+        final addition = 1.0 + resource.views / 1000.0 + resource.likes / 100.0;
+        counts[tag] = (
+          count: (existing?.count ?? 0) + 1,
+          score: (existing?.score ?? 0.0) + addition,
+        );
+      }
+    }
+    final sorted = counts.entries.toList()
+      ..sort((a, b) {
+        final byScore = b.value.score.compareTo(a.value.score);
+        if (byScore != 0) return byScore;
+        return b.value.count.compareTo(a.value.count);
+      });
+    return List.unmodifiable([
+      for (var i = 0; i < sorted.length && i < clampedLimit; i++)
+        TrendingSearchTerm(
+          term: sorted[i].key,
+          tagId: '${i + 1}',
+          count: sorted[i].value.count,
+          score: double.parse(sorted[i].value.score.toStringAsFixed(2)),
+        ),
+    ]);
+  }
 
   @override
   Future<SearchOverview?> searchOverview(String query) async => null;
@@ -1038,6 +1072,69 @@ class DemoProfileRepository implements ProfileRepository {
     required String description,
   }) async => _offline();
   @override
+  Future<PageSlice<MyModerationReport>> myReports(
+    int page, {
+    ModerationReportStatus? status,
+    int size = 20,
+  }) async {
+    const sample = [
+      MyModerationReport(
+        id: '9001',
+        targetType: 'COMMENT',
+        targetId: '4021',
+        targetExcerpt: '演示评论内容：涉嫌发布垃圾广告链接',
+        targetLink: '/articles/101#comment-4021',
+        reason: 'SPAM',
+        detail: '重复刷屏推广',
+        status: ModerationReportStatus.resolved,
+        handleNote: '经核实属于广告引流，已清理相关评论并警告账号。',
+        createdAt: '2026-12-28 14:20',
+        handledAt: '2026-12-28 15:05',
+      ),
+      MyModerationReport(
+        id: '9002',
+        targetType: 'TOPIC',
+        targetId: '518',
+        targetExcerpt: '演示帖子标题：社区活动讨论贴',
+        targetLink: '/community/518',
+        reason: 'OTHER',
+        status: ModerationReportStatus.open,
+        createdAt: '2026-12-29 09:10',
+      ),
+    ];
+    final filtered = page == 1
+        ? sample.where((item) => status == null || item.status == status)
+        : const <MyModerationReport>[];
+    return PageSlice(filtered, false);
+  }
+
+  @override
+  Future<List<MySanction>> mySanctions({int limit = 50}) async => const [
+    MySanction(
+      id: '7001',
+      type: 'MUTE',
+      reason: '在评论区发布引战言论',
+      startsAt: '2026-12-27 10:00',
+      expiresAt: '2026-12-30 10:00',
+      active: true,
+      latestAppealStatus: SanctionAppealStatus.rejected,
+      latestAppeal: SanctionAppealSummary(
+        id: '8001',
+        status: SanctionAppealStatus.rejected,
+        reason: '当时沟通存在误会，已删除相关发言。',
+        reviewNote: '核实记录确有不当措辞，维持原处罚。',
+        createdAt: '2026-12-27 12:00',
+        reviewedAt: '2026-12-27 18:30',
+      ),
+    ),
+  ];
+
+  @override
+  Future<SanctionAppealSummary> submitSanctionAppeal({
+    required String sanctionId,
+    required String reason,
+  }) async => _offline();
+  @override
   Future<UserPrivacySettings> getPrivacySettings() async =>
       const UserPrivacySettings();
   @override
@@ -1670,6 +1767,17 @@ class DemoCommerceRepository implements CommerceRepository {
   Future<ShopOrder> syncOrderPayment(int orderId) async => _offline();
 
   @override
+  Future<PaymentGroupLaunchResult> payOrdersBatch(
+    List<int> orderIds, {
+    required OnlinePaymentChannel channel,
+    String? returnTarget,
+  }) async => _offline();
+
+  @override
+  Future<PaymentGroupSyncResult> syncPaymentGroup(int groupId) async =>
+      _offline();
+
+  @override
   Future<WalletRechargeInitiation> initiateWalletRecharge({
     required String amount,
     required OnlinePaymentChannel channel,
@@ -1685,6 +1793,74 @@ class DemoCommerceRepository implements CommerceRepository {
 
   @override
   Future<ShopOrder> confirmReceipt(int orderId) async => _offline();
+
+  final Map<int, Map<int, MyOrderEvaluation>> _demoEvaluations = {};
+  int _nextEvaluationId = 7001;
+
+  @override
+  Future<List<MyOrderEvaluation>> orderEvaluations(int orderId) async {
+    final map = _demoEvaluations[orderId];
+    if (map == null || map.isEmpty) return const [];
+    return List.unmodifiable(map.values);
+  }
+
+  @override
+  Future<MyOrderEvaluation> submitOrderLineEvaluation(
+    int orderId,
+    int lineId, {
+    required int score,
+    required String content,
+    List<String> imageUrls = const [],
+    bool anonymous = false,
+  }) async {
+    if (score < 1 || score > 5) {
+      throw const ApiException('请选择 1 到 5 星评分');
+    }
+    final trimmed = content.trim();
+    if (trimmed.length > MyOrderEvaluation.maxContentLength) {
+      throw const ApiException(
+        '评价内容不能超过 ${MyOrderEvaluation.maxContentLength} 字',
+      );
+    }
+    final uniqueImages = <String>[];
+    for (final raw in imageUrls) {
+      final url = raw.trim();
+      if (url.isEmpty || uniqueImages.contains(url)) continue;
+      uniqueImages.add(url);
+    }
+    if (uniqueImages.length > MyOrderEvaluation.maxImages) {
+      throw const ApiException('评价图片最多上传 ${MyOrderEvaluation.maxImages} 张');
+    }
+    final orderMap = _demoEvaluations.putIfAbsent(orderId, () => {});
+    if (orderMap.containsKey(lineId)) {
+      throw const ApiException('该商品已评价', statusCode: 409);
+    }
+    final created = MyOrderEvaluation(
+      id: _nextEvaluationId++,
+      orderLineId: lineId,
+      score: score,
+      content: trimmed,
+      imageUrls: uniqueImages,
+      anonymous: anonymous,
+      createdAt: '2026-12-29',
+    );
+    orderMap[lineId] = created;
+    return created;
+  }
+
+  @override
+  Future<String> uploadEvaluationImage(UploadableImage image) async {
+    if (image.bytes.isEmpty) {
+      throw const ApiException('所选图片为空，请重新选择');
+    }
+    if (image.bytes.length > 15 * 1024 * 1024) {
+      throw const ApiException('图片超过 15 MB 大小限制', statusCode: 413);
+    }
+    final id = _nextEvidenceId++;
+    return id.isEven
+        ? 'asset:assets/demo/gallery.webp'
+        : 'asset:assets/demo/wonderbolt.webp';
+  }
 
   @override
   Future<PageSlice<AfterSaleClaim>> afterSales(int page) async {

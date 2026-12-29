@@ -2,7 +2,7 @@ import 'message_content.dart';
 
 enum MessageFolder { unread, comments, likes, system }
 
-enum NotificationTargetKind { none, article, topic, order }
+enum NotificationTargetKind { none, article, topic, order, moderation }
 
 class MessageSummary {
   const MessageSummary(
@@ -13,10 +13,11 @@ class MessageSummary {
     this.avatar = '',
     this.targetId,
     this.targetKind = NotificationTargetKind.none,
+    this.targetSection = '',
     this.unread = false,
     this.contentHtml = '',
   });
-  final String id, title, body, date, avatar, contentHtml;
+  final String id, title, body, date, avatar, contentHtml, targetSection;
   final int? targetId;
   final NotificationTargetKind targetKind;
   final bool unread;

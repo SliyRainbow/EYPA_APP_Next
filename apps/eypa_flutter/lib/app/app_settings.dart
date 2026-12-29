@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../domain/models/danmaku_settings.dart';
 import '../domain/models/literature.dart';
 import '../domain/models/playback_resume.dart';
+import '../domain/models/search_history.dart';
 import '../platform/preferences/preferences_store.dart';
 
 // Keep the public `store` parameter name while retaining the private field.
@@ -36,6 +37,7 @@ class AppSettings extends ChangeNotifier {
   bool _autoPlayNextEpisode = false;
   DanmakuSettings _danmakuSettings = const DanmakuSettings.defaults();
   PlaybackResumeHistory _resumeHistory = PlaybackResumeHistory();
+  SearchHistory _searchHistory = SearchHistory();
   final Map<int, LiteratureReadingProgress> _readingProgress = {};
   bool _disposed = false;
 
@@ -47,6 +49,25 @@ class AppSettings extends ChangeNotifier {
   bool get autoPlayVideo => _autoPlayVideo;
   bool get autoPlayNextEpisode => _autoPlayNextEpisode;
   DanmakuSettings get danmakuSettings => _danmakuSettings;
+  List<String> get recentSearches => _searchHistory.entries;
+
+  void recordRecentSearch(String query) {
+    if (_disposed) return;
+    if (!_searchHistory.record(query)) return;
+    _notifyAndPersist();
+  }
+
+  void removeRecentSearch(String query) {
+    if (_disposed) return;
+    if (!_searchHistory.remove(query)) return;
+    _notifyAndPersist();
+  }
+
+  void clearRecentSearches() {
+    if (_disposed) return;
+    if (!_searchHistory.clear()) return;
+    _notifyAndPersist();
+  }
 
   Duration? resumePositionFor(String key, {Duration? duration}) =>
       _resumeHistory.resolve(key, duration: duration);
@@ -145,6 +166,16 @@ class AppSettings extends ChangeNotifier {
           }
         }
         _resumeHistory = PlaybackResumeHistory(initialEntries: entries);
+      }
+      final rawRecentSearches = decoded['recentSearches'];
+      if (rawRecentSearches is List) {
+        final restoredHistory = SearchHistory(
+          initialEntries: rawRecentSearches.whereType<String>(),
+        );
+        if (!_listEquals(_searchHistory.entries, restoredHistory.entries)) {
+          _searchHistory = restoredHistory;
+          changed = true;
+        }
       }
       final rawProgress = decoded['literatureReadingProgress'];
       if (rawProgress is Map) {
@@ -324,6 +355,7 @@ class AppSettings extends ChangeNotifier {
       'autoPlayVideo': _autoPlayVideo,
       'autoPlayNextEpisode': _autoPlayNextEpisode,
       'danmakuSettings': _encodeDanmakuSettings(_danmakuSettings),
+      if (!_searchHistory.isEmpty) 'recentSearches': _searchHistory.entries,
       if (!_resumeHistory.isEmpty) 'playbackResume': _resumeHistory.entries,
       if (entries.isNotEmpty)
         'literatureReadingProgress': {
@@ -371,6 +403,14 @@ class AppSettings extends ChangeNotifier {
     final store = _store;
     if (_disposed || store == null) return;
     unawaited(store.write(_encodePayload()));
+  }
+
+  static bool _listEquals(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   @override

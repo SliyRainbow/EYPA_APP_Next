@@ -31,6 +31,7 @@ class _NoticeScreenState extends State<NoticeScreen> {
     NotificationTargetKind.article => '前往查看作品',
     NotificationTargetKind.topic => '前往查看帖子',
     NotificationTargetKind.order => '查看订单详情',
+    NotificationTargetKind.moderation => '前往举报与处罚记录',
     NotificationTargetKind.none => '查看关联内容',
   };
 
@@ -69,7 +70,9 @@ class _NoticeScreenState extends State<NoticeScreen> {
                     SelectableText(message.body),
                   if (widget.onOpenTarget != null &&
                       message.targetKind != NotificationTargetKind.none &&
-                      message.targetId != null) ...[
+                      (message.targetKind ==
+                              NotificationTargetKind.moderation ||
+                          message.targetId != null)) ...[
                     const SizedBox(height: 28),
                     FilledButton.tonalIcon(
                       key: const ValueKey('notice-open-target'),
