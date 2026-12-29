@@ -1,5 +1,6 @@
 import '../models/commerce.dart';
 import '../models/page_slice.dart';
+import '../models/user_center.dart';
 
 abstract interface class CommerceRepository {
   Future<List<ProductCategory>> categories();
@@ -60,5 +61,26 @@ abstract interface class CommerceRepository {
   Future<WalletRechargeResult> syncWalletRecharge(String payNo);
   Future<ShopOrder> cancelOrder(int orderId);
   Future<ShopOrder> confirmReceipt(int orderId);
+  Future<PageSlice<AfterSaleClaim>> afterSales(int page);
+  Future<List<AfterSaleClaim>> orderAfterSales(int orderId);
+  Future<AfterSaleDetail> afterSaleDetail(int afterSaleId);
+  Future<AfterSaleEvidence> uploadAfterSaleEvidence(UploadableImage image);
+  Future<AfterSaleClaim> applyAfterSale({
+    required int orderId,
+    required AfterSaleType type,
+    required String reason,
+    List<int> evidenceAssetIds = const [],
+  });
+  Future<AfterSaleClaim> withdrawAfterSale(int afterSaleId);
+  Future<AfterSaleClaim> shipAfterSaleReturn(
+    int afterSaleId, {
+    required String carrier,
+    required String trackingNo,
+  });
+  Future<AfterSaleClaim> escalateAfterSale(
+    int afterSaleId, {
+    String? rebuttalNote,
+    List<int> evidenceAssetIds = const [],
+  });
   void clear();
 }

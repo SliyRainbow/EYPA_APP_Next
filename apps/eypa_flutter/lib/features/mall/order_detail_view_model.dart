@@ -16,7 +16,7 @@ class OrderDetailViewModel extends SessionViewModel {
     this.profiles,
     this.demo = false,
   }) {
-    if (isLoggedIn) {
+    if (demo || isLoggedIn) {
       unawaited(load());
     } else {
       onIdentityChanged();
@@ -30,6 +30,7 @@ class OrderDetailViewModel extends SessionViewModel {
   final bool demo;
 
   ShopOrder? order;
+  List<AfterSaleClaim> claims = const [];
   List<OnlinePaymentChannel> channels = const [];
   OnlinePaymentChannel? selectedChannel;
   bool loading = false,
@@ -39,10 +40,23 @@ class OrderDetailViewModel extends SessionViewModel {
       invalid = false;
   String? error;
 
+  AfterSaleClaim? get activeClaim {
+    for (final claim in claims) {
+      if (claim.status.isOpen) return claim;
+    }
+    return null;
+  }
+
+  AfterSaleClaim? get latestClaim => claims.isEmpty ? null : claims.first;
+
+  bool get canApplyAfterSale =>
+      order != null && order!.canRequestAfterSale && activeClaim == null;
   @override
   void onIdentityChanged() {
+    if (demo) return;
     invalid = true;
     order = null;
+    claims = const [];
     channels = const [];
     selectedChannel = null;
     loading = busy = syncingPayment = awaitingOnlinePayment = false;
@@ -57,7 +71,9 @@ class OrderDetailViewModel extends SessionViewModel {
   }
 
   Future<void> load() async {
-    if (disposed || invalid || !isLoggedIn || loading || busy) return;
+    if (disposed || invalid || (!demo && !isLoggedIn) || loading || busy) {
+      return;
+    }
     final token = revision;
     loading = true;
     error = null;
@@ -65,7 +81,13 @@ class OrderDetailViewModel extends SessionViewModel {
     try {
       final result = await repository.orderDetail(orderId);
       if (token != revision) return;
+      List<AfterSaleClaim> loadedClaims = const [];
+      try {
+        loadedClaims = await repository.orderAfterSales(orderId);
+      } catch (_) {}
+      if (token != revision) return;
       order = result;
+      claims = loadedClaims;
       if (!result.canPay) {
         awaitingOnlinePayment = false;
       }

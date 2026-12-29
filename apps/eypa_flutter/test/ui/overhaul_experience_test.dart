@@ -585,6 +585,13 @@ class _StubImagePicker implements ImagePickerService {
         fileName: '${slot.name}.jpg',
         mimeType: 'image/jpeg',
       );
+
+  @override
+  Future<UploadableImage?> pickEvidenceImage() async => UploadableImage(
+    bytes: Uint8List.fromList(const [0xFF, 0xD8, 0xFF, 0xD9]),
+    fileName: 'evidence.jpg',
+    mimeType: 'image/jpeg',
+  );
 }
 
 class _RecordingUploadProfileRepo extends DemoProfileRepository {

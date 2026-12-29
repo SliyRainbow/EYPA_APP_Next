@@ -14,7 +14,7 @@ final class NativePickers: NSObject, UIDocumentPickerDelegate, UIImagePickerCont
   private let io = DispatchQueue(label: "cn.eqmemory.eypa.picker.io", qos: .userInitiated)
   private var pending: FlutterResult?
   private var name = ""
-  private var banner = false
+  private var slot = "avatar"
   private var saving = false
   private var document: SelectedDocument?  // Access only on io.
 
@@ -30,7 +30,9 @@ final class NativePickers: NSObject, UIDocumentPickerDelegate, UIImagePickerCont
     images.setMethodCallHandler { [weak self] call, result in
       guard let self, call.method == "pickImage" else { result(FlutterMethodNotImplemented); return }
       let args = call.arguments as? [String: Any]
-      self.pickImage(banner: args?["slot"] as? String == "banner", result: result)
+      let rawSlot = args?["slot"] as? String ?? "avatar"
+      let slot = (rawSlot == "banner" || rawSlot == "evidence") ? rawSlot : "avatar"
+      self.pickImage(slot: slot, result: result)
     }
   }
 
@@ -125,9 +127,9 @@ final class NativePickers: NSObject, UIDocumentPickerDelegate, UIImagePickerCont
     }
   }
 
-  private func pickImage(banner: Bool, result: @escaping FlutterResult) {
+  private func pickImage(slot: String, result: @escaping FlutterResult) {
     guard let host = presenter(result) else { return }
-    self.banner = banner
+    self.slot = slot
     if #available(iOS 14, *) {
       var config = PHPickerConfiguration()
       config.filter = .images
@@ -155,10 +157,10 @@ final class NativePickers: NSObject, UIDocumentPickerDelegate, UIImagePickerCont
   func imagePickerController(_ picker: UIImagePickerController,
     didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
     let url = info[.imageURL] as? URL
-    let isBanner = banner
+    let selectedSlot = slot
     // Keep the legacy picker's temporary representation alive until read.
     io.async {
-      let output = autoreleasepool { Self.thumbnail(url, banner: isBanner) }
+      let output = autoreleasepool { Self.thumbnail(url, slot: selectedSlot) }
       DispatchQueue.main.async {
         picker.dismiss(animated: true) { self.completeImage(output) }
       }
@@ -169,8 +171,8 @@ final class NativePickers: NSObject, UIDocumentPickerDelegate, UIImagePickerCont
     FlutterError(code: "image_picker", message: "无法处理所选图片，请换一张重试", details: nil)
   }
 
-  private func encode(_ url: URL?, banner: Bool) {
-    let output = autoreleasepool { Self.thumbnail(url, banner: banner) }
+  private func encode(_ url: URL?, slot: String) {
+    let output = autoreleasepool { Self.thumbnail(url, slot: slot) }
     DispatchQueue.main.async { self.completeImage(output) }
   }
 
@@ -181,26 +183,35 @@ final class NativePickers: NSObject, UIDocumentPickerDelegate, UIImagePickerCont
 
   // Decode a bounded, orientation-correct thumbnail. Never read the original
   // image into a Dart byte array or persist its location or EXIF metadata.
-  static func thumbnail(_ url: URL?, banner: Bool) -> Data? {
+  static func thumbnail(_ url: URL?, slot: String) -> Data? {
     guard let url, let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+    let banner = slot == "banner"
+    let evidence = slot == "evidence"
     let options: [CFString: Any] = [
       kCGImageSourceCreateThumbnailFromImageAlways: true,
       kCGImageSourceCreateThumbnailWithTransform: true,
-      kCGImageSourceThumbnailMaxPixelSize: banner ? 3200 : 1536,
+      kCGImageSourceThumbnailMaxPixelSize: evidence ? 2048 : (banner ? 3200 : 1536),
       kCGImageSourceShouldCacheImmediately: true
     ]
     guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
       return nil
     }
     let width = CGFloat(image.width), height = CGFloat(image.height)
-    let aspect: CGFloat = banner ? 3.2 : 1
-    let limit: CGFloat = banner ? 1600 : 512
-    let outWidth = min(limit, min(width, height * aspect)).rounded(.down)
-    let size = CGSize(width: outWidth, height: max(1, (outWidth / aspect).rounded()))
-    guard size.width > 0 else { return nil }
-    let scale = max(size.width / width, size.height / height)
-    let rect = CGRect(x: (size.width - width * scale) / 2, y: (size.height - height * scale) / 2,
-                      width: width * scale, height: height * scale)
+    let size: CGSize
+    let rect: CGRect
+    if evidence {
+      size = CGSize(width: max(1, width.rounded()), height: max(1, height.rounded()))
+      rect = CGRect(origin: .zero, size: size)
+    } else {
+      let aspect: CGFloat = banner ? 3.2 : 1
+      let limit: CGFloat = banner ? 1600 : 512
+      let outWidth = min(limit, min(width, height * aspect)).rounded(.down)
+      size = CGSize(width: outWidth, height: max(1, (outWidth / aspect).rounded()))
+      guard size.width > 0 else { return nil }
+      let scale = max(size.width / width, size.height / height)
+      rect = CGRect(x: (size.width - width * scale) / 2, y: (size.height - height * scale) / 2,
+                    width: width * scale, height: height * scale)
+    }
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
     format.opaque = true
@@ -217,10 +228,10 @@ extension NativePickers: PHPickerViewControllerDelegate {
   func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
     picker.dismiss(animated: true)
     guard let provider = results.first?.itemProvider else { complete(nil); return }
-    let isBanner = banner
+    let selectedSlot = slot
     // The temporary URL is valid only inside the provider's callback.
     provider.loadFileRepresentation(forTypeIdentifier: "public.image") { [weak self] url, _ in
-      self?.encode(url, banner: isBanner)
+      self?.encode(url, slot: selectedSlot)
     }
   }
 }

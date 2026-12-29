@@ -1,17 +1,21 @@
 import '../../core/network/api_client.dart';
 import '../../domain/models/commerce.dart';
 import '../../domain/models/page_slice.dart';
+import '../../domain/models/user_center.dart';
 import '../../domain/repositories/commerce_repository.dart';
 import 'next_client.dart';
 import 'next_enum_codec.dart';
+import 'next_media_uploader.dart';
 import 'next_response.dart';
 import 'next_smilies.dart';
 
 class NextCommerceRepository implements CommerceRepository {
-  NextCommerceRepository(this.client);
+  NextCommerceRepository(this.client) : _uploader = NextMediaUploader(client);
 
   final NextClient client;
+  final NextMediaUploader _uploader;
   List<ProductCategory>? _categoriesCache;
+  static const int _maxEvidencePerEvent = 6;
 
   static String? _nullableMoney(dynamic raw) {
     if (raw == null) return null;
@@ -871,6 +875,232 @@ class NextCommerceRepository implements CommerceRepository {
       ),
     ),
   );
+
+  AfterSaleEvidence _decodeEvidence(JsonMap item) {
+    final assetId = identifier(item['assetId']);
+    final rawUrl = '${item['url'] ?? ''}'.trim();
+    return AfterSaleEvidence(
+      assetId: assetId,
+      url: rawUrl.isEmpty ? '/api/v1/media/$assetId/content' : rawUrl,
+      mimeType: '${item['mimeType'] ?? ''}'.trim(),
+      byteSize: number(item['byteSize']),
+      width: _nullableInt(item['width']),
+      height: _nullableInt(item['height']),
+    );
+  }
+
+  AfterSaleEvent _decodeAfterSaleEvent(JsonMap item) {
+    final rawFrom = '${item['from'] ?? ''}'.trim();
+    final evidences = objects(
+      item['evidences'] ?? const [],
+    ).map(_decodeEvidence).toList(growable: false);
+    return AfterSaleEvent(
+      fromStatus: rawFrom.isEmpty ? null : decodeAfterSaleStatus(rawFrom),
+      toStatus: decodeAfterSaleStatus('${item['to'] ?? ''}'),
+      actor: decodeAfterSaleActor('${item['actor'] ?? ''}'),
+      actorId: _nullableInt(item['actorId']),
+      note: plainText(item['note']).trim(),
+      refundProgress: '${item['refundProgress'] ?? ''}'.trim(),
+      createdAt: nextTimestamp(item['createdAt']),
+      evidences: evidences,
+    );
+  }
+
+  AfterSaleRefund _decodeAfterSaleRefund(JsonMap item) => AfterSaleRefund(
+    id: identifier(item['id']),
+    refundNo: '${item['refundNo'] ?? ''}'.trim(),
+    method: '${item['method'] ?? ''}'.trim(),
+    amount: _nullableMoney(item['amount']),
+    points: _nullableInt(item['points']),
+    status: '${item['status'] ?? ''}'.trim(),
+    failureReason: plainText(item['failureReason']).trim(),
+    createdAt: nextTimestamp(item['createdAt']),
+    finishedAt: nextTimestamp(item['finishedAt']),
+  );
+
+  AfterSaleClaim _decodeAfterSale(JsonMap item) => AfterSaleClaim(
+    id: identifier(item['id']),
+    orderId: identifier(item['orderId']),
+    orderNo: '${item['orderNo'] ?? ''}'.trim(),
+    buyerUserId: number(item['buyerUserId']),
+    merchantId: number(item['merchantId']),
+    merchantName: plainText(item['merchantName'] ?? '店铺').trim(),
+    type: decodeAfterSaleType('${item['type'] ?? ''}'),
+    status: decodeAfterSaleStatus('${item['status'] ?? ''}'),
+    reason: plainText(item['reason']).trim(),
+    resolutionNote: plainText(item['resolutionNote']).trim(),
+    dueAt: nextTimestamp(item['dueAt']),
+    returnReceiverName: plainText(item['returnReceiverName']).trim(),
+    returnReceiverPhone: plainText(item['returnReceiverPhone']).trim(),
+    returnReceiverAddress: plainText(item['returnReceiverAddress']).trim(),
+    returnCarrier: plainText(item['returnCarrier']).trim(),
+    returnTrackingNo: plainText(item['returnTrackingNo']).trim(),
+    returnShippedAt: nextTimestamp(item['returnShippedAt']),
+    paymentMethod: '${item['paymentMethod'] ?? ''}'.trim(),
+    refundAmount: _nullableMoney(item['refundAmount']),
+    refundPoints: number(item['refundPoints']),
+    createdAt: nextTimestamp(item['createdAt']),
+    closedAt: nextTimestamp(item['closedAt']),
+  );
+
+  List<int> _normalizeEvidenceAssetIds(List<int> raw) {
+    if (raw.isEmpty) return const [];
+    if (raw.length > _maxEvidencePerEvent) {
+      throw const ApiException('单次最多上传 $_maxEvidencePerEvent 张凭证图片');
+    }
+    final unique = <int>{};
+    for (final id in raw) {
+      if (id <= 0) {
+        throw const ApiException('凭证图片参数无效');
+      }
+      unique.add(id);
+    }
+    return List.unmodifiable(unique);
+  }
+
+  @override
+  Future<PageSlice<AfterSaleClaim>> afterSales(int page) async => numberedPage(
+    await client.request(
+      'GET',
+      '/api/v1/commerce/claims',
+      requireLogin: true,
+      query: {'page': '$page', 'size': '20'},
+    ),
+    _decodeAfterSale,
+  );
+
+  @override
+  Future<List<AfterSaleClaim>> orderAfterSales(int orderId) async {
+    final rows = objects(
+      await client.request(
+        'GET',
+        '/api/v1/commerce/orders/$orderId/claims',
+        requireLogin: true,
+      ),
+    );
+    return List.unmodifiable(rows.map(_decodeAfterSale));
+  }
+
+  @override
+  Future<AfterSaleDetail> afterSaleDetail(int afterSaleId) async {
+    final raw = jsonObject(
+      await client.request(
+        'GET',
+        '/api/v1/commerce/claims/$afterSaleId',
+        requireLogin: true,
+      ),
+    );
+    final claim = _decodeAfterSale(jsonObject(raw['afterSale'] ?? raw));
+    final events = objects(
+      raw['timeline'] ?? raw['events'] ?? const [],
+    ).map(_decodeAfterSaleEvent).toList(growable: false);
+    final refunds = objects(
+      raw['refunds'] ?? const [],
+    ).map(_decodeAfterSaleRefund).toList(growable: false);
+    return AfterSaleDetail(claim: claim, events: events, refunds: refunds);
+  }
+
+  @override
+  Future<AfterSaleEvidence> uploadAfterSaleEvidence(
+    UploadableImage image,
+  ) async {
+    final uploaded = await _uploader.uploadPrivateEvidenceImage(image);
+    return AfterSaleEvidence(
+      assetId: uploaded.assetId,
+      url: uploaded.url,
+      mimeType: uploaded.mimeType,
+      byteSize: uploaded.byteSize,
+    );
+  }
+
+  @override
+  Future<AfterSaleClaim> applyAfterSale({
+    required int orderId,
+    required AfterSaleType type,
+    required String reason,
+    List<int> evidenceAssetIds = const [],
+  }) async {
+    final trimmedReason = reason.trim();
+    if (trimmedReason.isEmpty) {
+      throw const ApiException('请写明申请售后的原因');
+    }
+    final normalizedIds = _normalizeEvidenceAssetIds(evidenceAssetIds);
+    final body = <String, dynamic>{
+      'orderId': orderId,
+      'type': type.wireValue,
+      'reason': trimmedReason,
+      if (normalizedIds.isNotEmpty) 'evidenceAssetIds': normalizedIds,
+    };
+    return _decodeAfterSale(
+      jsonObject(
+        await client.request(
+          'POST',
+          '/api/v1/commerce/claims',
+          requireLogin: true,
+          body: body,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Future<AfterSaleClaim> withdrawAfterSale(int afterSaleId) async =>
+      _decodeAfterSale(
+        jsonObject(
+          await client.request(
+            'POST',
+            '/api/v1/commerce/claims/$afterSaleId/withdraw',
+            requireLogin: true,
+          ),
+        ),
+      );
+
+  @override
+  Future<AfterSaleClaim> shipAfterSaleReturn(
+    int afterSaleId, {
+    required String carrier,
+    required String trackingNo,
+  }) async {
+    final trimmedCarrier = carrier.trim();
+    final trimmedTracking = trackingNo.trim();
+    if (trimmedCarrier.isEmpty || trimmedTracking.isEmpty) {
+      throw const ApiException('请完整填写物流公司与运单号');
+    }
+    return _decodeAfterSale(
+      jsonObject(
+        await client.request(
+          'POST',
+          '/api/v1/commerce/claims/$afterSaleId/shipment',
+          requireLogin: true,
+          body: {'carrier': trimmedCarrier, 'trackingNo': trimmedTracking},
+        ),
+      ),
+    );
+  }
+
+  @override
+  Future<AfterSaleClaim> escalateAfterSale(
+    int afterSaleId, {
+    String? rebuttalNote,
+    List<int> evidenceAssetIds = const [],
+  }) async {
+    final trimmedNote = rebuttalNote?.trim() ?? '';
+    final normalizedIds = _normalizeEvidenceAssetIds(evidenceAssetIds);
+    final body = <String, dynamic>{
+      if (trimmedNote.isNotEmpty) 'rebuttalNote': trimmedNote,
+      if (normalizedIds.isNotEmpty) 'evidenceAssetIds': normalizedIds,
+    };
+    return _decodeAfterSale(
+      jsonObject(
+        await client.request(
+          'POST',
+          '/api/v1/commerce/claims/$afterSaleId/escalate',
+          requireLogin: true,
+          body: body.isEmpty ? null : body,
+        ),
+      ),
+    );
+  }
 
   @override
   void clear() {

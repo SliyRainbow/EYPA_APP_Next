@@ -48,7 +48,9 @@ export default class ImagePickerPlugin implements FlutterPlugin, MethodCallHandl
       return;
     }
     const slotArg = call.argument('slot') as string;
-    const slot = slotArg === 'banner' ? 'banner' : 'avatar';
+    const slot = slotArg === 'banner'
+      ? 'banner'
+      : (slotArg === 'evidence' ? 'evidence' : 'avatar');
     this.busy = true;
     this.pickAndPack(slot)
       .then((bytes: Uint8Array | null) => {
@@ -89,38 +91,47 @@ export default class ImagePickerPlugin implements FlutterPlugin, MethodCallHandl
         throw new Error('Invalid image dimensions');
       }
 
-      const targetAspect = slot === 'banner' ? 16.0 / 5.0 : 1.0;
-      const srcAspect = srcW / srcH;
-      let cropW: number;
-      let cropH: number;
-      let cropX: number;
-      let cropY: number;
-      if (srcAspect > targetAspect) {
-        cropH = srcH;
-        cropW = Math.min(srcW, Math.max(1, Math.round(srcH * targetAspect)));
-        cropX = Math.floor((srcW - cropW) / 2);
-        cropY = 0;
+      if (slot === 'evidence') {
+        pixelMap = await source.createPixelMap({ editable: true });
+        const longEdge = Math.max(srcW, srcH);
+        if (longEdge > 2048) {
+          const scaleRatio = 2048 / longEdge;
+          await pixelMap.scale(scaleRatio, scaleRatio);
+        }
       } else {
-        cropW = srcW;
-        cropH = Math.min(srcH, Math.max(1, Math.round(srcW / targetAspect)));
-        cropX = 0;
-        cropY = Math.floor((srcH - cropH) / 2);
-      }
+        const targetAspect = slot === 'banner' ? 16.0 / 5.0 : 1.0;
+        const srcAspect = srcW / srcH;
+        let cropW: number;
+        let cropH: number;
+        let cropX: number;
+        let cropY: number;
+        if (srcAspect > targetAspect) {
+          cropH = srcH;
+          cropW = Math.min(srcW, Math.max(1, Math.round(srcH * targetAspect)));
+          cropX = Math.floor((srcW - cropW) / 2);
+          cropY = 0;
+        } else {
+          cropW = srcW;
+          cropH = Math.min(srcH, Math.max(1, Math.round(srcW / targetAspect)));
+          cropX = 0;
+          cropY = Math.floor((srcH - cropH) / 2);
+        }
 
-      const region: image.Region = {
-        size: { width: cropW, height: cropH },
-        x: cropX,
-        y: cropY,
-      };
-      pixelMap = await source.createPixelMap({
-        editable: true,
-        desiredRegion: region,
-      });
+        const region: image.Region = {
+          size: { width: cropW, height: cropH },
+          x: cropX,
+          y: cropY,
+        };
+        pixelMap = await source.createPixelMap({
+          editable: true,
+          desiredRegion: region,
+        });
 
-      const maxWidth = slot === 'banner' ? 1600 : 512;
-      if (cropW > maxWidth) {
-        const scaleRatio = maxWidth / cropW;
-        await pixelMap.scale(scaleRatio, scaleRatio);
+        const maxWidth = slot === 'banner' ? 1600 : 512;
+        if (cropW > maxWidth) {
+          const scaleRatio = maxWidth / cropW;
+          await pixelMap.scale(scaleRatio, scaleRatio);
+        }
       }
 
       packer = image.createImagePacker();
