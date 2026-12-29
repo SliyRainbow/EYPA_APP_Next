@@ -52,17 +52,20 @@ class ProfileViewModel extends SessionViewModel {
     error = null;
     notifyListeners();
     try {
-      final result = ownAccount
-          ? await _loadOwnProfileFallback(target)
-          : await repository.get(target);
+      final profileFuture = ownAccount
+          ? _loadOwnProfileFallback(target)
+          : repository.get(target);
+      if (ownAccount) {
+        unawaited(_loadGrowth(request));
+      } else if (isLoggedIn && !isOwnProfile) {
+        unawaited(_loadBlockStatus(request, target));
+      }
+      final result = await profileFuture;
       if (disposed || request != revision) return;
       profile = result;
       following = result.isFollowing;
       if (ownAccount) {
         session.syncProfile(result);
-        unawaited(_loadGrowth(request));
-      } else if (isLoggedIn && !isOwnProfile) {
-        unawaited(_loadBlockStatus(request, target));
       }
     } catch (exception) {
       if (!disposed && request == revision) error = exception.toString();
