@@ -87,6 +87,8 @@ Future<void> showEpisodePickerSheet(
   required List<Episode> Function() episodesBuilder,
   required int Function() activeIndexBuilder,
   required ValueChanged<int> onSelect,
+  bool Function()? autoPlayNextBuilder,
+  ValueChanged<bool>? onToggleAutoPlayNext,
   bool isMusic = false,
 }) {
   return showModalBottomSheet<void>(
@@ -100,6 +102,8 @@ Future<void> showEpisodePickerSheet(
       episodesBuilder: episodesBuilder,
       activeIndexBuilder: activeIndexBuilder,
       onSelect: onSelect,
+      autoPlayNextBuilder: autoPlayNextBuilder,
+      onToggleAutoPlayNext: onToggleAutoPlayNext,
       isMusic: isMusic,
     ),
   );
@@ -111,6 +115,8 @@ class _EpisodePickerSheet extends StatelessWidget {
     required this.episodesBuilder,
     required this.activeIndexBuilder,
     required this.onSelect,
+    this.autoPlayNextBuilder,
+    this.onToggleAutoPlayNext,
     required this.isMusic,
   });
 
@@ -118,6 +124,8 @@ class _EpisodePickerSheet extends StatelessWidget {
   final List<Episode> Function() episodesBuilder;
   final int Function() activeIndexBuilder;
   final ValueChanged<int> onSelect;
+  final bool Function()? autoPlayNextBuilder;
+  final ValueChanged<bool>? onToggleAutoPlayNext;
   final bool isMusic;
 
   @override
@@ -132,6 +140,11 @@ class _EpisodePickerSheet extends StatelessWidget {
         final episodes = episodesBuilder();
         if (episodes.isEmpty) return const SizedBox.shrink();
         final activeIndex = activeIndexBuilder().clamp(0, episodes.length - 1);
+        final showAutoPlay =
+            !isMusic &&
+            autoPlayNextBuilder != null &&
+            onToggleAutoPlayNext != null;
+        final autoPlayNext = showAutoPlay ? autoPlayNextBuilder!() : false;
 
         return ConstrainedBox(
           constraints: BoxConstraints(maxHeight: maxHeight),
@@ -140,25 +153,65 @@ class _EpisodePickerSheet extends StatelessWidget {
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
-                child: Row(
-                  children: [
-                    Text(
-                      '选择${isMusic ? '曲目' : '分集'}',
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
+                child: SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 12,
+                    runSpacing: 4,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '选择${isMusic ? '曲目' : '分集'}',
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '共 ${episodes.length} ${isMusic ? '首' : '集'}',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: cs.onSurfaceVariant,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                    const Spacer(),
-                    Text(
-                      '共 ${episodes.length} ${isMusic ? '首' : '集'}',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: cs.onSurfaceVariant,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
+                      if (showAutoPlay)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '自动连播',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: cs.onSurfaceVariant,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Transform.scale(
+                              scale: 0.82,
+                              alignment: Alignment.centerRight,
+                              child: Switch.adaptive(
+                                key: const ValueKey('episode-autoplay-switch'),
+                                value: autoPlayNext,
+                                onChanged: onToggleAutoPlayNext,
+                                materialTapTargetSize:
+                                    MaterialTapTargetSize.shrinkWrap,
+                              ),
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
                 ),
               ),
               Divider(

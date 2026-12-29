@@ -89,6 +89,7 @@ class AppRouter {
         sharing: dependencies.sharing,
         mediaSession: dependencies.mediaSession,
         backgroundMusic: dependencies.backgroundMusic,
+        settings: dependencies.settings,
         images: dependencies.images,
         player: player,
         comments: CommentsViewModel(
