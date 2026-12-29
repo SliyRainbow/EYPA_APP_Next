@@ -1205,8 +1205,11 @@ class DemoUserCenterRepository implements UserCenterRepository {
   );
 
   @override
-  Future<PageSlice<ViewHistoryItem>> history(int page) async =>
-      PageSlice(const [], false);
+  Future<PageSlice<ViewHistoryItem>> history(
+    int page, {
+    ResourceKind? type,
+    String? keyword,
+  }) async => PageSlice(const [], false);
 
   @override
   Future<void> recordHistory(int articleId) async {}

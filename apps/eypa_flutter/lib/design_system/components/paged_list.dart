@@ -10,6 +10,8 @@ class PagedList<T> extends StatefulWidget {
     required this.model,
     required this.itemBuilder,
     this.emptyMessage = '暂时没有内容',
+    this.emptyActionLabel,
+    this.emptyAction,
     this.padding = const EdgeInsets.all(16),
     this.separatorBuilder,
     this.skeletonBuilder,
@@ -18,6 +20,8 @@ class PagedList<T> extends StatefulWidget {
   final PagedListViewModel<T> model;
   final Widget Function(BuildContext context, T item) itemBuilder;
   final String emptyMessage;
+  final String? emptyActionLabel;
+  final VoidCallback? emptyAction;
   final EdgeInsetsGeometry padding;
   final IndexedWidgetBuilder? separatorBuilder;
   final WidgetBuilder? skeletonBuilder;
@@ -108,7 +112,11 @@ class _PagedListState<T> extends State<PagedList<T>> {
               return StatePanel(message: model.error!, action: model.loadNext);
             }
             if (model.items.isEmpty) {
-              return StatePanel(message: widget.emptyMessage);
+              return StatePanel(
+                message: widget.emptyMessage,
+                actionLabel: widget.emptyActionLabel ?? '重试',
+                action: widget.emptyAction,
+              );
             }
             return Center(
               child: TextButton(
