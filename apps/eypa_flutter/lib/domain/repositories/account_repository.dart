@@ -1,7 +1,7 @@
 import 'package:eypa/domain/models/user_profile.dart';
 
 abstract interface class AccountRepository {
-  Future<AuthenticatedUser> authorize();
+  Future<AuthenticatedUser> authorize({AuthMode authMode = AuthMode.login});
   Future<UserProfile> restore(String credential);
   Future<void> openWebPage(AccountWebPage page);
   void cancelAuthorization();

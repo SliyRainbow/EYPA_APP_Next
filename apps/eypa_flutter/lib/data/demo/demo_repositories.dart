@@ -32,7 +32,9 @@ class DemoApiClient extends ApiClient {
 
 class DemoAccountRepository implements AccountRepository {
   @override
-  Future<AuthenticatedUser> authorize() async => _offline();
+  Future<AuthenticatedUser> authorize({
+    AuthMode authMode = AuthMode.login,
+  }) async => _offline();
   @override
   Future<UserProfile> restore(String credential) async => _offline();
   @override

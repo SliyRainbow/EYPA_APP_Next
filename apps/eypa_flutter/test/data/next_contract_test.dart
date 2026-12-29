@@ -140,6 +140,106 @@ void main() {
   );
 
   test(
+    'OAuth authorize appends auth_mode only for register and forgot-password while preserving PKCE and state',
+    () async {
+      final api = ApiClient(
+        client: MockClient((request) async {
+          if (request.url.path == '/api/oauth/token') {
+            return jsonResponse({
+              'access_token': 'oauth-access-mode',
+              'refresh_token': 'sel.ver',
+              'token_type': 'Bearer',
+              'expires_in': 900,
+              'scope': 'site:user',
+            });
+          }
+          if (request.url.path == '/api/v1/me/profile') {
+            return jsonResponse({
+              'data': {'id': '3', 'username': 'twilight', 'nickname': '暮光闪闪'},
+            });
+          }
+          throw StateError('Unexpected path: ${request.url.path}');
+        }),
+      );
+      addTearDown(api.close);
+
+      final launcher = FakeOAuthLauncher(
+        redirectUri: Uri.parse('eypa://oauth/callback'),
+        onAuthorizeOpened: (url, self) {
+          self.emitCallback(
+            Uri.parse(
+              'eypa://oauth/callback?code=efc_mode_code&state=${url.queryParameters['state']}',
+            ),
+          );
+        },
+      );
+      addTearDown(launcher.dispose);
+
+      final account = NextAccountRepository(api, oauth: launcher);
+
+      await account.authorize();
+      await account.authorize(authMode: AuthMode.register);
+      await account.authorize(authMode: AuthMode.forgotPassword);
+
+      expect(launcher.openedUrls, hasLength(3));
+
+      for (final uri in launcher.openedUrls) {
+        expect(uri.path, '/oauth/authorize');
+        expect(uri.queryParameters['response_type'], 'code');
+        expect(uri.queryParameters['client_id'], defaultNextOAuthClientId);
+        expect(uri.queryParameters['redirect_uri'], 'eypa://oauth/callback');
+        expect(uri.queryParameters['code_challenge'], isNotEmpty);
+        expect(uri.queryParameters['code_challenge_method'], 'S256');
+        expect(uri.queryParameters['state'], isNotEmpty);
+      }
+
+      expect(
+        launcher.openedUrls[0].queryParameters.containsKey('auth_mode'),
+        isFalse,
+      );
+      expect(launcher.openedUrls[1].queryParameters['auth_mode'], 'register');
+      expect(
+        launcher.openedUrls[2].queryParameters['auth_mode'],
+        'forgot-password',
+      );
+    },
+  );
+
+  test(
+    'cancelAuthorization aborts pending register and forgot-password PKCE callbacks cleanly',
+    () async {
+      final api = ApiClient(
+        client: MockClient((_) async => throw StateError('must not exchange')),
+      );
+      addTearDown(api.close);
+
+      final launcher = FakeOAuthLauncher();
+      addTearDown(launcher.dispose);
+
+      final account = NextAccountRepository(api, oauth: launcher);
+
+      for (final mode in [AuthMode.register, AuthMode.forgotPassword]) {
+        final pending = account.authorize(authMode: mode);
+        await pumpEventQueue();
+        account.cancelAuthorization();
+        await expectLater(
+          pending,
+          throwsA(
+            isA<ApiException>()
+                .having((e) => e.errorCode, 'errorCode', 'access_denied')
+                .having((e) => e.message, 'message', '已取消授权登录'),
+          ),
+        );
+      }
+
+      expect(launcher.openedUrls.map((u) => u.queryParameters['auth_mode']), [
+        'register',
+        'forgot-password',
+      ]);
+    },
+  );
+
+  test(
     'mismatched OAuth state and obsolete v1 Cookie credentials fail closed',
     () async {
       final api = ApiClient(
