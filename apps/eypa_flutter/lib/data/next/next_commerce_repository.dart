@@ -839,7 +839,7 @@ class NextCommerceRepository implements CommerceRepository {
     final raw = jsonObject(
       await client.request(
         'POST',
-        '/api/v1/commerce/orders/pay-batch',
+        '/api/v1/commerce/orders/pay/batch',
         requireLogin: true,
         body: {
           'orderIds': normalizedIds,
@@ -878,7 +878,7 @@ class NextCommerceRepository implements CommerceRepository {
     final raw = jsonObject(
       await client.request(
         'POST',
-        '/api/v1/commerce/payment-groups/$groupId/sync',
+        '/api/v1/commerce/payments/groups/$groupId/sync',
         requireLogin: true,
       ),
     );
