@@ -1,3 +1,4 @@
+import '../../domain/models/active_session.dart';
 import '../../domain/models/commerce.dart';
 import '../../domain/models/community_post.dart';
 import '../../domain/models/content_section.dart';
@@ -197,6 +198,12 @@ ProfileVisibilityLevel decodeProfileVisibilityLevel(String raw) =>
       'PRIVATE' => ProfileVisibilityLevel.privateProfile,
       _ => ProfileVisibilityLevel.publicProfile,
     };
+
+SessionChannel decodeSessionChannel(String raw) => switch (raw.toUpperCase()) {
+  'WEB' => SessionChannel.web,
+  'NATIVE' => SessionChannel.native,
+  _ => SessionChannel.unknown,
+};
 
 extension NextSearchSort on SearchSort {
   String get wireValue => switch (this) {

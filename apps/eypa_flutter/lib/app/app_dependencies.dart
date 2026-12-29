@@ -105,8 +105,11 @@ class AppDependencies {
     final prefs =
         preferencesStore ??
         (demo ? MemoryPreferencesStore() : const PlatformPreferencesStore());
+    final accountRepo = demo
+        ? DemoAccountRepository()
+        : NextAccountRepository(api, oauth: oauth);
     final session = Session(
-      demo ? DemoAccountRepository() : NextAccountRepository(api, oauth: oauth),
+      accountRepo,
       demo
           ? MemoryTokenStore()
           : ScopedTokenStore(
@@ -115,6 +118,9 @@ class AppDependencies {
             ),
     );
     final client = NextClient(api, session);
+    if (accountRepo is NextAccountRepository) {
+      accountRepo.attachClient(client);
+    }
     final nextMedia = demo ? null : NextMediaGateway(client);
     final media = MediaAccessCoordinator(
       nextMedia ?? DemoMediaGateway(),

@@ -1,9 +1,12 @@
 import 'dart:async';
 import '../../core/network/api_client.dart';
+import '../../domain/models/active_session.dart';
 import '../../domain/models/user_profile.dart';
 import '../../domain/repositories/account_repository.dart';
 import '../../platform/oauth/oauth_launcher.dart';
+import 'next_client.dart';
 import 'next_credentials.dart';
+import 'next_enum_codec.dart';
 import 'next_error.dart';
 import 'next_pkce.dart';
 import 'next_response.dart';
@@ -18,6 +21,7 @@ class NextAccountRepository
   NextAccountRepository(
     this.api, {
     OAuthLauncher? oauth,
+    this.client,
     this.clientId = defaultNextOAuthClientId,
     this.authorizationTimeout = const Duration(minutes: 5),
   }) : oauth = oauth ?? const UnsupportedOAuthLauncher();
@@ -27,7 +31,20 @@ class NextAccountRepository
   final String clientId;
   final Duration authorizationTimeout;
 
+  NextClient? client;
   _PendingAuthorization? _pending;
+
+  void attachClient(NextClient nextClient) {
+    client = nextClient;
+  }
+
+  NextClient _requireClient() {
+    final activeClient = client;
+    if (activeClient == null) {
+      throw const ApiException('请先登录', statusCode: 401);
+    }
+    return activeClient;
+  }
 
   @override
   Future<AuthenticatedUser> authorize({
@@ -186,6 +203,53 @@ class NextAccountRepository
       /* Local secure storage is already wiped; transient offline errors must not block logout. */
     }
   }
+
+  @override
+  Future<List<ActiveSession>> listActiveSessions() async {
+    final data = await _requireClient().request(
+      'GET',
+      '/api/v1/auth/sessions',
+      requireLogin: true,
+    );
+    return objects(data).map(decodeActiveSession).toList(growable: false);
+  }
+
+  @override
+  Future<void> revokeSession(String sessionId) async {
+    final trimmed = sessionId.trim();
+    if (trimmed.isEmpty) {
+      throw const ApiException('无效的会话标识', statusCode: 400);
+    }
+    await _requireClient().request(
+      'DELETE',
+      '/api/v1/auth/sessions/${Uri.encodeComponent(trimmed)}',
+      requireLogin: true,
+    );
+  }
+
+  @override
+  Future<void> revokeOtherSessions() async {
+    await _requireClient().request(
+      'DELETE',
+      '/api/v1/auth/sessions/others',
+      requireLogin: true,
+    );
+  }
+}
+
+ActiveSession decodeActiveSession(JsonMap data) {
+  final id = '${data['id'] ?? ''}'.trim();
+  if (id.isEmpty) {
+    throw const ApiException('NEXT 会话标识无效');
+  }
+  return ActiveSession(
+    id: id,
+    familyId: '${data['familyId'] ?? ''}'.trim(),
+    channel: decodeSessionChannel('${data['clientChannel'] ?? ''}'),
+    issuedAt: nextTimestamp(data['issuedAt']),
+    expiresAt: nextTimestamp(data['expiresAt']),
+    current: data['current'] == true,
+  );
 }
 
 class _PendingAuthorization {

@@ -1,3 +1,4 @@
+import 'package:eypa/domain/models/active_session.dart';
 import 'package:eypa/domain/models/user_profile.dart';
 
 abstract interface class AccountRepository {
@@ -5,6 +6,9 @@ abstract interface class AccountRepository {
   Future<UserProfile> restore(String credential);
   Future<void> openWebPage(AccountWebPage page);
   void cancelAuthorization();
+  Future<List<ActiveSession>> listActiveSessions();
+  Future<void> revokeSession(String sessionId);
+  Future<void> revokeOtherSessions();
 }
 
 abstract interface class RenewableAccountRepository
