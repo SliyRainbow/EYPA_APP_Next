@@ -80,9 +80,18 @@ class _DiscoverScreenState extends State<DiscoverScreen>
 
   void _submit(String value) {
     _debounce?.cancel();
+    widget.model.recordSearchQuery(value);
     _applyQuery(value);
     unawaited(widget.model.updateSearchMeta(value));
     _searchFocus.unfocus();
+  }
+
+  void _selectSearchTerm(String term) {
+    final trimmed = term.trim();
+    if (trimmed.isEmpty) return;
+    _search.text = trimmed;
+    _search.selection = TextSelection.collapsed(offset: trimmed.length);
+    _submit(trimmed);
   }
 
   bool get _isContentScope =>
@@ -164,6 +173,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     _browseCategory = widget.model.category;
     _searchScope = _browseCategory ?? _scopeAllWorks;
     setState(() => _searching = true);
+    widget.model.setSearchMode(true);
     _searchTransition.duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 300);
@@ -181,6 +191,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     _debounce?.cancel();
     _searchFocus.unfocus();
     _search.clear();
+    widget.model.setSearchMode(false);
     widget.model.clearSearchMeta();
     if (widget.model.query != null || widget.model.hasActiveSearchFilters) {
       widget.model.refresh(category: _browseCategory, resetSearchFilters: true);
@@ -378,9 +389,12 @@ class _DiscoverScreenState extends State<DiscoverScreen>
       if (widget.openUser != null) _scopeUsers,
     ];
     return ListenableBuilder(
-      listenable: widget.model,
+      listenable: Listenable.merge([widget.model, _search]),
       builder: (context, _) {
+        final isEmptyInput = _search.text.trim().isEmpty;
         final suggestions = widget.model.suggestions;
+        final recentSearches = widget.model.recentSearches;
+        final trendingTerms = widget.model.trendingTerms;
         final filter = widget.model.searchFilter;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -519,7 +533,111 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                   ),
                 ),
             ],
-            if (suggestions.isNotEmpty)
+            if (isEmptyInput && recentSearches.isNotEmpty)
+              Column(
+                key: const ValueKey('discover-recent-searches'),
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 8, 2),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.history,
+                          size: 14,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          '最近搜索',
+                          style: Theme.of(context).textTheme.labelMedium
+                              ?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                        const Spacer(),
+                        TextButton(
+                          key: const ValueKey('discover-clear-recent-searches'),
+                          onPressed: widget.model.clearRecentSearches,
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            minimumSize: const Size(0, 28),
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                          ),
+                          child: const Text('清空'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+                    child: Row(
+                      children: [
+                        for (final term in recentSearches)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: InputChip(
+                              visualDensity: VisualDensity.compact,
+                              avatar: const Icon(Icons.history, size: 14),
+                              label: Text(term),
+                              deleteButtonTooltipMessage: '删除搜索记录',
+                              onPressed: () => _selectSearchTerm(term),
+                              onDeleted: () =>
+                                  widget.model.removeRecentSearch(term),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            if (isEmptyInput && trendingTerms.isNotEmpty)
+              Column(
+                key: const ValueKey('discover-trending-searches'),
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.local_fire_department_outlined,
+                          size: 14,
+                          color: scheme.primary,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          '热门搜索',
+                          style: Theme.of(context).textTheme.labelMedium
+                              ?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+                    child: Row(
+                      children: [
+                        for (final item in trendingTerms)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ActionChip(
+                              visualDensity: VisualDensity.compact,
+                              avatar: Icon(
+                                Icons.local_fire_department_outlined,
+                                size: 14,
+                                color: scheme.primary,
+                              ),
+                              label: Text(item.term),
+                              onPressed: () => _selectSearchTerm(item.term),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            if (!isEmptyInput && suggestions.isNotEmpty)
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
@@ -533,13 +651,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                             visualDensity: VisualDensity.compact,
                             avatar: const Icon(Icons.search, size: 14),
                             label: Text(suggestion),
-                            onPressed: () {
-                              _search.text = suggestion;
-                              _search.selection = TextSelection.collapsed(
-                                offset: suggestion.length,
-                              );
-                              _submit(suggestion);
-                            },
+                            onPressed: () => _selectSearchTerm(suggestion),
                           ),
                         ),
                   ],

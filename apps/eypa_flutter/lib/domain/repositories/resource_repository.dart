@@ -27,6 +27,7 @@ abstract interface class ResourceRepository {
   });
   Future<List<TaxonomyTerm>> taxonomyTerms({ResourceKind? kind});
   Future<List<String>> searchSuggestions(String query);
+  Future<List<TrendingSearchTerm>> trendingSearchTerms({int limit = 10});
   Future<SearchOverview?> searchOverview(String query);
   Future<Resource> detail(int id);
   Future<List<ContentSection>> sections();

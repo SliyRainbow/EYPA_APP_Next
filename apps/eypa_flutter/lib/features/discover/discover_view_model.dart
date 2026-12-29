@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:math';
+import '../../app/app_settings.dart';
 import '../../core/auth/session.dart';
 import '../../core/paging/paged_list_view_model.dart';
 import '../../domain/models/community_post.dart';
 import '../../domain/models/content_section.dart';
 import '../../domain/models/page_slice.dart';
 import '../../domain/models/resource.dart';
+import '../../domain/models/search_history.dart';
 import '../../domain/models/user_profile.dart';
 import '../../domain/repositories/community_repository.dart';
 import '../../domain/repositories/profile_repository.dart';
@@ -26,26 +28,36 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     CommunityRepository? community,
     ProfileRepository? profiles,
     Session? session,
+    AppSettings? settings,
   }) : this._(
          _DiscoverQuery(repository),
+         settings,
          community: community,
          profiles: profiles,
          session: session,
        );
 
   DiscoverViewModel._(
-    this._request, {
+    this._request,
+    this._settings, {
     this.community,
     this.profiles,
     this.session,
   }) : super(_request.fetch, (item) => item.id) {
     session?.addListener(_onSessionChanged);
+    if (_settings != null) {
+      _lastSettingsHistory = _settings.recentSearches;
+      _settings.addListener(_onSettingsChanged);
+    }
   }
 
   final _DiscoverQuery _request;
   final CommunityRepository? community;
   final ProfileRepository? profiles;
   final Session? session;
+  final AppSettings? _settings;
+  final SearchHistory _fallbackHistory = SearchHistory();
+  List<String> _lastSettingsHistory = const [];
 
   late final PagedListViewModel<CommunityPost> topicResults =
       PagedListViewModel<CommunityPost>((page) async {
@@ -70,10 +82,20 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
   List<ContentSection> _sections = const [ContentSection(null, '推荐')];
   List<TaxonomyTerm> _allTaxonomy = const [];
   List<String> suggestions = const [];
+  List<TrendingSearchTerm> _trendingTerms = const [];
   SearchOverview? searchOverview;
   int _metaRevision = 0;
+  int _trendingRevision = 0;
+  int _trendingLoadedGeneration = -1;
+  bool _trendingLoaded = false;
+  bool _trendingLoading = false;
+  bool _inSearchMode = false;
 
   List<ContentSection> get sections => _sections;
+  List<TrendingSearchTerm> get trendingTerms => _trendingTerms;
+  bool get trendingLoading => _trendingLoading;
+  List<String> get recentSearches =>
+      _settings?.recentSearches ?? _fallbackHistory.entries;
   String? get query => _request.query;
   int? get category => _request.category;
   String? get taxonomyKey => _request.taxonomyKey;
@@ -102,16 +124,116 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
   int _lastGeneration = -1;
   String? sectionsError;
 
+  void _onSettingsChanged() {
+    if (_closed || _settings == null) return;
+    final next = _settings.recentSearches;
+    if (_listEquals(_lastSettingsHistory, next)) return;
+    _lastSettingsHistory = next;
+    notifyListeners();
+  }
+
   void _onSessionChanged() {
     final gen = session?.generation ?? -1;
     if (_closed || gen == _lastGeneration) return;
     _lastGeneration = gen;
+    _trendingRevision++;
+    _trendingLoaded = false;
+    _trendingLoadedGeneration = -1;
+    if (_trendingTerms.isNotEmpty || _trendingLoading) {
+      _trendingTerms = const [];
+      _trendingLoading = false;
+      notifyListeners();
+    }
+    if (_inSearchMode) {
+      unawaited(loadTrendingTerms(force: true));
+    }
     if (_request.homeMode == HomeFeedMode.following && !isLoggedIn) {
       _request.homeMode = HomeFeedMode.recommended;
     }
     if (query == null && category == null) {
       refresh(discard: true);
     }
+  }
+
+  void setSearchMode(bool active) {
+    if (_closed || _inSearchMode == active) return;
+    _inSearchMode = active;
+    if (active) {
+      unawaited(loadTrendingTerms());
+    }
+  }
+
+  Future<void> loadTrendingTerms({bool force = false, int limit = 10}) async {
+    if (_closed) return;
+    final gen = session?.generation ?? -1;
+    if (!force && _trendingLoaded && _trendingLoadedGeneration == gen) {
+      return;
+    }
+    final rev = ++_trendingRevision;
+    _trendingLoading = true;
+    notifyListeners();
+    try {
+      final terms = await _request.repository.trendingSearchTerms(limit: limit);
+      if (_closed || rev != _trendingRevision) return;
+      _trendingTerms = List.unmodifiable(terms);
+      _trendingLoaded = true;
+      _trendingLoadedGeneration = gen;
+    } catch (_) {
+      if (_closed || rev != _trendingRevision) return;
+      _trendingLoaded = false;
+      if (force) {
+        _trendingTerms = const [];
+      }
+    } finally {
+      if (!_closed && rev == _trendingRevision) {
+        _trendingLoading = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  void recordSearchQuery(String rawQuery) {
+    if (_closed) return;
+    final settings = _settings;
+    if (settings != null) {
+      settings.recordRecentSearch(rawQuery);
+      return;
+    }
+    if (_fallbackHistory.record(rawQuery)) {
+      notifyListeners();
+    }
+  }
+
+  void removeRecentSearch(String query) {
+    if (_closed) return;
+    final settings = _settings;
+    if (settings != null) {
+      settings.removeRecentSearch(query);
+      return;
+    }
+    if (_fallbackHistory.remove(query)) {
+      notifyListeners();
+    }
+  }
+
+  void clearRecentSearches() {
+    if (_closed) return;
+    final settings = _settings;
+    if (settings != null) {
+      settings.clearRecentSearches();
+      return;
+    }
+    if (_fallbackHistory.clear()) {
+      notifyListeners();
+    }
+  }
+
+  static bool _listEquals(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   Future<void> initialize() async {
@@ -343,6 +465,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     if (_closed) return;
     _closed = true;
     session?.removeListener(_onSessionChanged);
+    _settings?.removeListener(_onSettingsChanged);
     topicResults.dispose();
     userResults.dispose();
     super.dispose();

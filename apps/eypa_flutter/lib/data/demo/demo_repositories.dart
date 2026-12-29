@@ -316,6 +316,39 @@ class DemoResourceRepository implements ResourceRepository {
   Future<List<String>> searchSuggestions(String query) async => const [];
 
   @override
+  Future<List<TrendingSearchTerm>> trendingSearchTerms({int limit = 10}) async {
+    final clampedLimit = limit.clamp(1, 10);
+    final counts = <String, ({int count, double score})>{};
+    for (final resource in resources) {
+      for (final rawTag in resource.tags) {
+        final tag = rawTag.trim();
+        if (tag.isEmpty) continue;
+        final existing = counts[tag];
+        final addition = 1.0 + resource.views / 1000.0 + resource.likes / 100.0;
+        counts[tag] = (
+          count: (existing?.count ?? 0) + 1,
+          score: (existing?.score ?? 0.0) + addition,
+        );
+      }
+    }
+    final sorted = counts.entries.toList()
+      ..sort((a, b) {
+        final byScore = b.value.score.compareTo(a.value.score);
+        if (byScore != 0) return byScore;
+        return b.value.count.compareTo(a.value.count);
+      });
+    return List.unmodifiable([
+      for (var i = 0; i < sorted.length && i < clampedLimit; i++)
+        TrendingSearchTerm(
+          term: sorted[i].key,
+          tagId: '${i + 1}',
+          count: sorted[i].value.count,
+          score: double.parse(sorted[i].value.score.toStringAsFixed(2)),
+        ),
+    ]);
+  }
+
+  @override
   Future<SearchOverview?> searchOverview(String query) async => null;
 
   @override

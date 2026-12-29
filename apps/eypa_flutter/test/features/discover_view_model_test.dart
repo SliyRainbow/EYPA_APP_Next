@@ -1,10 +1,16 @@
-import 'package:eypa/domain/models/page_slice.dart';
 import 'dart:async';
 
+import 'package:eypa/app/app_settings.dart';
+import 'package:eypa/core/auth/session.dart';
 import 'package:eypa/data/demo/demo_repositories.dart';
+import 'package:eypa/data/demo/memory_token_store.dart';
 import 'package:eypa/domain/models/content_section.dart';
-import 'package:eypa/features/discover/discover_view_model.dart';
+import 'package:eypa/domain/models/page_slice.dart';
 import 'package:eypa/domain/models/resource.dart';
+import 'package:eypa/domain/models/search_history.dart';
+import 'package:eypa/domain/models/user_profile.dart';
+import 'package:eypa/features/discover/discover_view_model.dart';
+import 'package:eypa/platform/preferences/preferences_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class ControlledResources extends DemoResourceRepository {
@@ -340,4 +346,130 @@ void main() {
       await cleared;
     },
   );
+
+  test(
+    'SearchHistory trims/normalizes whitespace, skips blank or overly long queries, deduplicates, caps at 10, and supports remove/clear',
+    () {
+      final history = SearchHistory();
+      expect(history.record('   '), isFalse);
+      expect(history.record('a' * 61), isFalse);
+      expect(history.isEmpty, isTrue);
+
+      for (var i = 1; i <= 12; i++) {
+        expect(history.record('  query   $i  '), isTrue);
+      }
+      expect(history.entries, hasLength(10));
+      expect(history.entries.first, 'query 12');
+      expect(history.entries.last, 'query 3');
+
+      // Case-insensitive deduplication promotes existing term to front.
+      expect(history.record('QUERY   5'), isTrue);
+      expect(history.entries.first, 'QUERY 5');
+      expect(history.entries, hasLength(10));
+      expect(
+        history.entries.where((e) => e.toLowerCase() == 'query 5'),
+        hasLength(1),
+      );
+
+      // Single removal and clear-all.
+      expect(history.remove('query 5'), isTrue);
+      expect(history.remove('missing'), isFalse);
+      expect(history.entries, hasLength(9));
+      expect(history.clear(), isTrue);
+      expect(history.clear(), isFalse);
+      expect(history.isEmpty, isTrue);
+    },
+  );
+
+  test(
+    'AppSettings persists recent searches across restarts and DiscoverViewModel reflects updates',
+    () async {
+      final store = MemoryPreferencesStore();
+      final firstSettings = AppSettings(store: store);
+      addTearDown(firstSettings.dispose);
+      final repository = DemoResourceRepository();
+      final model = DiscoverViewModel(repository, settings: firstSettings);
+      addTearDown(model.dispose);
+
+      model.recordSearchQuery('  小马   动画  ');
+      model.recordSearchQuery('同人短片');
+      model.recordSearchQuery('小马 动画');
+      expect(model.recentSearches, ['小马 动画', '同人短片']);
+
+      model.removeRecentSearch('同人短片');
+      expect(model.recentSearches, ['小马 动画']);
+
+      // Restore into a fresh AppSettings instance using the same store.
+      final restoredSettings = AppSettings(store: store);
+      addTearDown(restoredSettings.dispose);
+      await restoredSettings.restore();
+      expect(restoredSettings.recentSearches, ['小马 动画']);
+
+      restoredSettings.clearRecentSearches();
+      final afterClear = AppSettings(store: store);
+      addTearDown(afterClear.dispose);
+      await afterClear.restore();
+      expect(afterClear.recentSearches, isEmpty);
+    },
+  );
+
+  test(
+    'DiscoverViewModel loads trending terms on search mode, degrades gracefully on error, and refreshes safely on session change',
+    () async {
+      var failTrending = true;
+      var callCount = 0;
+      final repository = _TrendingTestRepository((limit) async {
+        callCount++;
+        if (failTrending) {
+          throw StateError('trending unavailable');
+        }
+        return [
+          TrendingSearchTerm(
+            term: callCount <= 2 ? '公开热词' : '登录后热词',
+            tagId: '$callCount',
+            count: 10,
+            score: 5.0,
+          ),
+        ];
+      });
+      final session = Session(_StubAccountRepository(), MemoryTokenStore());
+      addTearDown(session.dispose);
+      final model = DiscoverViewModel(repository, session: session);
+      addTearDown(model.dispose);
+
+      // Failure degrades gracefully to empty trending list without throwing.
+      await model.loadTrendingTerms();
+      expect(model.trendingTerms, isEmpty);
+      expect(model.trendingLoading, isFalse);
+
+      // Subsequent open retries because failed load was not cached.
+      failTrending = false;
+      model.setSearchMode(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(model.trendingTerms.map((t) => t.term), ['公开热词']);
+
+      // Session change invalidates previous trending terms and refreshes while in search mode.
+      await session.authorize();
+      await Future<void>.delayed(Duration.zero);
+      expect(model.trendingTerms.map((t) => t.term), ['登录后热词']);
+    },
+  );
+}
+
+class _TrendingTestRepository extends DemoResourceRepository {
+  _TrendingTestRepository(this._onTrending);
+
+  final Future<List<TrendingSearchTerm>> Function(int limit) _onTrending;
+
+  @override
+  Future<List<TrendingSearchTerm>> trendingSearchTerms({int limit = 10}) =>
+      _onTrending(limit);
+}
+
+class _StubAccountRepository extends DemoAccountRepository {
+  @override
+  Future<AuthenticatedUser> authorize({
+    AuthMode authMode = AuthMode.login,
+  }) async =>
+      const AuthenticatedUser(UserProfile(1, 'Tester', '', '', ''), 'token-1');
 }
