@@ -69,6 +69,32 @@ class SearchOverview {
   };
 }
 
+class TrendingSearchTerm {
+  const TrendingSearchTerm({
+    required this.term,
+    this.tagId,
+    this.count = 0,
+    this.score = 0,
+  });
+
+  final String term;
+  final String? tagId;
+  final int count;
+  final double score;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TrendingSearchTerm &&
+          term == other.term &&
+          tagId == other.tagId &&
+          count == other.count &&
+          score == other.score;
+
+  @override
+  int get hashCode => Object.hash(term, tagId, count, score);
+}
+
 enum SearchSort {
   relevance('综合相关'),
   newest('最新发布'),

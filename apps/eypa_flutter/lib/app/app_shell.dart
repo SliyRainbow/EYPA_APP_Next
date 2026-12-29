@@ -42,6 +42,7 @@ class _AppShellState extends State<AppShell> {
     community: widget.dependencies.community,
     profiles: widget.dependencies.profiles,
     session: widget.dependencies.session,
+    settings: widget.dependencies.settings,
   );
   late final _messagesModel = MessagesViewModel(
     widget.dependencies.messages,

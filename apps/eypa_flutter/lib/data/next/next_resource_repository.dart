@@ -224,6 +224,39 @@ class NextResourceRepository
   }
 
   @override
+  Future<List<TrendingSearchTerm>> trendingSearchTerms({int limit = 10}) async {
+    final clampedLimit = limit.clamp(1, 10);
+    final raw = await client.request(
+      'GET',
+      '/api/v1/search/trending',
+      query: {'limit': '$clampedLimit'},
+    );
+    if (raw is! List) return const [];
+    final parsed = <TrendingSearchTerm>[];
+    for (final item in objects(raw)) {
+      final term = plainText(item['term']).trim();
+      if (term.isEmpty) continue;
+      final rawTagId = item['tagId'];
+      final tagIdText = rawTagId == null ? null : '$rawTagId'.trim();
+      final tagId = tagIdText == null || tagIdText.isEmpty ? null : tagIdText;
+      final rawScore = item['score'];
+      final score = rawScore is num && rawScore.isFinite
+          ? rawScore.toDouble()
+          : (double.tryParse('${rawScore ?? ''}') ?? 0.0);
+      parsed.add(
+        TrendingSearchTerm(
+          term: term,
+          tagId: tagId,
+          count: number(item['count']),
+          score: score.isFinite ? score : 0.0,
+        ),
+      );
+      if (parsed.length >= clampedLimit) break;
+    }
+    return List.unmodifiable(parsed);
+  }
+
+  @override
   Future<SearchOverview?> searchOverview(String query) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return null;
