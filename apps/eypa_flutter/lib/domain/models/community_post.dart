@@ -228,7 +228,8 @@ class CommunityPost {
     required this.plate,
     required this.date,
     this.lastActive = '',
-    this.editableText = '',
+    this._editableText = '',
+    this._resolveEditableText,
     this.boardSlug = '',
     this.topicSubject = '',
     this.type = 'DISCUSSION',
@@ -253,13 +254,15 @@ class CommunityPost {
 
   final int id, authorId, replies, views, score, favorites;
   final int? authorLevel, acceptedReplyId, version;
-  final String title, author, avatar, body, editableText;
+  final String title, author, avatar, body, _editableText;
+  final String Function()? _resolveEditableText;
   final String plate, boardSlug, topicSubject, type, date, lastActive, cover;
   final ForumPoll? poll;
   final bool canReply, isSticky, isFeatured, solved, isFavorited;
   final CommunityVote vote;
   final List<String> tags;
 
+  String get editableText => _resolveEditableText?.call() ?? _editableText;
   bool get isQuestion => type.toUpperCase() == 'QUESTION';
 
   CommunityPost copyWith({
@@ -274,7 +277,8 @@ class CommunityPost {
     author: author,
     avatar: avatar,
     body: body,
-    editableText: editableText,
+    editableText: _editableText,
+    resolveEditableText: _resolveEditableText,
     plate: plate,
     boardSlug: boardSlug,
     topicSubject: topicSubject,
