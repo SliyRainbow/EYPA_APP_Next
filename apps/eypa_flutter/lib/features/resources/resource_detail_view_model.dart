@@ -40,8 +40,11 @@ class ResourceDetailViewModel extends SessionViewModel {
     this.userCenter,
     this.videoRoomGateway,
     bool initialDanmakuEnabled = true,
+    int initialEpisode = 0,
   }) : _summary = resource,
        danmakuEnabled = initialDanmakuEnabled,
+       episode = initialEpisode < 0 ? 0 : initialEpisode,
+       _pendingInitialEpisode = initialEpisode > 0 ? initialEpisode : null,
        super(session);
 
   final ResourceRepository repository;
@@ -61,7 +64,8 @@ class ResourceDetailViewModel extends SessionViewModel {
   Resource resource;
   bool loading = true, saving = false, changed = false;
   String? error, actionError;
-  int episode = 0;
+  int episode;
+  int? _pendingInitialEpisode;
 
   UserProfile? author;
   bool following = false, followBusy = false;
@@ -171,6 +175,7 @@ class ResourceDetailViewModel extends SessionViewModel {
         views: _summary.views,
       );
       episode = 0;
+      _pendingInitialEpisode = null;
       saving = false;
       author = null;
       following = false;
@@ -221,7 +226,14 @@ class ResourceDetailViewModel extends SessionViewModel {
         }
         unawaited(loadReadingProgress());
       }
-      episode = 0;
+      final requestedEpisode = _pendingInitialEpisode;
+      _pendingInitialEpisode = null;
+      episode =
+          requestedEpisode != null &&
+              requestedEpisode >= 0 &&
+              requestedEpisode < resource.episodes.length
+          ? requestedEpisode
+          : 0;
       if (resource.kind == ResourceKind.music) {
         unawaited(loadLyrics());
       } else if (resource.kind == ResourceKind.video) {

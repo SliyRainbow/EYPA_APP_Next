@@ -30,6 +30,7 @@ class MusicPlayerPanel extends StatefulWidget {
     this.onNext,
     this.onOpenQueue,
     this.onReport,
+    this.reattachedSource,
   });
 
   final PlaybackAdapter player;
@@ -46,6 +47,7 @@ class MusicPlayerPanel extends StatefulWidget {
   final VoidCallback? onNext;
   final VoidCallback? onOpenQueue;
   final VoidCallback? onReport;
+  final String? reattachedSource;
 
   @override
   State<MusicPlayerPanel> createState() => _MusicPlayerPanelState();
@@ -68,13 +70,32 @@ class _MusicPlayerPanelState extends State<MusicPlayerPanel> {
   bool _pendingInstantCenter = false;
   bool _userScrolling = false;
   Timer? _resumeFollowTimer;
+  String? _pendingReattachSource;
+
+  bool _isAlreadyOpenFor(String source) {
+    if (source.isEmpty ||
+        !widget.player.initialized ||
+        widget.player.error != null) {
+      return false;
+    }
+    if (widget.player.currentSource == source) {
+      _pendingReattachSource = null;
+      return true;
+    }
+    if (_pendingReattachSource != null && _pendingReattachSource == source) {
+      _pendingReattachSource = null;
+      return true;
+    }
+    return false;
+  }
 
   @override
   void initState() {
     super.initState();
+    _pendingReattachSource = widget.reattachedSource;
     widget.player.addListener(_onPlayback);
     _resetLyrics();
-    if (widget.source.isNotEmpty) {
+    if (widget.source.isNotEmpty && !_isAlreadyOpenFor(widget.source)) {
       unawaited(widget.player.open(widget.source));
     }
   }
@@ -85,6 +106,7 @@ class _MusicPlayerPanelState extends State<MusicPlayerPanel> {
     if (oldWidget.player != widget.player) {
       oldWidget.player.removeListener(_onPlayback);
       widget.player.addListener(_onPlayback);
+      _pendingReattachSource = widget.reattachedSource;
     }
     if (oldWidget.lrcLines != widget.lrcLines ||
         oldWidget.source != widget.source ||
@@ -98,7 +120,7 @@ class _MusicPlayerPanelState extends State<MusicPlayerPanel> {
       _pendingInstantCenter = true;
       _userScrolling = false;
       _resumeFollowTimer?.cancel();
-      if (widget.source.isNotEmpty) {
+      if (widget.source.isNotEmpty && !_isAlreadyOpenFor(widget.source)) {
         unawaited(widget.player.open(widget.source));
       }
     }

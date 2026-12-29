@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../design_system/components/brand_emblem_badge.dart';
+import '../design_system/components/media_image.dart';
 import '../domain/repositories/comment_repository.dart';
 import '../features/community/community_screen.dart';
 import '../features/community/community_view_model.dart';
@@ -9,6 +10,7 @@ import '../features/discover/discover_view_model.dart';
 import '../features/mall/mall_screen.dart';
 import '../features/messaging/messages_screen.dart';
 import '../features/messaging/messages_view_model.dart';
+import '../features/playback/background_music.dart';
 import 'app_dependencies.dart';
 import 'app_router.dart';
 
@@ -260,43 +262,7 @@ class _AppShellState extends State<AppShell> {
                   builder: (context, _) {
                     final music = widget.dependencies.backgroundMusic;
                     if (!music.active) return const SizedBox.shrink();
-                    return Material(
-                      color: Theme.of(context).colorScheme.surfaceContainerHigh,
-                      child: Row(
-                        children: [
-                          const SizedBox(width: 16),
-                          const Icon(Icons.music_note_rounded),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              music.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: music.playing ? '暂停音乐' : '继续播放',
-                            onPressed: music.toggle,
-                            icon: Icon(
-                              music.playing
-                                  ? Icons.pause_rounded
-                                  : Icons.play_arrow_rounded,
-                            ),
-                          ),
-                          if (music.hasNext)
-                            IconButton(
-                              tooltip: '下一首',
-                              onPressed: music.next,
-                              icon: const Icon(Icons.skip_next_rounded),
-                            ),
-                          IconButton(
-                            tooltip: '停止播放',
-                            onPressed: music.stop,
-                            icon: const Icon(Icons.close_rounded),
-                          ),
-                        ],
-                      ),
-                    );
+                    return _buildMiniPlayer(context, music);
                   },
                 ),
               ],
@@ -318,6 +284,240 @@ class _AppShellState extends State<AppShell> {
                 ),
         );
       },
+    );
+  }
+
+  String _miniPlayerSubtitle(BackgroundMusic music) {
+    final artist = music.artist.trim();
+    final album = music.album.trim();
+    final title = music.title.trim();
+    final parts = <String>[
+      if (artist.isNotEmpty) artist,
+      if (album.isNotEmpty && album != artist && album != title) album,
+    ];
+    return parts.join(' · ');
+  }
+
+  Widget _buildMiniPlayer(BuildContext context, BackgroundMusic music) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final error = music.error;
+
+    if (error != null) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+        child: Material(
+          key: const ValueKey('mini-player-error-banner'),
+          color: scheme.errorContainer,
+          borderRadius: BorderRadius.circular(12),
+          clipBehavior: Clip.antiAlias,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.error_outline_rounded,
+                  size: 20,
+                  color: scheme.onErrorContainer,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    error,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: scheme.onErrorContainer,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    foregroundColor: scheme.onErrorContainer,
+                    minimumSize: const Size(48, 48),
+                  ),
+                  onPressed: () => unawaited(music.retry()),
+                  child: const Text('重试'),
+                ),
+                IconButton(
+                  tooltip: '停止播放',
+                  color: scheme.onErrorContainer,
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
+                  onPressed: music.stop,
+                  icon: const Icon(Icons.close_rounded, size: 20),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final subtitle = _miniPlayerSubtitle(music);
+    final resource = music.resource;
+    final progressSource = music.playbackListenable ?? music;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+      child: Material(
+        key: const ValueKey('mini-player-bar'),
+        color: scheme.surfaceContainerLow,
+        elevation: 3,
+        shadowColor: scheme.primary.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListenableBuilder(
+              listenable: progressSource,
+              builder: (_, _) => LinearProgressIndicator(
+                key: const ValueKey('mini-player-progress'),
+                value: music.progress,
+                minHeight: 3,
+                backgroundColor: scheme.secondaryContainer,
+                valueColor: AlwaysStoppedAnimation<Color>(scheme.primary),
+              ),
+            ),
+            Row(
+              children: [
+                Expanded(
+                  child: InkWell(
+                    key: const ValueKey('mini-player-track-area'),
+                    onTap: resource == null
+                        ? null
+                        : () => _routes.resource(context, resource),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+                      child: Row(
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: SizedBox(
+                              width: 44,
+                              height: 44,
+                              child: music.cover.isNotEmpty
+                                  ? MediaImage(
+                                      source: music.cover,
+                                      cache: widget.dependencies.images,
+                                      decodeWidth: 120,
+                                    )
+                                  : ColoredBox(
+                                      color: scheme.secondaryContainer,
+                                      child: Icon(
+                                        Icons.music_note_rounded,
+                                        color: scheme.primary,
+                                      ),
+                                    ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        music.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.titleSmall
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w600,
+                                              color: scheme.onSurface,
+                                            ),
+                                      ),
+                                    ),
+                                    if (resource != null) ...[
+                                      const SizedBox(width: 2),
+                                      Icon(
+                                        Icons.keyboard_arrow_up_rounded,
+                                        size: 16,
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                if (subtitle.isNotEmpty)
+                                  Text(
+                                    subtitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.labelMedium
+                                        ?.copyWith(
+                                          color: scheme.onSurfaceVariant,
+                                        ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                if (music.hasPrevious)
+                  IconButton(
+                    tooltip: '上一首',
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 48,
+                    ),
+                    color: scheme.onSurfaceVariant,
+                    onPressed: music.previous,
+                    icon: const Icon(Icons.skip_previous_rounded, size: 22),
+                  ),
+                IconButton.filledTonal(
+                  tooltip: music.playing ? '暂停音乐' : '继续播放',
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
+                  style: IconButton.styleFrom(
+                    backgroundColor: scheme.secondaryContainer,
+                    foregroundColor: scheme.primary,
+                    minimumSize: const Size(48, 48),
+                  ),
+                  onPressed: music.toggle,
+                  icon: Icon(
+                    music.playing
+                        ? Icons.pause_rounded
+                        : Icons.play_arrow_rounded,
+                    size: 22,
+                  ),
+                ),
+                if (music.hasNext)
+                  IconButton(
+                    tooltip: '下一首',
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 48,
+                    ),
+                    color: scheme.onSurfaceVariant,
+                    onPressed: music.next,
+                    icon: const Icon(Icons.skip_next_rounded, size: 22),
+                  ),
+                IconButton(
+                  tooltip: '停止播放',
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
+                  color: scheme.onSurfaceVariant,
+                  onPressed: music.stop,
+                  icon: const Icon(Icons.close_rounded, size: 20),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

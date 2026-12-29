@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
 import '../../core/media/media_image_cache.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/state_panel.dart';
@@ -487,7 +488,7 @@ class _AddressEditorSheetState extends State<_AddressEditorSheet> {
     } catch (exception) {
       if (mounted) {
         setState(() {
-          _error = exception.toString();
+          _error = formatUserError(exception, fallback: '保存收货地址失败，请稍后重试');
           _saving = false;
         });
       }

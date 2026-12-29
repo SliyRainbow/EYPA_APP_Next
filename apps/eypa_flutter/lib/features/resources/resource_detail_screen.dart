@@ -57,6 +57,7 @@ class ResourceDetailScreen extends StatefulWidget {
     this.settings,
     this.mediaSession = const NoopMediaSessionService(),
     this.demo = false,
+    this.reattachedSource,
   });
 
   final ResourceDetailViewModel model;
@@ -74,6 +75,7 @@ class ResourceDetailScreen extends StatefulWidget {
   final ValueChanged<Resource> onOpenResource;
   final void Function(int chapterId, {bool resume})? onOpenChapter;
   final bool demo;
+  final String? reattachedSource;
 
   @override
   State<ResourceDetailScreen> createState() => _ResourceDetailScreenState();
@@ -306,6 +308,7 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
               meta,
               widget.model.resource.episodes,
               widget.model.episode,
+              resource: widget.model.resource,
             ) ==
             true;
     if (_sessionAttached) {
@@ -856,6 +859,7 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
                     ? _selectEpisode
                     : null,
                 onReport: model.isOwnAuthor ? null : _reportResource,
+                reattachedSource: widget.reattachedSource,
               )
             else
               SizedBox(

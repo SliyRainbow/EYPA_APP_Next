@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../domain/models/community_post.dart';
 import '../../domain/models/message_content.dart';
 import '../messaging/smiley_picker.dart';
@@ -44,21 +46,97 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
   int? _pollDurationDays = 7;
   bool _showSmileys = false;
   bool _submitting = false;
+  bool _dirty = false;
+  bool _allowPop = false;
+  bool _confirmingDiscard = false;
   String? _error;
   late final List<String> _tags;
+  late final String _initialTitle;
+  late final String _initialBody;
+  late final String _initialSubject;
+  late final String _initialBoardSlug;
+  late final bool _initialIsQuestion;
+  late final List<String> _initialTags;
 
   List<ForumBoard> get _postableBoards =>
       widget.boards.where((item) => item.canPost).toList(growable: false);
+
+  bool get _hasUnsavedChanges {
+    if (_title.text != _initialTitle ||
+        _body.text != _initialBody ||
+        _subjectInput.text != _initialSubject ||
+        _tagInput.text.trim().isNotEmpty ||
+        !listEquals(_tags, _initialTags)) {
+      return true;
+    }
+    if (!widget.isEditing) {
+      if (_boardSlug != _initialBoardSlug ||
+          _isQuestion != _initialIsQuestion ||
+          _enablePoll) {
+        return true;
+      }
+      for (final ctrl in _pollOptionControllers) {
+        if (ctrl.text.trim().isNotEmpty) return true;
+      }
+    }
+    return false;
+  }
+
+  void _syncDirty() {
+    final next = _hasUnsavedChanges;
+    if (next != _dirty && mounted) {
+      setState(() => _dirty = next);
+    }
+  }
+
+  Future<void> _confirmDiscard() async {
+    if (_confirmingDiscard || !mounted) return;
+    _confirmingDiscard = true;
+    try {
+      final discard = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('放弃当前编辑？'),
+          content: const Text('当前帖子内容尚未保存，离开后将丢失已填写的草稿。'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('继续编辑'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('放弃'),
+            ),
+          ],
+        ),
+      );
+      if (discard == true && mounted) {
+        setState(() => _allowPop = true);
+        Navigator.of(context).pop();
+      }
+    } finally {
+      _confirmingDiscard = false;
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     final editing = widget.editingPost;
-    _title = TextEditingController(text: editing?.title ?? '');
-    _body = TextEditingController(text: editing?.editableText ?? '');
-    _subjectInput = TextEditingController(text: editing?.topicSubject ?? '');
-    _tags = [...(editing?.tags ?? const <String>[])];
-    _isQuestion = editing?.isQuestion ?? false;
+    _initialTitle = editing?.title ?? '';
+    _initialBody = editing?.editableText ?? '';
+    _initialSubject = editing?.topicSubject ?? '';
+    _initialTags = List.unmodifiable(editing?.tags ?? const <String>[]);
+    _initialIsQuestion = editing?.isQuestion ?? false;
+
+    _title = TextEditingController(text: _initialTitle)
+      ..addListener(_syncDirty);
+    _body = TextEditingController(text: _initialBody)..addListener(_syncDirty);
+    _subjectInput = TextEditingController(text: _initialSubject)
+      ..addListener(_syncDirty);
+    _tagInput.addListener(_syncDirty);
+    _tags = [..._initialTags];
+    _isQuestion = _initialIsQuestion;
 
     final available = _postableBoards;
     final initial = editing?.boardSlug ?? widget.initialBoardSlug;
@@ -69,20 +147,26 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
     } else {
       _boardSlug = editing?.boardSlug ?? '';
     }
+    _initialBoardSlug = _boardSlug;
     _pollOptionControllers.addAll([
-      TextEditingController(),
-      TextEditingController(),
+      TextEditingController()..addListener(_syncDirty),
+      TextEditingController()..addListener(_syncDirty),
     ]);
   }
 
   @override
   void dispose() {
+    _title.removeListener(_syncDirty);
+    _body.removeListener(_syncDirty);
+    _subjectInput.removeListener(_syncDirty);
+    _tagInput.removeListener(_syncDirty);
     _title.dispose();
     _body.dispose();
     _subjectInput.dispose();
     _tagInput.dispose();
     _bodyFocus.dispose();
     for (final ctrl in _pollOptionControllers) {
+      ctrl.removeListener(_syncDirty);
       ctrl.dispose();
     }
     super.dispose();
@@ -114,15 +198,21 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
 
   void _addPollOption() {
     if (_pollOptionControllers.length >= 8) return;
-    setState(() => _pollOptionControllers.add(TextEditingController()));
+    setState(
+      () => _pollOptionControllers.add(
+        TextEditingController()..addListener(_syncDirty),
+      ),
+    );
   }
 
   void _removePollOption(int index) {
     if (_pollOptionControllers.length <= 2) return;
     setState(() {
       final removed = _pollOptionControllers.removeAt(index);
+      removed.removeListener(_syncDirty);
       removed.dispose();
     });
+    _syncDirty();
   }
 
   Future<void> _publish() async {
@@ -204,7 +294,10 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
     } catch (exception) {
       if (mounted) {
         setState(() {
-          _error = exception.toString();
+          _error = formatUserError(
+            exception,
+            fallback: widget.isEditing ? '保存失败，请稍后重试' : '发布失败，请稍后重试',
+          );
           _submitting = false;
         });
       }
@@ -217,228 +310,245 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
     final scheme = theme.colorScheme;
     final boards = _postableBoards;
     final editing = widget.isEditing;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(editing ? '编辑帖子' : '发布帖子'),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: FilledButton(
-              onPressed: _submitting ? null : _publish,
-              child: _submitting
-                  ? const SizedBox.square(
-                      dimension: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Text(editing ? '保存' : '发布'),
+    final dirty = _hasUnsavedChanges;
+    return PopScope(
+      canPop: _allowPop || (!_submitting && !_showSmileys && !dirty),
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop || _submitting) return;
+        if (_showSmileys) {
+          setState(() => _showSmileys = false);
+          return;
+        }
+        if (_hasUnsavedChanges) {
+          _confirmDiscard();
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(editing ? '编辑帖子' : '发布帖子'),
+          actions: [
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: FilledButton(
+                onPressed: _submitting ? null : _publish,
+                child: _submitting
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Text(editing ? '保存' : '发布'),
+              ),
             ),
-          ),
-        ],
-      ),
-      body: SafeArea(
-        top: false,
-        child: Column(
-          children: [
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  if (_error != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: scheme.errorContainer,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          _error!,
-                          style: TextStyle(color: scheme.onErrorContainer),
+          ],
+        ),
+        body: SafeArea(
+          top: false,
+          child: Column(
+            children: [
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    if (_error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: scheme.errorContainer,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            _error!,
+                            style: TextStyle(color: scheme.onErrorContainer),
+                          ),
                         ),
                       ),
+                    if (!editing) ...[
+                      Row(
+                        children: [
+                          Text('帖子类型', style: theme.textTheme.labelLarge),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: SegmentedButton<bool>(
+                              segments: const [
+                                ButtonSegment<bool>(
+                                  value: false,
+                                  icon: Icon(Icons.chat_outlined, size: 16),
+                                  label: Text('讨论'),
+                                ),
+                                ButtonSegment<bool>(
+                                  value: true,
+                                  icon: Icon(Icons.help_outline, size: 16),
+                                  label: Text('提问'),
+                                ),
+                              ],
+                              selected: {_isQuestion},
+                              onSelectionChanged: _submitting
+                                  ? null
+                                  : (set) =>
+                                        setState(() => _isQuestion = set.first),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      Text('选择板块', style: theme.textTheme.labelLarge),
+                      const SizedBox(height: 8),
+                      if (boards.isEmpty)
+                        Text(
+                          '暂无可发帖板块，请稍后刷新社区再试',
+                          style: TextStyle(color: scheme.onSurfaceVariant),
+                        )
+                      else
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final board in boards)
+                              ChoiceChip(
+                                label: Text(board.name),
+                                selected: _boardSlug == board.slug,
+                                onSelected: _submitting
+                                    ? null
+                                    : (_) => setState(
+                                        () => _boardSlug = board.slug,
+                                      ),
+                              ),
+                          ],
+                        ),
+                      const SizedBox(height: 16),
+                    ],
+                    TextField(
+                      key: const ValueKey('topic-title-input'),
+                      controller: _title,
+                      enabled: !_submitting,
+                      maxLength: 120,
+                      textInputAction: TextInputAction.next,
+                      decoration: const InputDecoration(
+                        labelText: '标题',
+                        hintText: '一句话概括你的主题（2-120 字）',
+                      ),
                     ),
-                  if (!editing) ...[
+                    const SizedBox(height: 12),
+                    TextField(
+                      key: const ValueKey('topic-body-input'),
+                      controller: _body,
+                      focusNode: _bodyFocus,
+                      enabled: !_submitting,
+                      minLines: 6,
+                      maxLines: 14,
+                      onTap: () {
+                        if (_showSmileys) setState(() => _showSmileys = false);
+                      },
+                      decoration: const InputDecoration(
+                        labelText: '正文内容',
+                        hintText: '分享创作心得、考据讨论或提出问题…',
+                        alignLabelWithHint: true,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      key: const ValueKey('topic-subject-input'),
+                      controller: _subjectInput,
+                      enabled: !_submitting,
+                      maxLength: 24,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        labelText: '关联话题（选填）',
+                        hintText: '如：马聚纪实 / 同人音乐 / 角色设定',
+                      ),
+                    ),
+                    const SizedBox(height: 8),
                     Row(
                       children: [
-                        Text('帖子类型', style: theme.textTheme.labelLarge),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: SegmentedButton<bool>(
-                            segments: const [
-                              ButtonSegment<bool>(
-                                value: false,
-                                icon: Icon(Icons.chat_outlined, size: 16),
-                                label: Text('讨论'),
-                              ),
-                              ButtonSegment<bool>(
-                                value: true,
-                                icon: Icon(Icons.help_outline, size: 16),
-                                label: Text('提问'),
-                              ),
-                            ],
-                            selected: {_isQuestion},
-                            onSelectionChanged: _submitting
+                        if (widget.smileyCategories.isNotEmpty)
+                          OutlinedButton.icon(
+                            onPressed: _submitting
                                 ? null
-                                : (set) =>
-                                      setState(() => _isQuestion = set.first),
+                                : () {
+                                    if (!_showSmileys) {
+                                      _bodyFocus.unfocus();
+                                    } else {
+                                      _bodyFocus.requestFocus();
+                                    }
+                                    setState(
+                                      () => _showSmileys = !_showSmileys,
+                                    );
+                                  },
+                            icon: Icon(
+                              _showSmileys
+                                  ? Icons.keyboard_outlined
+                                  : Icons.sentiment_satisfied_outlined,
+                              size: 18,
+                            ),
+                            label: Text(_showSmileys ? '返回键盘' : '插入表情'),
+                          ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TextField(
+                            controller: _tagInput,
+                            enabled: !_submitting && _tags.length < 5,
+                            textInputAction: TextInputAction.done,
+                            onSubmitted: _addTag,
+                            decoration: InputDecoration(
+                              isDense: true,
+                              hintText: '添加标签 (${_tags.length}/5)',
+                              suffixIcon: IconButton(
+                                tooltip: '添加标签',
+                                onPressed: _submitting
+                                    ? null
+                                    : () => _addTag(_tagInput.text),
+                                icon: const Icon(Icons.add_rounded, size: 18),
+                              ),
+                            ),
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 16),
-                    Text('选择板块', style: theme.textTheme.labelLarge),
-                    const SizedBox(height: 8),
-                    if (boards.isEmpty)
-                      Text(
-                        '暂无可发帖板块，请稍后刷新社区再试',
-                        style: TextStyle(color: scheme.onSurfaceVariant),
-                      )
-                    else
+                    if (_tags.isNotEmpty) ...[
+                      const SizedBox(height: 10),
                       Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
+                        spacing: 6,
+                        runSpacing: 6,
                         children: [
-                          for (final board in boards)
-                            ChoiceChip(
-                              label: Text(board.name),
-                              selected: _boardSlug == board.slug,
-                              onSelected: _submitting
+                          for (final tag in _tags)
+                            InputChip(
+                              label: Text('#$tag'),
+                              onDeleted: _submitting
                                   ? null
-                                  : (_) =>
-                                        setState(() => _boardSlug = board.slug),
+                                  : () => setState(() => _tags.remove(tag)),
                             ),
                         ],
                       ),
-                    const SizedBox(height: 16),
-                  ],
-                  TextField(
-                    key: const ValueKey('topic-title-input'),
-                    controller: _title,
-                    enabled: !_submitting,
-                    maxLength: 120,
-                    textInputAction: TextInputAction.next,
-                    decoration: const InputDecoration(
-                      labelText: '标题',
-                      hintText: '一句话概括你的主题（2-120 字）',
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    key: const ValueKey('topic-body-input'),
-                    controller: _body,
-                    focusNode: _bodyFocus,
-                    enabled: !_submitting,
-                    minLines: 6,
-                    maxLines: 14,
-                    onTap: () {
-                      if (_showSmileys) setState(() => _showSmileys = false);
-                    },
-                    decoration: const InputDecoration(
-                      labelText: '正文内容',
-                      hintText: '分享创作心得、考据讨论或提出问题…',
-                      alignLabelWithHint: true,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    key: const ValueKey('topic-subject-input'),
-                    controller: _subjectInput,
-                    enabled: !_submitting,
-                    maxLength: 24,
-                    decoration: const InputDecoration(
-                      isDense: true,
-                      labelText: '关联话题（选填）',
-                      hintText: '如：马聚纪实 / 同人音乐 / 角色设定',
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      if (widget.smileyCategories.isNotEmpty)
-                        OutlinedButton.icon(
-                          onPressed: _submitting
-                              ? null
-                              : () {
-                                  if (!_showSmileys) {
-                                    _bodyFocus.unfocus();
-                                  } else {
-                                    _bodyFocus.requestFocus();
-                                  }
-                                  setState(() => _showSmileys = !_showSmileys);
-                                },
-                          icon: Icon(
-                            _showSmileys
-                                ? Icons.keyboard_outlined
-                                : Icons.sentiment_satisfied_outlined,
-                            size: 18,
-                          ),
-                          label: Text(_showSmileys ? '返回键盘' : '插入表情'),
-                        ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextField(
-                          controller: _tagInput,
-                          enabled: !_submitting && _tags.length < 5,
-                          textInputAction: TextInputAction.done,
-                          onSubmitted: _addTag,
-                          decoration: InputDecoration(
-                            isDense: true,
-                            hintText: '添加标签 (${_tags.length}/5)',
-                            suffixIcon: IconButton(
-                              tooltip: '添加标签',
-                              onPressed: _submitting
-                                  ? null
-                                  : () => _addTag(_tagInput.text),
-                              icon: const Icon(Icons.add_rounded, size: 18),
-                            ),
-                          ),
-                        ),
-                      ),
                     ],
-                  ),
-                  if (_tags.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        for (final tag in _tags)
-                          InputChip(
-                            label: Text('#$tag'),
-                            onDeleted: _submitting
-                                ? null
-                                : () => setState(() => _tags.remove(tag)),
-                          ),
-                      ],
-                    ),
+                    if (!editing) ...[
+                      const SizedBox(height: 14),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('附加投票'),
+                        subtitle: const Text('支持单选、多选或双项 PK 投票'),
+                        value: _enablePoll,
+                        onChanged: _submitting
+                            ? null
+                            : (value) => setState(() => _enablePoll = value),
+                      ),
+                      if (_enablePoll) _buildPollSection(theme, scheme),
+                    ],
                   ],
-                  if (!editing) ...[
-                    const SizedBox(height: 14),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('附加投票'),
-                      subtitle: const Text('支持单选、多选或双项 PK 投票'),
-                      value: _enablePoll,
-                      onChanged: _submitting
-                          ? null
-                          : (value) => setState(() => _enablePoll = value),
-                    ),
-                    if (_enablePoll) _buildPollSection(theme, scheme),
-                  ],
-                ],
-              ),
-            ),
-            if (_showSmileys && widget.smileyCategories.isNotEmpty)
-              SizedBox(
-                height: 210,
-                child: SmileyPicker(
-                  categories: widget.smileyCategories,
-                  enabled: !_submitting,
-                  onSelected: _insertSmiley,
                 ),
               ),
-          ],
+              if (_showSmileys && widget.smileyCategories.isNotEmpty)
+                SizedBox(
+                  height: 210,
+                  child: SmileyPicker(
+                    categories: widget.smileyCategories,
+                    enabled: !_submitting,
+                    onSelected: _insertSmiley,
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
