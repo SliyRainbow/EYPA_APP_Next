@@ -1,4 +1,5 @@
 import 'package:eypa/core/network/api_client.dart';
+import 'package:eypa/domain/models/active_session.dart';
 import 'package:eypa/domain/models/resource.dart';
 import 'package:eypa/domain/models/content_section.dart';
 import 'package:eypa/domain/models/community_post.dart';
@@ -39,6 +40,12 @@ class DemoAccountRepository implements AccountRepository {
   Future<void> openWebPage(AccountWebPage page) async => _offline();
   @override
   void cancelAuthorization() {}
+  @override
+  Future<List<ActiveSession>> listActiveSessions() async => _offline();
+  @override
+  Future<void> revokeSession(String sessionId) async => _offline();
+  @override
+  Future<void> revokeOtherSessions() async => _offline();
 }
 
 class DemoResourceRepository implements ResourceRepository {

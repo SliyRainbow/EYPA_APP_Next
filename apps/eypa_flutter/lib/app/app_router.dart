@@ -41,6 +41,7 @@ import '../features/resources/gallery_screen.dart';
 import '../features/resources/resource_detail_screen.dart';
 import '../features/resources/resource_detail_view_model.dart';
 import '../features/resources/resource_list_screen.dart';
+import '../features/settings/account_security_screen.dart';
 import '../features/settings/privacy_settings_screen.dart';
 import '../features/settings/settings_screen.dart';
 import '../features/wallet/wallet_screen.dart';
@@ -428,6 +429,15 @@ class AppRouter {
     );
   }
 
+  Future<void> accountSecurity(BuildContext context) => _push(
+    context,
+    AccountSecurityScreen(
+      accounts: dependencies.session.accounts,
+      session: dependencies.session,
+      onLogin: () => login(context),
+    ),
+  );
+
   Future<void> privacy(BuildContext context) => _push(
     context,
     PrivacySettingsScreen(
@@ -580,6 +590,7 @@ class AppRouter {
       onThemeChanged: dependencies.settings.setThemeMode,
       settings: dependencies.settings,
       session: dependencies.session,
+      onSecurity: () => accountSecurity(context),
       onPrivacy: () => privacy(context),
       onDocs: () => docs(context),
       cacheBytes: () => dependencies.images.encodedBytes,

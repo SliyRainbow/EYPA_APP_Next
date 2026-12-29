@@ -13,6 +13,7 @@ class SettingsScreen extends StatefulWidget {
     required this.changes,
     this.settings,
     this.session,
+    this.onSecurity,
     this.onPrivacy,
     this.onDocs,
     this.cacheBytes,
@@ -24,6 +25,7 @@ class SettingsScreen extends StatefulWidget {
   final Listenable changes;
   final AppSettings? settings;
   final Session? session;
+  final VoidCallback? onSecurity;
   final VoidCallback? onPrivacy;
   final VoidCallback? onDocs;
   final int Function()? cacheBytes;
@@ -113,12 +115,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
               return ListenableBuilder(
                 listenable: listenable,
                 builder: (context, _) {
-                  final hasAccountRows =
-                      widget.onClearCache != null ||
-                      widget.onDocs != null ||
-                      (widget.onPrivacy != null &&
-                          activeSession != null &&
-                          activeSession.isLoggedIn);
+                  final isLoggedIn =
+                      activeSession != null && activeSession.isLoggedIn;
+                  final accountRows = <Widget>[
+                    if (widget.onClearCache != null)
+                      _SettingsActionRow(
+                        key: const ValueKey('settings-clear-cache-tile'),
+                        icon: Icons.cleaning_services_outlined,
+                        title: '清理图片与列表缓存',
+                        subtitle: _formatCacheSize(
+                          widget.cacheBytes?.call() ?? 0,
+                        ),
+                        onTap: () => _handleClearCache(context),
+                      ),
+                    if (widget.onSecurity != null && isLoggedIn)
+                      _SettingsActionRow(
+                        key: const ValueKey('settings-security-tile'),
+                        icon: Icons.verified_user_outlined,
+                        title: '账号安全',
+                        subtitle: '查看活跃登录设备并远程下线其他会话',
+                        onTap: widget.onSecurity!,
+                      ),
+                    if (widget.onPrivacy != null && isLoggedIn)
+                      _SettingsActionRow(
+                        key: const ValueKey('settings-privacy-tile'),
+                        icon: Icons.shield_outlined,
+                        title: '隐私与黑名单',
+                        subtitle: '管理私信接收权限、主页可见度与屏蔽名单',
+                        onTap: widget.onPrivacy!,
+                      ),
+                    if (widget.onDocs != null)
+                      _SettingsActionRow(
+                        key: const ValueKey('settings-docs-tile'),
+                        icon: Icons.menu_book_outlined,
+                        title: '站点文档与规则',
+                        subtitle: '查看社区创作规范、使用帮助与服务说明',
+                        onTap: widget.onDocs!,
+                      ),
+                  ];
 
                   return SingleChildScrollView(
                     padding: EdgeInsets.fromLTRB(sidePad, 6, sidePad, 28),
@@ -182,54 +216,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                           ),
                         ],
-                        if (hasAccountRows) ...[
+                        if (accountRows.isNotEmpty) ...[
                           const SizedBox(height: 16),
                           _sectionHeader(scheme, '存储与服务'),
                           _buildCard(
                             scheme,
                             child: Column(
                               children: [
-                                if (widget.onClearCache != null)
-                                  _SettingsActionRow(
-                                    key: const ValueKey(
-                                      'settings-clear-cache-tile',
-                                    ),
-                                    icon: Icons.cleaning_services_outlined,
-                                    title: '清理图片与列表缓存',
-                                    subtitle: _formatCacheSize(
-                                      widget.cacheBytes?.call() ?? 0,
-                                    ),
-                                    onTap: () => _handleClearCache(context),
-                                  ),
-                                if (widget.onClearCache != null &&
-                                    ((widget.onPrivacy != null &&
-                                            activeSession != null &&
-                                            activeSession.isLoggedIn) ||
-                                        widget.onDocs != null))
-                                  _indentedDivider(scheme),
-                                if (widget.onPrivacy != null &&
-                                    activeSession != null &&
-                                    activeSession.isLoggedIn) ...[
-                                  _SettingsActionRow(
-                                    key: const ValueKey(
-                                      'settings-privacy-tile',
-                                    ),
-                                    icon: Icons.shield_outlined,
-                                    title: '隐私与黑名单',
-                                    subtitle: '管理私信接收权限、主页可见度与屏蔽名单',
-                                    onTap: widget.onPrivacy!,
-                                  ),
-                                  if (widget.onDocs != null)
-                                    _indentedDivider(scheme),
+                                for (
+                                  var i = 0;
+                                  i < accountRows.length;
+                                  i++
+                                ) ...[
+                                  if (i > 0) _indentedDivider(scheme),
+                                  accountRows[i],
                                 ],
-                                if (widget.onDocs != null)
-                                  _SettingsActionRow(
-                                    key: const ValueKey('settings-docs-tile'),
-                                    icon: Icons.menu_book_outlined,
-                                    title: '站点文档与规则',
-                                    subtitle: '查看社区创作规范、使用帮助与服务说明',
-                                    onTap: widget.onDocs!,
-                                  ),
                               ],
                             ),
                           ),
