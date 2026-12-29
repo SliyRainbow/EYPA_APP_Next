@@ -185,7 +185,7 @@ void main() {
     () async {
       final fixture = NextFixture((request) {
         if (request.method == 'POST' &&
-            request.url.path == '/api/v1/commerce/orders/pay-batch') {
+            request.url.path == '/api/v1/commerce/orders/pay/batch') {
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           expect(body, {
             'orderIds': [101, 102],
@@ -228,7 +228,7 @@ void main() {
           };
         }
         if (request.method == 'POST' &&
-            request.url.path == '/api/v1/commerce/payment-groups/77/sync') {
+            request.url.path == '/api/v1/commerce/payments/groups/77/sync') {
           return {
             'groupId': 77,
             'outTradeNo': 'PG2612290001',
