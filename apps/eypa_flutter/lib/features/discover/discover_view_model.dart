@@ -5,6 +5,7 @@ import '../../core/paging/paged_list_view_model.dart';
 import '../../domain/models/community_post.dart';
 import '../../domain/models/content_section.dart';
 import '../../domain/models/page_slice.dart';
+import '../../domain/models/recommendation_preferences.dart';
 import '../../domain/models/resource.dart';
 import '../../domain/models/user_profile.dart';
 import '../../domain/repositories/community_repository.dart';
@@ -100,18 +101,210 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
 
   bool _closed = false, _sectionsLoaded = false, _taxonomyLoaded = false;
   int _lastGeneration = -1;
+  int? _onboardingCheckedGeneration;
+  int? _onboardingPromptedGeneration;
+  InterestOverview? _interestOverview;
+  final Map<int, RecommendationFeedbackTargets> _feedbackTargetsCache = {};
   String? sectionsError;
+
+  InterestOverview? get interestOverview => _interestOverview;
+  int? get currentUserId => session?.profile?.id;
+  bool get isRecommendedHomeFeed =>
+      homeMode == HomeFeedMode.recommended &&
+      category == null &&
+      !hasActiveSearch;
+
+  void _clearPersonalizationCache() {
+    _interestOverview = null;
+    _onboardingCheckedGeneration = null;
+    _onboardingPromptedGeneration = null;
+    _feedbackTargetsCache.clear();
+  }
 
   void _onSessionChanged() {
     final gen = session?.generation ?? -1;
     if (_closed || gen == _lastGeneration) return;
     _lastGeneration = gen;
+    _clearPersonalizationCache();
     if (_request.homeMode == HomeFeedMode.following && !isLoggedIn) {
       _request.homeMode = HomeFeedMode.recommended;
     }
     if (query == null && category == null) {
       refresh(discard: true);
+    } else {
+      notifyListeners();
     }
+  }
+
+  Future<InterestOverview?> checkInterestOnboarding() async {
+    if (_closed || !isLoggedIn || !isRecommendedHomeFeed) return null;
+    final owner = session?.generation ?? -1;
+    if (_onboardingPromptedGeneration == owner ||
+        _onboardingCheckedGeneration == owner) {
+      return null;
+    }
+    _onboardingCheckedGeneration = owner;
+    try {
+      final results = await Future.wait<Object>([
+        _request.repository.interestOverview(),
+        _request.repository.recommendationPrivacy(),
+      ]);
+      if (_closed || owner != (session?.generation ?? -1)) return null;
+      final overview = results[0] as InterestOverview;
+      final privacy = results[1] as RecommendationPrivacySettings;
+      _interestOverview = overview;
+      if (!privacy.personalizedEnabled ||
+          !overview.shouldShowOnboarding ||
+          overview.options.isEmpty) {
+        return null;
+      }
+      _onboardingPromptedGeneration = owner;
+      return overview;
+    } catch (_) {
+      if (!_closed && owner == (session?.generation ?? -1)) {
+        _onboardingCheckedGeneration = null;
+      }
+      return null;
+    }
+  }
+
+  Future<InterestOverview?> saveOnboardingInterests(List<int> tagIds) async {
+    if (_closed || !isLoggedIn) return null;
+    final owner = session?.generation ?? -1;
+    final updated = await _request.repository.declareInterests(tagIds);
+    if (_closed || owner != (session?.generation ?? -1)) return null;
+    _interestOverview = updated;
+    _onboardingPromptedGeneration = owner;
+    _onboardingCheckedGeneration = owner;
+    unawaited(refresh(discard: true));
+    return updated;
+  }
+
+  Future<void> skipInterestOnboarding() async {
+    if (_closed || !isLoggedIn) return;
+    final owner = session?.generation ?? -1;
+    await _request.repository.skipInterestOnboarding();
+    if (_closed || owner != (session?.generation ?? -1)) return;
+    final current = _interestOverview;
+    if (current != null) {
+      _interestOverview = InterestOverview(
+        options: current.options,
+        declared: current.declared,
+        onboardingPending: false,
+      );
+    }
+    _onboardingPromptedGeneration = owner;
+    _onboardingCheckedGeneration = owner;
+  }
+
+  Future<RecommendationFeedbackTargets?> loadFeedbackTargets(
+    int articleId,
+  ) async {
+    if (_closed || !isLoggedIn) return null;
+    final cached = _feedbackTargetsCache[articleId];
+    if (cached != null) return cached;
+    final owner = session?.generation ?? -1;
+    final targets = await _request.repository.recommendationFeedbackTargets(
+      articleId,
+    );
+    if (_closed || owner != (session?.generation ?? -1)) return null;
+    _feedbackTargetsCache[articleId] = targets;
+    return targets;
+  }
+
+  List<({int index, Resource item})> removeArticleLocally(int articleId) {
+    final removed = <({int index, Resource item})>[];
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].id == articleId) {
+        removed.add((index: i, item: items[i]));
+      }
+    }
+    if (removed.isNotEmpty) {
+      remove(articleId);
+    }
+    return removed;
+  }
+
+  List<({int index, Resource item})> removeAuthorLocally(int authorId) {
+    final removed = <({int index, Resource item})>[];
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].authorId == authorId) {
+        removed.add((index: i, item: items[i]));
+      }
+    }
+    for (final entry in removed) {
+      remove(entry.item.id);
+    }
+    return removed;
+  }
+
+  List<({int index, Resource item})> removeTagLocally(
+    int sourceArticleId,
+    String tagName,
+  ) {
+    final normalized = tagName.trim().toLowerCase();
+    final removed = <({int index, Resource item})>[];
+    for (var i = 0; i < items.length; i++) {
+      final candidate = items[i];
+      final matchesTag =
+          normalized.isNotEmpty &&
+          candidate.tags.any((t) => t.trim().toLowerCase() == normalized);
+      if (candidate.id == sourceArticleId || matchesTag) {
+        removed.add((index: i, item: candidate));
+      }
+    }
+    for (final entry in removed) {
+      remove(entry.item.id);
+    }
+    return removed;
+  }
+
+  Future<void> dismissRecommendationArticle(int articleId) async {
+    final owner = session?.generation ?? -1;
+    await _request.repository.dismissRecommendationArticle(articleId);
+    if (_closed || owner != (session?.generation ?? -1)) return;
+  }
+
+  Future<void> restoreRecommendationArticle(
+    int articleId,
+    List<({int index, Resource item})> snapshot,
+  ) async {
+    final owner = session?.generation ?? -1;
+    await _request.repository.restoreRecommendationArticle(articleId);
+    if (_closed || owner != (session?.generation ?? -1)) return;
+    restoreItems(snapshot);
+  }
+
+  Future<void> muteRecommendationAuthor(int authorId) async {
+    final owner = session?.generation ?? -1;
+    await _request.repository.muteRecommendationAuthor(authorId);
+    if (_closed || owner != (session?.generation ?? -1)) return;
+  }
+
+  Future<void> unmuteRecommendationAuthor(
+    int authorId,
+    List<({int index, Resource item})> snapshot,
+  ) async {
+    final owner = session?.generation ?? -1;
+    await _request.repository.unmuteRecommendationAuthor(authorId);
+    if (_closed || owner != (session?.generation ?? -1)) return;
+    restoreItems(snapshot);
+  }
+
+  Future<void> muteRecommendationTag(int tagId) async {
+    final owner = session?.generation ?? -1;
+    await _request.repository.muteRecommendationTag(tagId);
+    if (_closed || owner != (session?.generation ?? -1)) return;
+  }
+
+  Future<void> unmuteRecommendationTag(
+    int tagId,
+    List<({int index, Resource item})> snapshot,
+  ) async {
+    final owner = session?.generation ?? -1;
+    await _request.repository.unmuteRecommendationTag(tagId);
+    if (_closed || owner != (session?.generation ?? -1)) return;
+    restoreItems(snapshot);
   }
 
   Future<void> initialize() async {

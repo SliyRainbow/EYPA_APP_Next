@@ -26,6 +26,7 @@ class ResourceFeed extends StatefulWidget {
     this.showReasonSlot = false,
     this.allowReasons = true,
     this.skeletonKind,
+    this.onFeedbackMenu,
   });
 
   final PagedListViewModel<Resource> model;
@@ -37,6 +38,7 @@ class ResourceFeed extends StatefulWidget {
   final bool showReasonSlot;
   final bool allowReasons;
   final ResourceKind? skeletonKind;
+  final ValueChanged<Resource>? onFeedbackMenu;
 
   /// Changing the query starts at the top; refreshing the same query does not.
   final Object? queryKey;
@@ -201,6 +203,9 @@ class _ResourceFeedState extends State<ResourceFeed> {
                                 .ceil()
                                 .clamp(160, 1280),
                         onTap: () => widget.onOpen(resource),
+                        onFeedbackMenu: widget.onFeedbackMenu == null
+                            ? null
+                            : () => widget.onFeedbackMenu!(resource),
                       );
                     },
                   ),

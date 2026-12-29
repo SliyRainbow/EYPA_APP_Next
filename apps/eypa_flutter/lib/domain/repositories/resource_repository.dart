@@ -1,6 +1,7 @@
 import '../models/collection_folder.dart';
 import '../models/content_section.dart';
 import '../models/page_slice.dart';
+import '../models/recommendation_preferences.dart';
 import '../models/resource.dart';
 
 abstract interface class ResourceRepository {
@@ -71,6 +72,28 @@ abstract interface class ResourceRepository {
     int? toMs,
   });
   Future<int> fetchEpisodeWatching(int episodeId);
+  Future<InterestOverview> interestOverview();
+  Future<InterestOverview> declareInterests(List<int> tagIds);
+  Future<void> skipInterestOnboarding();
+  Future<void> removeDeclaredInterest(int tagId);
+  Future<RecommendationPrivacySettings> recommendationPrivacy();
+  Future<RecommendationPrivacySettings> updateRecommendationPrivacy(
+    RecommendationPrivacySettings settings,
+  );
+  Future<RecommendationFeedbackTargets> recommendationFeedbackTargets(
+    int articleId,
+  );
+  Future<void> dismissRecommendationArticle(int articleId);
+  Future<void> restoreRecommendationArticle(int articleId);
+  Future<int> restoreAllRecommendationArticles();
+  Future<PageSlice<DismissedRecommendationArticle>>
+  dismissedRecommendationArticles(int page, {int size = 20});
+  Future<void> muteRecommendationAuthor(int authorId);
+  Future<void> unmuteRecommendationAuthor(int authorId);
+  Future<List<MutedRecommendationAuthor>> mutedRecommendationAuthors();
+  Future<void> muteRecommendationTag(int tagId);
+  Future<void> unmuteRecommendationTag(int tagId);
+  Future<List<MutedRecommendationTag>> mutedRecommendationTags();
   void clear();
 }
 

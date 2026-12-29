@@ -35,6 +35,7 @@ class ResourceCard extends StatelessWidget {
     this.avatarPriority = ImageLoadPriority.background,
     this.showReasonSlot = false,
     this.allowReason = true,
+    this.onFeedbackMenu,
   });
 
   final Resource resource;
@@ -45,6 +46,7 @@ class ResourceCard extends StatelessWidget {
   final ImageLoadPriority avatarPriority;
   final bool showReasonSlot;
   final bool allowReason;
+  final VoidCallback? onFeedbackMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -56,7 +58,7 @@ class ResourceCard extends StatelessWidget {
         button: true,
         label: resource.title,
         onTap: onTap,
-        excludeSemantics: true,
+        excludeSemantics: onFeedbackMenu == null,
         child: LayoutBuilder(
           builder: (context, outerConstraints) {
             final cardWidth = outerConstraints.maxWidth.isFinite
@@ -66,7 +68,7 @@ class ResourceCard extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (reason.isNotEmpty)
+                if (reason.isNotEmpty || onFeedbackMenu != null)
                   _buildExternalReasonHeader(scheme, reason),
                 switch (resource.kind) {
                   ResourceKind.video => _buildVideoCard(
@@ -1367,6 +1369,23 @@ class ResourceCard extends StatelessWidget {
     );
   }
 
+  Widget _buildFeedbackButton(ColorScheme scheme) => Tooltip(
+    message: '不感兴趣',
+    child: InkWell(
+      key: ValueKey('resource-card-more-${resource.id}'),
+      borderRadius: BorderRadius.circular(999),
+      onTap: onFeedbackMenu,
+      child: Padding(
+        padding: const EdgeInsets.all(2),
+        child: Icon(
+          Icons.more_horiz_rounded,
+          size: 16,
+          color: scheme.onSurfaceVariant.withValues(alpha: 0.78),
+        ),
+      ),
+    ),
+  );
+
   /// Quiet top recommendation caption placed outside & above the card box,
   /// aligned 1:1 with `next.eqmemory.cn`'s `ContentFeedbackCard`.
   Widget _buildExternalReasonHeader(ColorScheme scheme, String reason) =>
@@ -1374,25 +1393,32 @@ class ResourceCard extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(3, 0, 3, 5),
         child: Row(
           children: [
-            Icon(
-              _reasonIcon(reason),
-              size: 13.5,
-              color: scheme.onSurfaceVariant,
-            ),
-            const SizedBox(width: 4),
-            Expanded(
-              child: Text(
-                reason,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  height: 1.2,
-                  fontWeight: FontWeight.w500,
-                  color: scheme.onSurfaceVariant,
+            if (reason.isNotEmpty) ...[
+              Icon(
+                _reasonIcon(reason),
+                size: 13.5,
+                color: scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  reason,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    height: 1.2,
+                    fontWeight: FontWeight.w500,
+                    color: scheme.onSurfaceVariant,
+                  ),
                 ),
               ),
-            ),
+            ] else
+              const Spacer(),
+            if (onFeedbackMenu != null) ...[
+              const SizedBox(width: 4),
+              _buildFeedbackButton(scheme),
+            ],
           ],
         ),
       );

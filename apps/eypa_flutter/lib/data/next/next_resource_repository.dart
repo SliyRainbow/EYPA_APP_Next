@@ -5,6 +5,7 @@ import '../../core/network/api_client.dart';
 import '../../domain/models/collection_folder.dart';
 import '../../domain/models/content_section.dart';
 import '../../domain/models/page_slice.dart';
+import '../../domain/models/recommendation_preferences.dart';
 import '../../domain/models/resource.dart';
 import '../../domain/repositories/resource_repository.dart';
 import 'next_client.dart';
@@ -765,6 +766,295 @@ class NextResourceRepository
       ),
     );
     return number(raw['watching']).clamp(0, 0x7fffffff);
+  }
+
+  InterestOverview _decodeInterestOverview(dynamic value) {
+    final map = jsonObject(value);
+    final options = objects(map['options'] ?? const [])
+        .map(
+          (entry) => InterestOption(
+            tagId: identifier(entry['tagId']),
+            name: plainText(entry['name']).trim(),
+            selected: entry['selected'] == true,
+          ),
+        )
+        .toList(growable: false);
+    final declared = objects(map['declared'] ?? const [])
+        .map(
+          (entry) => RecommendationTagRef(
+            id: identifier(entry['id']),
+            name: plainText(entry['name']).trim(),
+          ),
+        )
+        .toList(growable: false);
+    return InterestOverview(
+      options: options,
+      declared: declared,
+      onboardingPending: map['onboardingPending'] == true,
+    );
+  }
+
+  RecommendationPrivacySettings _decodeRecommendationPrivacy(dynamic value) {
+    final map = jsonObject(value);
+    return RecommendationPrivacySettings(
+      historyEnabled: map['historyEnabled'] != false,
+      personalizedEnabled: map['personalizedEnabled'] != false,
+    );
+  }
+
+  @override
+  Future<InterestOverview> interestOverview() async {
+    final owner = client.session.generation;
+    final raw = await client.request(
+      'GET',
+      '/api/v1/recommendations/interests',
+      requireLogin: true,
+    );
+    _checkOwner(owner);
+    return _decodeInterestOverview(raw);
+  }
+
+  @override
+  Future<InterestOverview> declareInterests(List<int> tagIds) async {
+    final owner = client.session.generation;
+    final cleaned = tagIds.where((id) => id > 0).toSet().toList();
+    final raw = await client.request(
+      'PUT',
+      '/api/v1/recommendations/interests',
+      requireLogin: true,
+      body: {'tagIds': cleaned},
+    );
+    _checkOwner(owner);
+    return _decodeInterestOverview(raw);
+  }
+
+  @override
+  Future<void> skipInterestOnboarding() async {
+    final owner = client.session.generation;
+    await client.request(
+      'PUT',
+      '/api/v1/recommendations/interests/onboarding',
+      requireLogin: true,
+    );
+    _checkOwner(owner);
+  }
+
+  @override
+  Future<void> removeDeclaredInterest(int tagId) async {
+    final owner = client.session.generation;
+    await client.request(
+      'DELETE',
+      '/api/v1/recommendations/interests/$tagId',
+      requireLogin: true,
+    );
+    _checkOwner(owner);
+  }
+
+  @override
+  Future<RecommendationPrivacySettings> recommendationPrivacy() async {
+    final owner = client.session.generation;
+    final raw = await client.request(
+      'GET',
+      '/api/v1/recommendations/privacy',
+      requireLogin: true,
+    );
+    _checkOwner(owner);
+    return _decodeRecommendationPrivacy(raw);
+  }
+
+  @override
+  Future<RecommendationPrivacySettings> updateRecommendationPrivacy(
+    RecommendationPrivacySettings settings,
+  ) async {
+    final owner = client.session.generation;
+    final raw = await client.request(
+      'PUT',
+      '/api/v1/recommendations/privacy',
+      requireLogin: true,
+      body: {
+        'historyEnabled': settings.historyEnabled,
+        'personalizedEnabled': settings.personalizedEnabled,
+      },
+    );
+    _checkOwner(owner);
+    return _decodeRecommendationPrivacy(raw);
+  }
+
+  @override
+  Future<RecommendationFeedbackTargets> recommendationFeedbackTargets(
+    int articleId,
+  ) async {
+    final owner = client.session.generation;
+    final raw = jsonObject(
+      await client.request(
+        'GET',
+        '/api/v1/recommendations/targets/$articleId',
+        requireLogin: true,
+      ),
+    );
+    _checkOwner(owner);
+    final rawAuthor = raw['author'];
+    final author = rawAuthor is Map
+        ? RecommendationFeedbackAuthor(
+            id: identifier(rawAuthor['id']),
+            displayName: plainText(rawAuthor['displayName']).trim(),
+          )
+        : null;
+    final tags = objects(raw['tags'] ?? const [])
+        .map(
+          (entry) => RecommendationTagRef(
+            id: identifier(entry['id']),
+            name: plainText(entry['name']).trim(),
+          ),
+        )
+        .toList(growable: false);
+    return RecommendationFeedbackTargets(
+      articleId: identifier(raw['articleId']),
+      author: author,
+      tags: tags,
+    );
+  }
+
+  @override
+  Future<void> dismissRecommendationArticle(int articleId) async {
+    final owner = client.session.generation;
+    await client.request(
+      'PUT',
+      '/api/v1/recommendations/feedback/articles/$articleId',
+      requireLogin: true,
+    );
+    _checkOwner(owner);
+  }
+
+  @override
+  Future<void> restoreRecommendationArticle(int articleId) async {
+    final owner = client.session.generation;
+    await client.request(
+      'DELETE',
+      '/api/v1/recommendations/feedback/articles/$articleId',
+      requireLogin: true,
+    );
+    _checkOwner(owner);
+  }
+
+  @override
+  Future<int> restoreAllRecommendationArticles() async {
+    final owner = client.session.generation;
+    final raw = jsonObject(
+      await client.request(
+        'DELETE',
+        '/api/v1/recommendations/feedback/articles',
+        requireLogin: true,
+      ),
+    );
+    _checkOwner(owner);
+    return number(raw['restored']).clamp(0, 0x7fffffff);
+  }
+
+  @override
+  Future<PageSlice<DismissedRecommendationArticle>>
+  dismissedRecommendationArticles(int page, {int size = 20}) async {
+    final owner = client.session.generation;
+    final clampedSize = size.clamp(1, 50);
+    final raw = await client.request(
+      'GET',
+      '/api/v1/recommendations/feedback/articles',
+      requireLogin: true,
+      query: {'page': '${page < 1 ? 1 : page}', 'size': '$clampedSize'},
+    );
+    _checkOwner(owner);
+    return numberedPage(
+      raw,
+      (entry) => DismissedRecommendationArticle(
+        dismissedAt: nextTimestamp(entry['dismissedAt']),
+        content: _decode(jsonObject(entry['content'])),
+      ),
+    );
+  }
+
+  @override
+  Future<void> muteRecommendationAuthor(int authorId) async {
+    final owner = client.session.generation;
+    await client.request(
+      'PUT',
+      '/api/v1/recommendations/feedback/authors/$authorId',
+      requireLogin: true,
+    );
+    _checkOwner(owner);
+  }
+
+  @override
+  Future<void> unmuteRecommendationAuthor(int authorId) async {
+    final owner = client.session.generation;
+    await client.request(
+      'DELETE',
+      '/api/v1/recommendations/feedback/authors/$authorId',
+      requireLogin: true,
+    );
+    _checkOwner(owner);
+  }
+
+  @override
+  Future<List<MutedRecommendationAuthor>> mutedRecommendationAuthors() async {
+    final owner = client.session.generation;
+    final raw = await client.request(
+      'GET',
+      '/api/v1/recommendations/feedback/authors',
+      requireLogin: true,
+    );
+    _checkOwner(owner);
+    return List.unmodifiable(
+      objects(raw).map(
+        (entry) => MutedRecommendationAuthor(
+          id: identifier(entry['id']),
+          displayName: plainText(entry['displayName']).trim(),
+          avatarUrl: '${entry['avatarUrl'] ?? ''}'.trim(),
+          mutedAt: nextTimestamp(entry['mutedAt']),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Future<void> muteRecommendationTag(int tagId) async {
+    final owner = client.session.generation;
+    await client.request(
+      'PUT',
+      '/api/v1/recommendations/feedback/tags/$tagId',
+      requireLogin: true,
+    );
+    _checkOwner(owner);
+  }
+
+  @override
+  Future<void> unmuteRecommendationTag(int tagId) async {
+    final owner = client.session.generation;
+    await client.request(
+      'DELETE',
+      '/api/v1/recommendations/feedback/tags/$tagId',
+      requireLogin: true,
+    );
+    _checkOwner(owner);
+  }
+
+  @override
+  Future<List<MutedRecommendationTag>> mutedRecommendationTags() async {
+    final owner = client.session.generation;
+    final raw = await client.request(
+      'GET',
+      '/api/v1/recommendations/feedback/tags',
+      requireLogin: true,
+    );
+    _checkOwner(owner);
+    return List.unmodifiable(
+      objects(raw).map(
+        (entry) => MutedRecommendationTag(
+          id: identifier(entry['id']),
+          name: plainText(entry['name']).trim(),
+          mutedAt: nextTimestamp(entry['mutedAt']),
+        ),
+      ),
+    );
   }
 
   void _checkOwner(int owner) {

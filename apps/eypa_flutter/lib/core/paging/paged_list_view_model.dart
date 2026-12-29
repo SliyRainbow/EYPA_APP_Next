@@ -136,6 +136,21 @@ class PagedListViewModel<T> extends ChangeNotifier {
     notifyListeners();
   }
 
+  void restoreItems(List<({int index, T item})> entries) {
+    if (_disposed || entries.isEmpty) return;
+    final sorted = [...entries]..sort((a, b) => a.index.compareTo(b.index));
+    var changed = false;
+    for (final entry in sorted) {
+      final id = identity(entry.item);
+      if (_ids.add(id)) {
+        final clamped = entry.index.clamp(0, _items.length);
+        _items.insert(clamped, entry.item);
+        changed = true;
+      }
+    }
+    if (changed) notifyListeners();
+  }
+
   @override
   void dispose() {
     _disposed = true;
