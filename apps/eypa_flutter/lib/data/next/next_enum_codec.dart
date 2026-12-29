@@ -34,6 +34,29 @@ OrderStatus decodeOrderStatus(String raw) => switch (raw.toUpperCase()) {
   _ => OrderStatus.unknown,
 };
 
+extension NextOnlinePaymentChannel on OnlinePaymentChannel {
+  String get wireValue => switch (this) {
+    OnlinePaymentChannel.alipay => 'ALIPAY',
+    OnlinePaymentChannel.wechat => 'WECHAT',
+  };
+}
+
+OnlinePaymentChannel? decodeOnlinePaymentChannel(String raw) =>
+    switch (raw.trim().toUpperCase()) {
+      'ALIPAY' => OnlinePaymentChannel.alipay,
+      'WECHAT' => OnlinePaymentChannel.wechat,
+      _ => null,
+    };
+
+WalletRechargeStatus decodeWalletRechargeStatus(String raw) =>
+    switch (raw.trim().toUpperCase()) {
+      'CREATED' => WalletRechargeStatus.pending,
+      'PAID' => WalletRechargeStatus.paid,
+      'REFUNDED' => WalletRechargeStatus.refunded,
+      'CLOSED' => WalletRechargeStatus.closed,
+      _ => WalletRechargeStatus.unknown,
+    };
+
 extension NextCommunitySort on CommunitySort {
   String get wireValue => switch (this) {
     CommunitySort.latestReply => 'latest-reply',

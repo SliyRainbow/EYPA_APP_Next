@@ -946,6 +946,30 @@ class DemoCommerceRepository implements CommerceRepository {
   }) async => _offline();
 
   @override
+  Future<List<OnlinePaymentChannel>> paymentChannels() async => const [];
+
+  @override
+  Future<CashOrderPayment> payOrderOnline(
+    int orderId, {
+    required OnlinePaymentChannel channel,
+    String? returnTarget,
+  }) async => _offline();
+
+  @override
+  Future<ShopOrder> syncOrderPayment(int orderId) async => _offline();
+
+  @override
+  Future<WalletRechargeInitiation> initiateWalletRecharge({
+    required String amount,
+    required OnlinePaymentChannel channel,
+    String? returnTarget,
+  }) async => _offline();
+
+  @override
+  Future<WalletRechargeResult> syncWalletRecharge(String payNo) async =>
+      _offline();
+
+  @override
   Future<ShopOrder> cancelOrder(int orderId) async => _offline();
 
   @override
