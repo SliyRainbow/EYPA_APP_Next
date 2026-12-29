@@ -67,6 +67,16 @@ abstract interface class CommerceRepository {
   Future<WalletRechargeResult> syncWalletRecharge(String payNo);
   Future<ShopOrder> cancelOrder(int orderId);
   Future<ShopOrder> confirmReceipt(int orderId);
+  Future<List<MyOrderEvaluation>> orderEvaluations(int orderId);
+  Future<MyOrderEvaluation> submitOrderLineEvaluation(
+    int orderId,
+    int lineId, {
+    required int score,
+    required String content,
+    List<String> imageUrls = const [],
+    bool anonymous = false,
+  });
+  Future<String> uploadEvaluationImage(UploadableImage image);
   Future<PageSlice<AfterSaleClaim>> afterSales(int page);
   Future<List<AfterSaleClaim>> orderAfterSales(int orderId);
   Future<AfterSaleDetail> afterSaleDetail(int afterSaleId);

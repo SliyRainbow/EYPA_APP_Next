@@ -31,6 +31,7 @@ class OrderDetailViewModel extends SessionViewModel {
 
   ShopOrder? order;
   List<AfterSaleClaim> claims = const [];
+  Map<int, MyOrderEvaluation> evaluationsByLineId = const {};
   List<OnlinePaymentChannel> channels = const [];
   OnlinePaymentChannel? selectedChannel;
   bool loading = false,
@@ -39,6 +40,16 @@ class OrderDetailViewModel extends SessionViewModel {
       awaitingOnlinePayment = false,
       invalid = false;
   String? error;
+
+  MyOrderEvaluation? evaluationForLine(int lineId) =>
+      evaluationsByLineId[lineId];
+
+  bool canEvaluateLine(ShopOrderLine line) =>
+      order != null &&
+      order!.status == OrderStatus.fulfilled &&
+      line.productId != null &&
+      line.productId! > 0 &&
+      !evaluationsByLineId.containsKey(line.id);
 
   AfterSaleClaim? get activeClaim {
     for (final claim in claims) {
@@ -57,6 +68,7 @@ class OrderDetailViewModel extends SessionViewModel {
     invalid = true;
     order = null;
     claims = const [];
+    evaluationsByLineId = const {};
     channels = const [];
     selectedChannel = null;
     loading = busy = syncingPayment = awaitingOnlinePayment = false;
@@ -86,8 +98,14 @@ class OrderDetailViewModel extends SessionViewModel {
         loadedClaims = await repository.orderAfterSales(orderId);
       } catch (_) {}
       if (token != revision) return;
+      Map<int, MyOrderEvaluation> loadedEvaluations = const {};
+      if (result.status == OrderStatus.fulfilled) {
+        loadedEvaluations = await _fetchEvaluationsMap(token);
+        if (token != revision) return;
+      }
       order = result;
       claims = loadedClaims;
+      evaluationsByLineId = loadedEvaluations;
       if (!result.canPay) {
         awaitingOnlinePayment = false;
       }
@@ -158,6 +176,11 @@ class OrderDetailViewModel extends SessionViewModel {
       };
       if (token != revision) return null;
       order = result;
+      if (result.status == OrderStatus.fulfilled) {
+        final refreshed = await _fetchEvaluationsMap(token);
+        if (token != revision) return null;
+        evaluationsByLineId = refreshed;
+      }
       if (!result.canPay) {
         awaitingOnlinePayment = false;
       }
@@ -281,6 +304,68 @@ class OrderDetailViewModel extends SessionViewModel {
     } finally {
       if (token == revision) {
         syncingPayment = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<Map<int, MyOrderEvaluation>> _fetchEvaluationsMap(int token) async {
+    try {
+      final rows = await repository.orderEvaluations(orderId);
+      if (token != revision) return evaluationsByLineId;
+      return Map.unmodifiable({for (final row in rows) row.orderLineId: row});
+    } catch (_) {
+      return evaluationsByLineId;
+    }
+  }
+
+  Future<({MyOrderEvaluation? evaluation, String? error})> submitEvaluation({
+    required int lineId,
+    required int score,
+    String content = '',
+    List<String> imageUrls = const [],
+    bool anonymous = false,
+  }) async {
+    final current = order;
+    if (disposed ||
+        invalid ||
+        busy ||
+        syncingPayment ||
+        loading ||
+        (!demo && !isLoggedIn) ||
+        current == null ||
+        current.status != OrderStatus.fulfilled) {
+      return (evaluation: null, error: null);
+    }
+    final token = revision;
+    busy = true;
+    notifyListeners();
+    try {
+      final created = await repository.submitOrderLineEvaluation(
+        orderId,
+        lineId,
+        score: score,
+        content: content,
+        imageUrls: imageUrls,
+        anonymous: anonymous,
+      );
+      if (token != revision) return (evaluation: null, error: null);
+      evaluationsByLineId = Map.unmodifiable({
+        ...evaluationsByLineId,
+        created.orderLineId: created,
+      });
+      final refreshed = await _fetchEvaluationsMap(token);
+      if (token != revision) return (evaluation: null, error: null);
+      if (refreshed.containsKey(created.orderLineId)) {
+        evaluationsByLineId = refreshed;
+      }
+      return (evaluation: created, error: null);
+    } catch (e) {
+      if (token != revision) return (evaluation: null, error: null);
+      return (evaluation: null, error: '$e');
+    } finally {
+      if (token == revision) {
+        busy = false;
         notifyListeners();
       }
     }

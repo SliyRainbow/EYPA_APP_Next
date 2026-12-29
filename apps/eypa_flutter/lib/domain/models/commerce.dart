@@ -155,6 +155,39 @@ class ProductEvaluationItem {
   final List<String> imageUrls;
 }
 
+class MyOrderEvaluation {
+  MyOrderEvaluation({
+    required this.id,
+    required this.orderLineId,
+    required this.score,
+    this.content = '',
+    Iterable<String> imageUrls = const [],
+    this.anonymous = false,
+    this.systemDefault = false,
+    this.createdAt = '',
+    this.replyContent = '',
+    this.repliedAt = '',
+    this.hidden = false,
+    this.hiddenReason = '',
+  }) : imageUrls = List.unmodifiable(imageUrls);
+
+  static const int maxContentLength = 500;
+  static const int maxImages = 9;
+
+  final int id;
+  final int orderLineId;
+  final int score;
+  final String content;
+  final List<String> imageUrls;
+  final bool anonymous;
+  final bool systemDefault;
+  final String createdAt;
+  final String replyContent;
+  final String repliedAt;
+  final bool hidden;
+  final String hiddenReason;
+}
+
 class ShopContactTarget {
   const ShopContactTarget({
     required this.userId,

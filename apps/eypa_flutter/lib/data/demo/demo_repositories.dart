@@ -1597,6 +1597,74 @@ class DemoCommerceRepository implements CommerceRepository {
   @override
   Future<ShopOrder> confirmReceipt(int orderId) async => _offline();
 
+  final Map<int, Map<int, MyOrderEvaluation>> _demoEvaluations = {};
+  int _nextEvaluationId = 7001;
+
+  @override
+  Future<List<MyOrderEvaluation>> orderEvaluations(int orderId) async {
+    final map = _demoEvaluations[orderId];
+    if (map == null || map.isEmpty) return const [];
+    return List.unmodifiable(map.values);
+  }
+
+  @override
+  Future<MyOrderEvaluation> submitOrderLineEvaluation(
+    int orderId,
+    int lineId, {
+    required int score,
+    required String content,
+    List<String> imageUrls = const [],
+    bool anonymous = false,
+  }) async {
+    if (score < 1 || score > 5) {
+      throw const ApiException('请选择 1 到 5 星评分');
+    }
+    final trimmed = content.trim();
+    if (trimmed.length > MyOrderEvaluation.maxContentLength) {
+      throw const ApiException(
+        '评价内容不能超过 ${MyOrderEvaluation.maxContentLength} 字',
+      );
+    }
+    final uniqueImages = <String>[];
+    for (final raw in imageUrls) {
+      final url = raw.trim();
+      if (url.isEmpty || uniqueImages.contains(url)) continue;
+      uniqueImages.add(url);
+    }
+    if (uniqueImages.length > MyOrderEvaluation.maxImages) {
+      throw const ApiException('评价图片最多上传 ${MyOrderEvaluation.maxImages} 张');
+    }
+    final orderMap = _demoEvaluations.putIfAbsent(orderId, () => {});
+    if (orderMap.containsKey(lineId)) {
+      throw const ApiException('该商品已评价', statusCode: 409);
+    }
+    final created = MyOrderEvaluation(
+      id: _nextEvaluationId++,
+      orderLineId: lineId,
+      score: score,
+      content: trimmed,
+      imageUrls: uniqueImages,
+      anonymous: anonymous,
+      createdAt: '2026-12-29',
+    );
+    orderMap[lineId] = created;
+    return created;
+  }
+
+  @override
+  Future<String> uploadEvaluationImage(UploadableImage image) async {
+    if (image.bytes.isEmpty) {
+      throw const ApiException('所选图片为空，请重新选择');
+    }
+    if (image.bytes.length > 15 * 1024 * 1024) {
+      throw const ApiException('图片超过 15 MB 大小限制', statusCode: 413);
+    }
+    final id = _nextEvidenceId++;
+    return id.isEven
+        ? 'asset:assets/demo/gallery.webp'
+        : 'asset:assets/demo/wonderbolt.webp';
+  }
+
   @override
   Future<PageSlice<AfterSaleClaim>> afterSales(int page) async {
     if (page > 1) return PageSlice(const [], false);

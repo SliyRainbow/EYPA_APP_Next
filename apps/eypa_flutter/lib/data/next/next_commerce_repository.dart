@@ -971,6 +971,96 @@ class NextCommerceRepository implements CommerceRepository {
     ),
   );
 
+  MyOrderEvaluation _decodeMyOrderEvaluation(JsonMap item) {
+    final reply = objectOrEmpty(item['reply']);
+    final images = <String>[];
+    if (item['imageUrls'] is List) {
+      for (final img in item['imageUrls'] as List) {
+        final s = '$img'.trim();
+        if (s.isNotEmpty) images.add(s);
+      }
+    }
+    return MyOrderEvaluation(
+      id: identifier(item['id']),
+      orderLineId: identifier(item['orderLineId']),
+      score: number(item['score']).clamp(1, 5),
+      content: plainText(item['content']).trim(),
+      imageUrls: images,
+      anonymous: item['anonymous'] == true,
+      systemDefault: item['systemDefault'] == true,
+      createdAt: nextTimestamp(item['createdAt'], includeTime: false),
+      replyContent: plainText(reply['content']).trim(),
+      repliedAt: nextTimestamp(reply['repliedAt'], includeTime: false),
+      hidden: item['hidden'] == true,
+      hiddenReason: plainText(item['hiddenReason']).trim(),
+    );
+  }
+
+  List<String> _normalizeEvaluationImageUrls(List<String> raw) {
+    if (raw.isEmpty) return const [];
+    final unique = <String>[];
+    for (final entry in raw) {
+      final url = entry.trim();
+      if (url.isEmpty || unique.contains(url)) continue;
+      unique.add(url);
+    }
+    if (unique.length > MyOrderEvaluation.maxImages) {
+      throw const ApiException('评价图片最多上传 ${MyOrderEvaluation.maxImages} 张');
+    }
+    return List.unmodifiable(unique);
+  }
+
+  @override
+  Future<List<MyOrderEvaluation>> orderEvaluations(int orderId) async {
+    final rows = objects(
+      await client.request(
+        'GET',
+        '/api/v1/commerce/orders/$orderId/evaluations',
+        requireLogin: true,
+      ),
+    );
+    return List.unmodifiable(rows.map(_decodeMyOrderEvaluation));
+  }
+
+  @override
+  Future<MyOrderEvaluation> submitOrderLineEvaluation(
+    int orderId,
+    int lineId, {
+    required int score,
+    required String content,
+    List<String> imageUrls = const [],
+    bool anonymous = false,
+  }) async {
+    if (score < 1 || score > 5) {
+      throw const ApiException('请选择 1 到 5 星评分');
+    }
+    final trimmedContent = content.trim();
+    if (trimmedContent.length > MyOrderEvaluation.maxContentLength) {
+      throw const ApiException(
+        '评价内容不能超过 ${MyOrderEvaluation.maxContentLength} 字',
+      );
+    }
+    final normalizedImages = _normalizeEvaluationImageUrls(imageUrls);
+    final raw = jsonObject(
+      await client.request(
+        'POST',
+        '/api/v1/commerce/orders/$orderId/lines/$lineId/evaluation',
+        requireLogin: true,
+        body: {
+          'score': score,
+          'content': trimmedContent.isEmpty ? null : trimmedContent,
+          'imageUrls': normalizedImages,
+          'anonymous': anonymous,
+        },
+      ),
+    );
+    return _decodeMyOrderEvaluation(raw);
+  }
+
+  @override
+  Future<String> uploadEvaluationImage(UploadableImage image) =>
+      _uploader.uploadPublicImage(image);
+
   AfterSaleEvidence _decodeEvidence(JsonMap item) {
     final assetId = identifier(item['assetId']);
     final rawUrl = '${item['url'] ?? ''}'.trim();
