@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'http_send_web.dart' if (dart.library.io) 'http_send_io.dart';
 export 'http_send_web.dart' if (dart.library.io) 'http_send_io.dart';
+import 'json_decode_web.dart' if (dart.library.io) 'json_decode_io.dart';
+export 'json_decode_web.dart' if (dart.library.io) 'json_decode_io.dart';
 
 typedef JsonMap = Map<String, dynamic>;
 typedef ApiErrorDecoder = ApiException Function(int statusCode, dynamic data);
@@ -26,16 +28,26 @@ class ApiException implements Exception {
 
 /// REST requests never follow redirects with credentials in their body.
 class ApiClient {
-  ApiClient({http.Client? client, Uri? baseUri})
-    : client = client ?? http.Client(),
-      baseUri =
-          baseUri ??
-          Uri.parse(
-            const String.fromEnvironment(
-              'EYPA_API_ORIGIN',
-              defaultValue: 'https://next.eqmemory.cn/',
-            ),
-          ) {
+  ApiClient({
+    http.Client? client,
+    Uri? baseUri,
+    this.jsonDecodeIsolateThreshold = defaultJsonDecodeIsolateThreshold,
+  }) : client = client ?? http.Client(),
+       baseUri =
+           baseUri ??
+           Uri.parse(
+             const String.fromEnvironment(
+               'EYPA_API_ORIGIN',
+               defaultValue: 'https://next.eqmemory.cn/',
+             ),
+           ) {
+    if (jsonDecodeIsolateThreshold < 0) {
+      throw ArgumentError.value(
+        jsonDecodeIsolateThreshold,
+        'jsonDecodeIsolateThreshold',
+        'Must be non-negative.',
+      );
+    }
     if (this.baseUri.scheme != 'https' ||
         this.baseUri.host.isEmpty ||
         this.baseUri.userInfo.isNotEmpty ||
@@ -49,6 +61,7 @@ class ApiClient {
 
   final http.Client client;
   final Uri baseUri;
+  final int jsonDecodeIsolateThreshold;
 
   Future<dynamic> get(String path, [Map<String, String>? query]) async =>
       (await exchange('GET', path, query: query)).data;
@@ -108,7 +121,10 @@ class ApiClient {
       final failed = response.statusCode < 200 || response.statusCode >= 300;
       if (bytes.isNotEmpty) {
         try {
-          data = jsonDecode(utf8.decode(bytes));
+          data = await decodeJsonBytes(
+            bytes,
+            isolateThreshold: jsonDecodeIsolateThreshold,
+          );
         } on FormatException {
           if (!failed) {
             throw ApiException('服务器返回了无效数据', statusCode: response.statusCode);
