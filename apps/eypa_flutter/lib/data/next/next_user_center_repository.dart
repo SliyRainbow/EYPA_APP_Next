@@ -1,5 +1,6 @@
 import '../../core/network/api_client.dart';
 import '../../domain/models/page_slice.dart';
+import '../../domain/models/resource.dart';
 import '../../domain/models/user_center.dart';
 import '../../domain/repositories/user_center_repository.dart';
 import 'next_client.dart';
@@ -203,32 +204,45 @@ class NextUserCenterRepository implements UserCenterRepository {
       };
 
   @override
-  Future<PageSlice<ViewHistoryItem>> history(int page) => _historyPager.page(
-    '${client.session.generation}:history',
-    page,
-    (cursor) async {
-      final raw = jsonObject(
-        await client.request(
-          'GET',
-          '/api/v1/me/history',
-          requireLogin: true,
-          query: {'size': '20', 'cursor': ?cursor},
+  Future<PageSlice<ViewHistoryItem>> history(
+    int page, {
+    ResourceKind? type,
+    String? keyword,
+  }) {
+    final wireType = type == null ? null : nextContentTypes[type.index];
+    final trimmedKeyword = keyword?.trim() ?? '';
+    return _historyPager.page(
+      '${client.session.generation}:history:${wireType ?? 'ALL'}:$trimmedKeyword',
+      page,
+      (cursor) async {
+        final raw = jsonObject(
+          await client.request(
+            'GET',
+            '/api/v1/me/history',
+            requireLogin: true,
+            query: {
+              'size': '20',
+              'cursor': ?cursor,
+              'type': ?wireType,
+              if (trimmedKeyword.isNotEmpty) 'keyword': trimmedKeyword,
+            },
+          ),
+        );
+        return {
+          'items': raw['entries'] as List? ?? const [],
+          'nextCursor': raw['nextCursor'],
+          'hasMore': raw['hasMore'] == true,
+        };
+      },
+      (entry) => ViewHistoryItem(
+        viewedAt: nextTimestamp(entry['viewedAt']),
+        resource: decodeResource(
+          jsonObject(entry['content']),
+          client.api.baseUri,
         ),
-      );
-      return {
-        'items': raw['entries'] as List? ?? const [],
-        'nextCursor': raw['nextCursor'],
-        'hasMore': raw['hasMore'] == true,
-      };
-    },
-    (entry) => ViewHistoryItem(
-      viewedAt: nextTimestamp(entry['viewedAt']),
-      resource: decodeResource(
-        jsonObject(entry['content']),
-        client.api.baseUri,
       ),
-    ),
-  );
+    );
+  }
 
   @override
   Future<void> recordHistory(int articleId) async {

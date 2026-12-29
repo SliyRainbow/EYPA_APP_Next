@@ -5,6 +5,7 @@ import 'package:eypa/data/next/next_profile_repository.dart';
 import 'package:eypa/data/next/next_resource_repository.dart';
 import 'package:eypa/data/next/next_user_center_repository.dart';
 import 'package:eypa/domain/models/community_post.dart';
+import 'package:eypa/domain/models/resource.dart';
 import 'package:eypa/domain/models/user_center.dart';
 import 'package:eypa/domain/models/user_profile.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -491,6 +492,125 @@ void main() {
       expect(updated.avatarFrameUrl, '/api/v1/media/9001/content');
       expect(updated.createdAt, '2025-06-01');
       expect(updated.totalFavorites, 6);
+    },
+  );
+
+  test(
+    'history serializes optional type and keyword filters and isolates cursor keys per filter',
+    () async {
+      final capturedQueries = <Map<String, String>>[];
+      final fixture = NextFixture((request) {
+        if (request.url.path != '/api/v1/me/history') {
+          throw StateError('unexpected path ${request.url.path}');
+        }
+        final q = Map<String, String>.from(request.url.queryParameters);
+        capturedQueries.add(q);
+        final type = q['type'];
+        final keyword = q['keyword'];
+        final cursor = q['cursor'];
+        if (type == null && keyword == null) {
+          return {
+            'entries': [
+              {
+                'viewedAt': '2026-12-13T10:30:00Z',
+                'content': nextCard(101, type: 'VIDEO'),
+              },
+            ],
+            'hasMore': true,
+            'nextCursor': 'cur-all-2',
+          };
+        }
+        if (type == 'VIDEO' && keyword == null && cursor == null) {
+          return {
+            'entries': [
+              {
+                'viewedAt': '2026-12-13T10:20:00Z',
+                'content': nextCard(201, type: 'VIDEO'),
+              },
+            ],
+            'hasMore': true,
+            'nextCursor': 'cur-video-2',
+          };
+        }
+        if (type == 'VIDEO' && keyword == null && cursor == 'cur-video-2') {
+          return {
+            'entries': [
+              {
+                'viewedAt': '2026-12-13T10:10:00Z',
+                'content': nextCard(202, type: 'VIDEO'),
+              },
+            ],
+            'hasMore': false,
+            'nextCursor': null,
+          };
+        }
+        if (type == 'LITERATURE' && keyword == '星光') {
+          return {
+            'entries': [
+              {
+                'viewedAt': '2026-12-13T09:00:00Z',
+                'content': nextCard(301, type: 'LITERATURE'),
+              },
+            ],
+            'hasMore': false,
+            'nextCursor': null,
+          };
+        }
+        return {'entries': const [], 'hasMore': false, 'nextCursor': null};
+      });
+      addTearDown(fixture.dispose);
+      await fixture.session.login('first', 'password');
+      final repo = NextUserCenterRepository(fixture.client);
+
+      // Unfiltered omits type and keyword (including blank keyword).
+      final allPage1 = await repo.history(1, keyword: '   ');
+      expect(allPage1.items.single.resource.id, 101);
+      expect(allPage1.hasMore, isTrue);
+      expect(capturedQueries.last, {'size': '20'});
+      expect(capturedQueries.last.containsKey('type'), isFalse);
+      expect(capturedQueries.last.containsKey('keyword'), isFalse);
+
+      // Filtered by VIDEO uses its own cursor key and forwards type=VIDEO.
+      final videoPage1 = await repo.history(1, type: ResourceKind.video);
+      expect(videoPage1.items.single.resource.id, 201);
+      expect(videoPage1.hasMore, isTrue);
+      expect(capturedQueries.last, {'size': '20', 'type': 'VIDEO'});
+
+      // Page 2 of VIDEO uses cur-video-2, not cur-all-2.
+      final videoPage2 = await repo.history(2, type: ResourceKind.video);
+      expect(videoPage2.items.single.resource.id, 202);
+      expect(videoPage2.hasMore, isFalse);
+      expect(capturedQueries.last, {
+        'size': '20',
+        'cursor': 'cur-video-2',
+        'type': 'VIDEO',
+      });
+
+      // Combined type + trimmed keyword starts at page 1 with no cursor.
+      final litSearch = await repo.history(
+        1,
+        type: ResourceKind.article,
+        keyword: '  星光  ',
+      );
+      expect(litSearch.items.single.resource.id, 301);
+      expect(capturedQueries.last, {
+        'size': '20',
+        'type': 'LITERATURE',
+        'keyword': '星光',
+      });
+
+      // Keyword-only omits type.
+      await repo.history(1, keyword: '小马');
+      expect(capturedQueries.last, {'size': '20', 'keyword': '小马'});
+      expect(capturedQueries.last.containsKey('type'), isFalse);
+
+      // Remaining ResourceKind wire names serialize cleanly.
+      await repo.history(1, type: ResourceKind.music);
+      expect(capturedQueries.last, {'size': '20', 'type': 'MUSIC'});
+      await repo.history(1, type: ResourceKind.gallery);
+      expect(capturedQueries.last, {'size': '20', 'type': 'GALLERY'});
+      await repo.history(1, type: ResourceKind.game);
+      expect(capturedQueries.last, {'size': '20', 'type': 'GAME'});
     },
   );
 }

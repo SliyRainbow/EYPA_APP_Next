@@ -1,4 +1,5 @@
 import '../models/page_slice.dart';
+import '../models/resource.dart';
 import '../models/user_center.dart';
 
 abstract interface class UserCenterRepository {
@@ -8,7 +9,11 @@ abstract interface class UserCenterRepository {
     int page, {
     required WalletRecordType type,
   });
-  Future<PageSlice<ViewHistoryItem>> history(int page);
+  Future<PageSlice<ViewHistoryItem>> history(
+    int page, {
+    ResourceKind? type,
+    String? keyword,
+  });
   Future<void> recordHistory(int articleId);
   Future<void> removeHistoryItem(int articleId);
   Future<void> clearHistory();
