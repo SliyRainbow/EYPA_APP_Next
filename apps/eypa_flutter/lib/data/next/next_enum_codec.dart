@@ -2,6 +2,7 @@ import '../../domain/models/active_session.dart';
 import '../../domain/models/commerce.dart';
 import '../../domain/models/community_post.dart';
 import '../../domain/models/content_section.dart';
+import '../../domain/models/moderation.dart';
 import '../../domain/models/user_center.dart';
 import '../../domain/models/user_profile.dart';
 
@@ -222,3 +223,28 @@ extension NextSearchPublishedWithin on SearchPublishedWithin {
     SearchPublishedWithin.year => 'YEAR',
   };
 }
+
+extension NextModerationReportStatus on ModerationReportStatus {
+  String get wireValue => switch (this) {
+    ModerationReportStatus.open => 'OPEN',
+    ModerationReportStatus.resolved => 'RESOLVED',
+    ModerationReportStatus.dismissed => 'DISMISSED',
+    ModerationReportStatus.unknown => throw ArgumentError('无法按未知举报状态查询'),
+  };
+}
+
+ModerationReportStatus decodeModerationReportStatus(String raw) =>
+    switch (raw.trim().toUpperCase()) {
+      'OPEN' => ModerationReportStatus.open,
+      'RESOLVED' => ModerationReportStatus.resolved,
+      'DISMISSED' => ModerationReportStatus.dismissed,
+      _ => ModerationReportStatus.unknown,
+    };
+
+SanctionAppealStatus decodeSanctionAppealStatus(String raw) =>
+    switch (raw.trim().toUpperCase()) {
+      'PENDING' => SanctionAppealStatus.pending,
+      'APPROVED' => SanctionAppealStatus.approved,
+      'REJECTED' => SanctionAppealStatus.rejected,
+      _ => SanctionAppealStatus.unknown,
+    };

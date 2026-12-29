@@ -1,3 +1,4 @@
+import '../models/moderation.dart';
 import '../models/page_slice.dart';
 import '../models/user_center.dart';
 import '../models/user_profile.dart';
@@ -21,6 +22,16 @@ abstract interface class ProfileRepository {
     int targetId, {
     required String reason,
     required String description,
+  });
+  Future<PageSlice<MyModerationReport>> myReports(
+    int page, {
+    ModerationReportStatus? status,
+    int size = 20,
+  });
+  Future<List<MySanction>> mySanctions({int limit = 50});
+  Future<SanctionAppealSummary> submitSanctionAppeal({
+    required String sanctionId,
+    required String reason,
   });
   Future<UserPrivacySettings> getPrivacySettings();
   Future<UserPrivacySettings> updatePrivacySettings(
