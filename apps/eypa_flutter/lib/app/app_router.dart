@@ -115,6 +115,7 @@ class AppRouter {
           }
           chapter(context, model.resource, id);
         },
+        demo: dependencies.demo,
       ),
     );
     return model.changed;
@@ -252,6 +253,7 @@ class AppRouter {
     onPrivacy: userId == null ? () => privacy(context) : null,
     onWallet: userId == null ? (tab) => wallet(context, initialTab: tab) : null,
     onPosts: (id, name) => authorPosts(context, id, name),
+    onUserCollections: (id, name) => userCollections(context, id, name),
     onRelation: (id, relation) => relations(context, id, relation),
     onChat: (id, name, avatar) => chat(context, id, name, avatar: avatar),
   );
@@ -265,6 +267,7 @@ class AppRouter {
       dependencies.session,
       community: dependencies.community,
       commerce: dependencies.commerce,
+      demo: dependencies.demo,
     );
     return _push(
       context,
@@ -275,8 +278,8 @@ class AppRouter {
         onLogin: () => login(context),
         openResource: (item) async {
           final changed = await resource(context, item);
-          if (changed && !model.disposed && model.isLoggedIn) {
-            await model.resources.refresh();
+          if (changed && !model.disposed && model.canViewCollections) {
+            await model.refreshAll();
           }
         },
         openTopic: (post) async {
@@ -286,6 +289,35 @@ class AppRouter {
           }
         },
         openProduct: (item) => product(context, item),
+      ),
+    );
+  }
+
+  Future<void> userCollections(
+    BuildContext context,
+    int userId,
+    String userName,
+  ) {
+    final model = CollectionsViewModel(
+      dependencies.resources,
+      dependencies.session,
+      ownerId: userId,
+      ownerName: userName,
+      demo: dependencies.demo,
+    );
+    return _push(
+      context,
+      CollectionsScreen(
+        model: model,
+        images: dependencies.images,
+        demo: dependencies.demo,
+        onLogin: () => login(context),
+        openResource: (item) async {
+          final changed = await resource(context, item);
+          if (changed && !model.disposed && model.canViewCollections) {
+            await model.refreshAll();
+          }
+        },
       ),
     );
   }

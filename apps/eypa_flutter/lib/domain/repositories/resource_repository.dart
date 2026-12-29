@@ -1,3 +1,4 @@
+import '../models/collection_folder.dart';
 import '../models/content_section.dart';
 import '../models/page_slice.dart';
 import '../models/resource.dart';
@@ -25,7 +26,31 @@ abstract interface class ResourceRepository {
   Future<SearchOverview?> searchOverview(String query);
   Future<Resource> detail(int id);
   Future<List<ContentSection>> sections();
-  Future<PageSlice<Resource>> favorites(int page);
+  Future<PageSlice<Resource>> favorites(int page, {int? collectionId});
+  Future<PageSlice<Resource>> userFavorites(
+    int userId,
+    int page, {
+    int? collectionId,
+  });
+  Future<List<CollectionFolder>> collectionFolders();
+  Future<List<CollectionFolder>> userCollectionFolders(int userId);
+  Future<CollectionFolder> createCollectionFolder({
+    required String name,
+    String? description,
+    CollectionVisibility visibility = CollectionVisibility.publicCollection,
+  });
+  Future<CollectionFolder> updateCollectionFolder(
+    int collectionId, {
+    String? name,
+    String? description,
+    CollectionVisibility? visibility,
+  });
+  Future<bool> deleteCollectionFolder(int collectionId);
+  Future<bool> addArticleToCollection(int collectionId, int articleId);
+  Future<bool> removeArticleFromCollection(int collectionId, int articleId);
+  Future<ArticleCollectionMembership> articleCollectionMembership(
+    int articleId,
+  );
   Future<CollectionVisibility> defaultCollectionVisibility();
   Future<CollectionVisibility> setDefaultCollectionVisibility(
     CollectionVisibility visibility,

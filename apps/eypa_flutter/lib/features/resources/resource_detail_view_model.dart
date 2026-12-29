@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import '../../core/auth/session.dart';
 import '../../core/auth/session_view_model.dart';
 import '../../core/network/api_client.dart';
+import '../../domain/models/collection_folder.dart';
 import '../../domain/models/literature.dart';
 import '../../domain/models/resource.dart';
 import '../../domain/models/user_profile.dart';
@@ -860,6 +861,21 @@ class ResourceDetailViewModel extends SessionViewModel {
         reason: reason,
         description: detail,
       );
+
+  void applyCollectionMembership(ArticleCollectionMembership membership) {
+    if (disposed) return;
+    final nextCollected =
+        membership.collected || membership.collectionIds.isNotEmpty;
+    final delta = nextCollected == resource.isFavorited
+        ? 0
+        : (nextCollected ? 1 : -1);
+    resource = resource.copyWith(
+      isFavorited: nextCollected,
+      favorites: math.max(0, resource.favorites + delta),
+    );
+    changed = true;
+    notifyListeners();
+  }
 
   Future<bool> toggleFavorite() => _react(
     () async => resource.copyWith(

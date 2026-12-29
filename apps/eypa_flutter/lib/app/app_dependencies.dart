@@ -126,7 +126,7 @@ class AppDependencies {
       images: MediaImageCache(media, session),
       transport: createMediaTransport(media, session),
       resources: demo
-          ? DemoResourceRepository()
+          ? DemoResourceRepository(seedDemoCollections: true)
           : NextResourceRepository(client, media: media),
       community: demo
           ? DemoCommunityRepository()

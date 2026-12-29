@@ -93,6 +93,7 @@ class ResourceInteractionBar extends StatelessWidget {
     required this.favorited,
     required this.likes,
     required this.comments,
+    this.favorites = 0,
     this.showReactions = true,
     this.onRetryReactions,
     this.showComments = true,
@@ -100,7 +101,7 @@ class ResourceInteractionBar extends StatelessWidget {
   final VoidCallback onWrite, onComments;
   final VoidCallback? onLike, onFavorite, onShare, onDownload;
   final bool liked, favorited;
-  final int likes, comments;
+  final int likes, comments, favorites;
   final bool showReactions, showComments;
   final VoidCallback? onRetryReactions;
 
@@ -160,8 +161,9 @@ class ResourceInteractionBar extends StatelessWidget {
                   constraints: const BoxConstraints(maxWidth: 68),
                   child: ResourceActionButton(
                     icon: favorited ? Icons.star : Icons.star_outline,
-                    label: favorited ? '取消收藏' : '收藏',
+                    label: favorited ? '已收藏' : '收藏',
                     selected: favorited,
+                    count: favorites,
                     onPressed: onFavorite,
                   ),
                 ),
