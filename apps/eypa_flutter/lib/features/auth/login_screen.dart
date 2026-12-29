@@ -10,8 +10,8 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  Future<void> _authorize() async {
-    final success = await widget.model.authorize();
+  Future<void> _authorize([AuthMode authMode = AuthMode.login]) async {
+    final success = await widget.model.authorize(authMode: authMode);
     if (mounted && success) Navigator.of(context).pop();
   }
 
@@ -86,7 +86,9 @@ class _LoginScreenState extends State<LoginScreen> {
                       style: FilledButton.styleFrom(
                         minimumSize: const Size.fromHeight(48),
                       ),
-                      onPressed: model.busy ? null : _authorize,
+                      onPressed: model.busy || model.openingPage
+                          ? null
+                          : _authorize,
                       child: model.busy
                           ? Row(
                               mainAxisSize: MainAxisSize.min,
@@ -122,17 +124,13 @@ class _LoginScreenState extends State<LoginScreen> {
                         TextButton(
                           onPressed: model.busy || model.openingPage
                               ? null
-                              : () => model.openWebPage(
-                                  AccountWebPage.registration,
-                                ),
+                              : () => _authorize(AuthMode.register),
                           child: const Text('注册账号'),
                         ),
                         TextButton(
                           onPressed: model.busy || model.openingPage
                               ? null
-                              : () => model.openWebPage(
-                                  AccountWebPage.passwordReset,
-                                ),
+                              : () => _authorize(AuthMode.forgotPassword),
                           child: const Text('找回密码'),
                         ),
                       ],
