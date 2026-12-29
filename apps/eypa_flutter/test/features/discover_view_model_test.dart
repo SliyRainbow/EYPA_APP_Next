@@ -2,6 +2,7 @@ import 'package:eypa/domain/models/page_slice.dart';
 import 'dart:async';
 
 import 'package:eypa/data/demo/demo_repositories.dart';
+import 'package:eypa/domain/models/content_section.dart';
 import 'package:eypa/features/discover/discover_view_model.dart';
 import 'package:eypa/domain/models/resource.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,12 +10,48 @@ import 'package:flutter_test/flutter_test.dart';
 class ControlledResources extends DemoResourceRepository {
   final calls = <Completer<List<Resource>>>[];
   final requests = <({int page, String? query, int? category, int? seed})>[];
+  final searchRequests =
+      <
+        ({
+          int page,
+          String query,
+          int? category,
+          SearchSort? sort,
+          SearchPublishedWithin? publishedWithin,
+          List<String> tags,
+          List<String> excludeTags,
+        })
+      >[];
   @override
   Future<PageSlice<Resource>> recommendations(int page, {required int seed}) =>
       _fetch(page, seed: seed);
   @override
   Future<PageSlice<Resource>> page(int page, {String? query, int? category}) =>
       _fetch(page, query: query, category: category);
+  @override
+  Future<PageSlice<Resource>> searchAll(
+    int page, {
+    required String query,
+    int? category,
+    String? tag,
+    SearchSort? sort,
+    SearchPublishedWithin? publishedWithin,
+    List<String> tags = const [],
+    List<String> excludeTags = const [],
+  }) {
+    final call = Completer<List<Resource>>();
+    calls.add(call);
+    searchRequests.add((
+      page: page,
+      query: query,
+      category: category,
+      sort: sort,
+      publishedWithin: publishedWithin,
+      tags: List<String>.unmodifiable(tags),
+      excludeTags: List<String>.unmodifiable(excludeTags),
+    ));
+    return call.future.then((items) => PageSlice(items, items.isNotEmpty));
+  }
 
   Future<PageSlice<Resource>> _fetch(
     int page, {
@@ -206,4 +243,101 @@ void main() {
     repository.calls[0].complete(resources(1, 1));
     await pending;
   });
+
+  test(
+    'changing sort, publish window, or tag filters resets pagination to page 1 and forwards params',
+    () async {
+      final repository = ControlledResources();
+      final model = DiscoverViewModel(repository);
+      addTearDown(model.dispose);
+
+      // Start a keyword search and advance to page 2.
+      final first = model.refresh(query: 'pony', category: 0);
+      repository.calls[0].complete(resources(1, 20));
+      await first;
+      final page2 = model.loadNext();
+      repository.calls[1].complete(resources(21, 5));
+      await page2;
+      expect(model.items, hasLength(25));
+      expect(repository.requests.last.page, 2);
+
+      // Change sort -> must reset to page 1 and call searchAll.
+      final sorted = model.setSearchSort(SearchSort.popular);
+      expect(model.items, isEmpty);
+      expect(repository.searchRequests.last.page, 1);
+      expect(repository.searchRequests.last.sort, SearchSort.popular);
+      expect(
+        repository.searchRequests.last.publishedWithin,
+        SearchPublishedWithin.all,
+      );
+      repository.calls[2].complete(resources(100, 3));
+      await sorted;
+      expect(model.items.map((r) => r.id), [100, 101, 102]);
+
+      // Advance to page 2 under filtered search, then change publish window -> resets to page 1.
+      final sortedPage2 = model.loadNext();
+      repository.calls[3].complete(resources(103, 2));
+      await sortedPage2;
+      expect(repository.searchRequests.last.page, 2);
+
+      final windowed = model.setPublishedWithin(SearchPublishedWithin.week);
+      expect(repository.searchRequests.last.page, 1);
+      expect(
+        repository.searchRequests.last.publishedWithin,
+        SearchPublishedWithin.week,
+      );
+      repository.calls[4].complete(resources(200, 2));
+      await windowed;
+
+      // Apply include and exclude tags (deduped, conflict resolved, capped at 10).
+      final tagged = model.setTagFilters(
+        tags: ['动画', '同人'],
+        excludeTags: ['动画', '剧透'],
+      );
+      expect(model.includeTags, ['动画', '同人']);
+      expect(model.excludeTags, ['剧透']);
+      expect(repository.searchRequests.last.page, 1);
+      expect(repository.searchRequests.last.tags, ['动画', '同人']);
+      expect(repository.searchRequests.last.excludeTags, ['剧透']);
+      repository.calls[5].complete(resources(300, 1));
+      await tagged;
+
+      // Clearing filters resets filter state and restarts at page 1.
+      final cleared = model.clearSearchFilters();
+      expect(model.hasActiveSearchFilters, isFalse);
+      expect(model.searchSort, SearchSort.relevance);
+      expect(model.publishedWithin, SearchPublishedWithin.all);
+      expect(model.includeTags, isEmpty);
+      expect(model.excludeTags, isEmpty);
+      expect(repository.requests.last.page, 1);
+      expect(repository.requests.last.query, 'pony');
+      repository.calls[6].complete(resources(400, 1));
+      await cleared;
+    },
+  );
+
+  test(
+    'tag-only search executes searchAll without a keyword and clears cleanly',
+    () async {
+      final repository = ControlledResources();
+      final model = DiscoverViewModel(repository);
+      addTearDown(model.dispose);
+
+      final tagSearch = model.setTagFilters(tags: ['插画'], excludeTags: ['条漫']);
+      expect(model.hasActiveSearch, isTrue);
+      expect(repository.searchRequests.single.query, '');
+      expect(repository.searchRequests.single.tags, ['插画']);
+      expect(repository.searchRequests.single.excludeTags, ['条漫']);
+      expect(repository.searchRequests.single.page, 1);
+      repository.calls[0].complete(resources(10, 2));
+      await tagSearch;
+      expect(model.items.map((r) => r.id), [10, 11]);
+
+      final cleared = model.clearSearchFilters();
+      expect(model.hasActiveSearch, isFalse);
+      expect(repository.requests.last.page, 1);
+      repository.calls[1].complete(resources(20, 1));
+      await cleared;
+    },
+  );
 }
