@@ -82,10 +82,11 @@ class OAuthPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
 
     private fun isValidCallback(uri: Uri): Boolean {
         val raw = uri.toString()
+        val isOAuth = uri.host == "oauth" && uri.path == "/callback"
+        val isPayment = uri.host == "payment" && uri.path == "/return"
         return raw.length <= 4096 &&
             uri.scheme == scheme &&
-            uri.host == "oauth" &&
-            uri.path == "/callback" &&
+            (isOAuth || isPayment) &&
             uri.userInfo.isNullOrEmpty() &&
             uri.fragment.isNullOrEmpty()
     }

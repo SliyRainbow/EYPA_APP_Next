@@ -82,6 +82,8 @@ class AuthenticatedUser {
 
 enum AccountWebPage { registration, passwordReset }
 
+enum AuthMode { login, register, forgotPassword }
+
 enum ReportTargetKind {
   user('举报用户'),
   article('举报作品'),

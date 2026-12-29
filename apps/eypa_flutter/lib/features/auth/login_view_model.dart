@@ -10,14 +10,14 @@ class LoginViewModel extends ChangeNotifier {
   bool busy = false, openingPage = false, _disposed = false;
   String? error, message;
 
-  Future<bool> authorize() async {
-    if (busy || _disposed) return false;
+  Future<bool> authorize({AuthMode authMode = AuthMode.login}) async {
+    if (busy || openingPage || _disposed) return false;
     busy = true;
     error = null;
     message = null;
     notifyListeners();
     try {
-      await session.authorize();
+      await session.authorize(authMode: authMode);
       return session.isLoggedIn && !_disposed;
     } on MissingPluginException {
       error = '当前平台暂不支持安全授权登录';

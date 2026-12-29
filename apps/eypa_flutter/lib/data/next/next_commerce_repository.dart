@@ -740,6 +740,121 @@ class NextCommerceRepository implements CommerceRepository {
   }
 
   @override
+  Future<List<OnlinePaymentChannel>> paymentChannels() async {
+    final data = await client.request(
+      'GET',
+      '/api/v1/commerce/payments/channels',
+      requireLogin: true,
+    );
+    final rawList = data is List
+        ? data
+        : (data is Map && data['channels'] is List
+              ? data['channels'] as List
+              : const <dynamic>[]);
+    final result = <OnlinePaymentChannel>[];
+    for (final entry in rawList) {
+      final decoded = decodeOnlinePaymentChannel('$entry');
+      if (decoded != null && !result.contains(decoded)) {
+        result.add(decoded);
+      }
+    }
+    return List.unmodifiable(result);
+  }
+
+  @override
+  Future<CashOrderPayment> payOrderOnline(
+    int orderId, {
+    required OnlinePaymentChannel channel,
+    String? returnTarget,
+  }) async {
+    final target = returnTarget?.trim() ?? '';
+    final raw = jsonObject(
+      await client.request(
+        'POST',
+        '/api/v1/commerce/orders/$orderId/pay',
+        requireLogin: true,
+        body: {
+          'method': 'CASH',
+          'channel': channel.wireValue,
+          if (target.isNotEmpty) 'returnTarget': target,
+        },
+      ),
+    );
+    final launchRaw = raw['launchUrl'];
+    final launchUrl = launchRaw is String && launchRaw.trim().isNotEmpty
+        ? launchRaw.trim()
+        : null;
+    return CashOrderPayment(
+      order: _decodeOrder(jsonObject(raw['order'] ?? raw)),
+      launchUrl: launchUrl,
+    );
+  }
+
+  @override
+  Future<ShopOrder> syncOrderPayment(int orderId) async {
+    final raw = jsonObject(
+      await client.request(
+        'POST',
+        '/api/v1/commerce/orders/$orderId/payment/sync',
+        requireLogin: true,
+      ),
+    );
+    return _decodeOrder(jsonObject(raw['order'] ?? raw));
+  }
+
+  @override
+  Future<WalletRechargeInitiation> initiateWalletRecharge({
+    required String amount,
+    required OnlinePaymentChannel channel,
+    String? returnTarget,
+  }) async {
+    final target = returnTarget?.trim() ?? '';
+    final raw = jsonObject(
+      await client.request(
+        'POST',
+        '/api/v1/commerce/payments/recharges',
+        requireLogin: true,
+        body: {
+          'amount': amount.trim(),
+          'channel': channel.wireValue,
+          if (target.isNotEmpty) 'returnTarget': target,
+        },
+      ),
+    );
+    final payNo = '${raw['payNo'] ?? ''}'.trim();
+    if (payNo.isEmpty) {
+      throw const ApiException('充值单号缺失，请稍后核对余额记录');
+    }
+    final launchRaw = raw['launchUrl'];
+    final launchUrl = launchRaw is String && launchRaw.trim().isNotEmpty
+        ? launchRaw.trim()
+        : null;
+    return WalletRechargeInitiation(
+      payNo: payNo,
+      amount: _moneyOrZero(raw['amount']),
+      launchUrl: launchUrl,
+    );
+  }
+
+  @override
+  Future<WalletRechargeResult> syncWalletRecharge(String payNo) async {
+    final trimmed = payNo.trim();
+    final raw = jsonObject(
+      await client.request(
+        'POST',
+        '/api/v1/commerce/payments/recharges/${Uri.encodeComponent(trimmed)}/sync',
+        requireLogin: true,
+      ),
+    );
+    return WalletRechargeResult(
+      payNo: '${raw['payNo'] ?? trimmed}'.trim(),
+      status: decodeWalletRechargeStatus('${raw['status'] ?? ''}'),
+      amount: _moneyOrZero(raw['amount']),
+      paidAt: '${raw['paidAt'] ?? ''}'.trim(),
+    );
+  }
+
+  @override
   Future<ShopOrder> cancelOrder(int orderId) async => _decodeOrder(
     jsonObject(
       await client.request(

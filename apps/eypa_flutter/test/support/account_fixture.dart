@@ -7,9 +7,13 @@ import 'package:eypa/platform/oauth/oauth_launcher.dart';
 class AccountFixture extends DemoAccountRepository {
   String nextUsername = 'first';
   final openedPages = <AccountWebPage>[];
+  final requestedAuthModes = <AuthMode>[];
 
   @override
-  Future<AuthenticatedUser> authorize() async {
+  Future<AuthenticatedUser> authorize({
+    AuthMode authMode = AuthMode.login,
+  }) async {
+    requestedAuthModes.add(authMode);
     final username = nextUsername;
     return AuthenticatedUser(
       UserProfile(username == 'second' ? 2 : 1, username, '', '', ''),
@@ -46,10 +50,15 @@ class FakeOAuthLauncher implements OAuthLauncher {
   onAuthorizeOpened;
   final openedUrls = <Uri>[];
   final _callbacks = StreamController<Uri>.broadcast();
+  final _paymentCallbacks = StreamController<Uri>.broadcast();
   bool disposed = false;
 
   @override
   Future<Uri> callbackUri() async => _redirectUri;
+
+  @override
+  Future<Uri> paymentReturnUri() async =>
+      Uri(scheme: _redirectUri.scheme, host: 'payment', path: '/return');
 
   @override
   Future<void> openBrowser(Uri url) async {
@@ -63,13 +72,21 @@ class FakeOAuthLauncher implements OAuthLauncher {
     if (!disposed) _callbacks.add(callback);
   }
 
+  void emitPaymentCallback(Uri callback) {
+    if (!disposed) _paymentCallbacks.add(callback);
+  }
+
   @override
   Stream<Uri> get callbacks => _callbacks.stream;
+
+  @override
+  Stream<Uri> get paymentCallbacks => _paymentCallbacks.stream;
 
   @override
   void dispose() {
     if (disposed) return;
     disposed = true;
     unawaited(_callbacks.close());
+    unawaited(_paymentCallbacks.close());
   }
 }

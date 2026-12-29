@@ -4,6 +4,7 @@ import '../../core/media/media_image_cache.dart';
 import '../../design_system/components/paged_list.dart';
 import '../../design_system/components/user_avatar.dart';
 import '../../domain/models/community_post.dart';
+import '../../domain/models/content_section.dart';
 import '../../domain/models/resource.dart';
 import '../../domain/models/user_profile.dart';
 import '../resources/resource_feed.dart';
@@ -84,20 +85,32 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     _searchFocus.unfocus();
   }
 
+  bool get _isContentScope =>
+      _searchScope != _scopeTopics && _searchScope != _scopeUsers;
+
   void _applyQuery(String value) {
     final trimmed = value.trim();
-    if (trimmed.isEmpty) {
-      widget.model.refresh(category: _browseCategory);
-      return;
-    }
     if (_searchScope == _scopeTopics) {
+      if (trimmed.isEmpty) {
+        widget.model.refresh(category: _browseCategory);
+        return;
+      }
       widget.model.refresh(query: trimmed, searchAllCategories: true);
       widget.model.topicResults.refresh(discard: true);
       return;
     }
     if (_searchScope == _scopeUsers) {
+      if (trimmed.isEmpty) {
+        widget.model.refresh(category: _browseCategory);
+        return;
+      }
       widget.model.refresh(query: trimmed, searchAllCategories: true);
       widget.model.userResults.refresh(discard: true);
+      return;
+    }
+    final hasIncludedTags = widget.model.includeTags.isNotEmpty;
+    if (trimmed.isEmpty && !hasIncludedTags) {
+      widget.model.refresh(category: _browseCategory);
       return;
     }
     if (_searchScope == _scopeAllWorks) {
@@ -105,6 +118,44 @@ class _DiscoverScreenState extends State<DiscoverScreen>
       return;
     }
     widget.model.refresh(query: trimmed, category: _searchScope);
+  }
+
+  Future<void> _openTagFilterSheet() async {
+    _searchFocus.unfocus();
+    final result =
+        await showModalBottomSheet<
+          ({List<String> tags, List<String> excludeTags})
+        >(
+          context: context,
+          isScrollControlled: true,
+          useSafeArea: true,
+          showDragHandle: true,
+          builder: (context) => _SearchTagFilterSheet(
+            initialTags: widget.model.includeTags,
+            initialExcludeTags: widget.model.excludeTags,
+          ),
+        );
+    if (!mounted || result == null) return;
+    final hadIncludedTags = widget.model.includeTags.isNotEmpty;
+    final hasNextIncludedTags = result.tags.isNotEmpty;
+    final hasKeyword = _search.text.trim().isNotEmpty;
+    await widget.model.setTagFilters(
+      tags: result.tags,
+      excludeTags: result.excludeTags,
+    );
+    if (!mounted) return;
+    if (!hasKeyword && (hasNextIncludedTags || hadIncludedTags)) {
+      _applyQuery(_search.text);
+    }
+  }
+
+  Future<void> _clearSearchFilters() async {
+    final hadIncludedTags = widget.model.includeTags.isNotEmpty;
+    await widget.model.clearSearchFilters();
+    if (!mounted) return;
+    if (_search.text.trim().isEmpty && hadIncludedTags) {
+      widget.model.refresh(category: _browseCategory);
+    }
   }
 
   Future<void> _openSearch() async {
@@ -131,8 +182,8 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     _searchFocus.unfocus();
     _search.clear();
     widget.model.clearSearchMeta();
-    if (widget.model.query != null) {
-      widget.model.refresh(category: _browseCategory);
+    if (widget.model.query != null || widget.model.hasActiveSearchFilters) {
+      widget.model.refresh(category: _browseCategory, resetSearchFilters: true);
     }
     setState(() => _searching = false);
     _searchTransition.reverseDuration = MediaQuery.disableAnimationsOf(context)
@@ -326,62 +377,177 @@ class _DiscoverScreenState extends State<DiscoverScreen>
       if (widget.openTopic != null) _scopeTopics,
       if (widget.openUser != null) _scopeUsers,
     ];
-    final suggestions = widget.model.suggestions;
     return ListenableBuilder(
       listenable: widget.model,
-      builder: (context, _) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
-            child: Row(
-              children: [
-                for (final scope in scopes)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      label: Text(_scopeChipLabel(scope)),
-                      selected: _searchScope == scope,
-                      onSelected: (_) {
-                        if (_searchScope == scope) return;
-                        setState(() => _searchScope = scope);
-                        _debounce?.cancel();
-                        _applyQuery(_search.text);
-                      },
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          if (suggestions.isNotEmpty)
+      builder: (context, _) {
+        final suggestions = widget.model.suggestions;
+        final filter = widget.model.searchFilter;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+              padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
               child: Row(
                 children: [
-                  for (final suggestion in suggestions.take(8))
-                    if (suggestion != _search.text.trim())
-                      Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: ActionChip(
-                          visualDensity: VisualDensity.compact,
-                          avatar: const Icon(Icons.search, size: 14),
-                          label: Text(suggestion),
-                          onPressed: () {
-                            _search.text = suggestion;
-                            _search.selection = TextSelection.collapsed(
-                              offset: suggestion.length,
-                            );
-                            _submit(suggestion);
-                          },
-                        ),
+                  for (final scope in scopes)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        label: Text(_scopeChipLabel(scope)),
+                        selected: _searchScope == scope,
+                        onSelected: (_) {
+                          if (_searchScope == scope) return;
+                          setState(() => _searchScope = scope);
+                          _debounce?.cancel();
+                          _applyQuery(_search.text);
+                        },
                       ),
+                    ),
                 ],
               ),
             ),
-        ],
-      ),
+            if (_isContentScope) ...[
+              SingleChildScrollView(
+                key: const ValueKey('discover-search-filter-bar'),
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+                child: Row(
+                  children: [
+                    for (final sort in SearchSort.values)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ChoiceChip(
+                          key: ValueKey('discover-sort-${sort.name}'),
+                          visualDensity: VisualDensity.compact,
+                          label: Text(sort.label),
+                          selected: filter.sort == sort,
+                          onSelected: (_) {
+                            unawaited(widget.model.setSearchSort(sort));
+                          },
+                        ),
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: FilterChip(
+                        key: const ValueKey('discover-tag-filter-button'),
+                        visualDensity: VisualDensity.compact,
+                        avatar: const Icon(Icons.sell_outlined, size: 15),
+                        label: Text(
+                          filter.tagFilterCount > 0
+                              ? '标签 (${filter.tagFilterCount})'
+                              : '标签',
+                        ),
+                        selected: filter.tagFilterCount > 0,
+                        onSelected: (_) => _openTagFilterSheet(),
+                      ),
+                    ),
+                    if (filter.hasActiveFilters)
+                      ActionChip(
+                        key: const ValueKey('discover-clear-filters-button'),
+                        visualDensity: VisualDensity.compact,
+                        avatar: const Icon(Icons.clear_all, size: 15),
+                        label: const Text('清除筛选'),
+                        onPressed: _clearSearchFilters,
+                      ),
+                  ],
+                ),
+              ),
+              SingleChildScrollView(
+                key: const ValueKey('discover-search-time-bar'),
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+                child: Row(
+                  children: [
+                    for (final window in SearchPublishedWithin.values)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ChoiceChip(
+                          key: ValueKey('discover-time-${window.name}'),
+                          visualDensity: VisualDensity.compact,
+                          label: Text(window.label),
+                          selected: filter.publishedWithin == window,
+                          onSelected: (_) {
+                            unawaited(widget.model.setPublishedWithin(window));
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (filter.tags.isNotEmpty || filter.excludeTags.isNotEmpty)
+                SingleChildScrollView(
+                  key: const ValueKey('discover-active-tags-bar'),
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+                  child: Row(
+                    children: [
+                      for (final tag in filter.tags)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: InputChip(
+                            visualDensity: VisualDensity.compact,
+                            label: Text('+$tag'),
+                            onDeleted: () async {
+                              final remaining = filter.tags
+                                  .where((item) => item != tag)
+                                  .toList(growable: false);
+                              await widget.model.removeIncludeTag(tag);
+                              if (!mounted) return;
+                              if (_search.text.trim().isEmpty &&
+                                  remaining.isEmpty) {
+                                widget.model.refresh(category: _browseCategory);
+                              }
+                            },
+                          ),
+                        ),
+                      for (final tag in filter.excludeTags)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: InputChip(
+                            visualDensity: VisualDensity.compact,
+                            backgroundColor: scheme.errorContainer.withValues(
+                              alpha: 0.45,
+                            ),
+                            label: Text('-$tag'),
+                            onDeleted: () {
+                              unawaited(widget.model.removeExcludeTag(tag));
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+            ],
+            if (suggestions.isNotEmpty)
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+                child: Row(
+                  children: [
+                    for (final suggestion in suggestions.take(8))
+                      if (suggestion != _search.text.trim())
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ActionChip(
+                            visualDensity: VisualDensity.compact,
+                            avatar: const Icon(Icons.search, size: 14),
+                            label: Text(suggestion),
+                            onPressed: () {
+                              _search.text = suggestion;
+                              _search.selection = TextSelection.collapsed(
+                                offset: suggestion.length,
+                              );
+                              _submit(suggestion);
+                            },
+                          ),
+                        ),
+                  ],
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 
@@ -745,23 +911,268 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                     widget.openResource(resource);
                   },
                   onRefresh: widget.model.reload,
-                  emptyMessage: widget.model.query == null
+                  emptyMessage: !widget.model.hasActiveSearch
                       ? (widget.model.homeMode == HomeFeedMode.following
                             ? '关注的创作者还没有发布新作品'
                             : '这个分区暂时没有作品')
-                      : '没有找到相关作品，试试其他关键词',
+                      : '没有找到相关作品，试试其他关键词或筛选条件',
                   storageKey: 'discover',
                   queryKey: (
                     widget.model.category,
                     widget.model.taxonomyKey,
                     widget.model.query,
                     widget.model.homeMode,
+                    widget.model.searchFilter,
                   ),
                 );
               },
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _SearchTagFilterSheet extends StatefulWidget {
+  const _SearchTagFilterSheet({
+    required this.initialTags,
+    required this.initialExcludeTags,
+  });
+
+  final List<String> initialTags;
+  final List<String> initialExcludeTags;
+
+  @override
+  State<_SearchTagFilterSheet> createState() => _SearchTagFilterSheetState();
+}
+
+class _SearchTagFilterSheetState extends State<_SearchTagFilterSheet> {
+  final _includeController = TextEditingController();
+  final _excludeController = TextEditingController();
+  late List<String> _tags;
+  late List<String> _excludeTags;
+  String? _includeError;
+  String? _excludeError;
+
+  @override
+  void initState() {
+    super.initState();
+    _tags = List<String>.of(widget.initialTags);
+    _excludeTags = List<String>.of(widget.initialExcludeTags);
+  }
+
+  @override
+  void dispose() {
+    _includeController.dispose();
+    _excludeController.dispose();
+    super.dispose();
+  }
+
+  void _addTags({required bool exclude}) {
+    final controller = exclude ? _excludeController : _includeController;
+    final target = exclude ? _excludeTags : _tags;
+    final opposite = exclude ? _tags : _excludeTags;
+    final raw = controller.text.trim();
+    if (raw.isEmpty) {
+      setState(() {
+        if (exclude) {
+          _excludeError = '请输入标签名称';
+        } else {
+          _includeError = '请输入标签名称';
+        }
+      });
+      return;
+    }
+
+    String? error;
+    final parts = raw
+        .split(RegExp(r'[,，]'))
+        .map((piece) => piece.trim())
+        .where((piece) => piece.isNotEmpty);
+    for (final part in parts) {
+      if (part.length > SearchFilter.maxTagLength) {
+        error = '单个标签最多 ${SearchFilter.maxTagLength} 个字符';
+        continue;
+      }
+      final lower = part.toLowerCase();
+      if (target.any((existing) => existing.toLowerCase() == lower)) {
+        continue;
+      }
+      if (target.length >= SearchFilter.maxTagsPerList) {
+        error = exclude
+            ? '最多添加 ${SearchFilter.maxTagsPerList} 个排除标签'
+            : '最多添加 ${SearchFilter.maxTagsPerList} 个包含标签';
+        break;
+      }
+      opposite.removeWhere((existing) => existing.toLowerCase() == lower);
+      target.add(part);
+    }
+
+    setState(() {
+      if (exclude) {
+        _excludeError = error;
+      } else {
+        _includeError = error;
+      }
+      if (error == null) {
+        controller.clear();
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + bottomInset),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(child: Text('标签筛选', style: textTheme.titleMedium)),
+                TextButton(
+                  key: const ValueKey('tag-filter-reset'),
+                  onPressed: _tags.isEmpty && _excludeTags.isEmpty
+                      ? null
+                      : () => setState(() {
+                          _tags.clear();
+                          _excludeTags.clear();
+                          _includeError = null;
+                          _excludeError = null;
+                        }),
+                  child: const Text('重置'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '包含标签 (${_tags.length}/${SearchFilter.maxTagsPerList})',
+              style: textTheme.labelLarge,
+            ),
+            const SizedBox(height: 6),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const ValueKey('tag-filter-include-input'),
+                    controller: _includeController,
+                    textInputAction: TextInputAction.done,
+                    onSubmitted: (_) => _addTags(exclude: false),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: '输入包含标签，逗号分隔',
+                      errorText: _includeError,
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.tonal(
+                  key: const ValueKey('tag-filter-include-add'),
+                  onPressed: () => _addTags(exclude: false),
+                  child: const Text('添加'),
+                ),
+              ],
+            ),
+            if (_tags.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final tag in _tags)
+                    InputChip(
+                      label: Text('+$tag'),
+                      onDeleted: () => setState(() {
+                        _tags.remove(tag);
+                        _includeError = null;
+                      }),
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 16),
+            Text(
+              '排除标签 (${_excludeTags.length}/${SearchFilter.maxTagsPerList})',
+              style: textTheme.labelLarge,
+            ),
+            const SizedBox(height: 6),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const ValueKey('tag-filter-exclude-input'),
+                    controller: _excludeController,
+                    textInputAction: TextInputAction.done,
+                    onSubmitted: (_) => _addTags(exclude: true),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: '输入排除标签，逗号分隔',
+                      errorText: _excludeError,
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.tonal(
+                  key: const ValueKey('tag-filter-exclude-add'),
+                  onPressed: () => _addTags(exclude: true),
+                  child: const Text('添加'),
+                ),
+              ],
+            ),
+            if (_excludeTags.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final tag in _excludeTags)
+                    InputChip(
+                      backgroundColor: scheme.errorContainer.withValues(
+                        alpha: 0.45,
+                      ),
+                      label: Text('-$tag'),
+                      onDeleted: () => setState(() {
+                        _excludeTags.remove(tag);
+                        _excludeError = null;
+                      }),
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 20),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('取消'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FilledButton(
+                    key: const ValueKey('tag-filter-apply'),
+                    onPressed: () => Navigator.of(context).pop((
+                      tags: List<String>.unmodifiable(_tags),
+                      excludeTags: List<String>.unmodifiable(_excludeTags),
+                    )),
+                    child: const Text('应用筛选'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

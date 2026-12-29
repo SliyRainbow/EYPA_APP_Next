@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../../core/media/media_access_coordinator.dart';
 import '../../core/network/api_client.dart';
+import '../../domain/models/collection_folder.dart';
 import '../../domain/models/content_section.dart';
 import '../../domain/models/page_slice.dart';
 import '../../domain/models/resource.dart';
@@ -250,9 +251,15 @@ class NextResourceRepository
     required String query,
     int? category,
     String? tag,
+    SearchSort? sort,
+    SearchPublishedWithin? publishedWithin,
+    List<String> tags = const [],
+    List<String> excludeTags = const [],
   }) async {
     final type = category == null ? 'ALL' : nextContentTypes[category];
     final trimmedTag = tag?.trim() ?? '';
+    final normalizedTags = SearchFilter.normalizeTags(tags);
+    final normalizedExcludeTags = SearchFilter.normalizeTags(excludeTags);
     return numberedPage(
       await client.request(
         'GET',
@@ -263,6 +270,12 @@ class NextResourceRepository
           'page': '$page',
           'size': '20',
           if (trimmedTag.isNotEmpty) 'tag': trimmedTag,
+          if (sort != null) 'sort': sort.wireValue,
+          if (publishedWithin != null)
+            'publishedWithin': publishedWithin.wireValue,
+          if (normalizedTags.isNotEmpty) 'tags': normalizedTags.join(','),
+          if (normalizedExcludeTags.isNotEmpty)
+            'excludeTags': normalizedExcludeTags.join(','),
         },
       ),
       _decode,
@@ -340,18 +353,180 @@ class NextResourceRepository
       ContentSection(kind.index, kind.label),
   ]);
 
+  CollectionFolder _decodeCollectionFolder(JsonMap map) {
+    final rawDesc = map['description'] == null
+        ? null
+        : plainText(map['description']).trim();
+    return CollectionFolder(
+      id: identifier(map['id']),
+      name: plainText(map['name']).trim(),
+      description: rawDesc == null || rawDesc.isEmpty ? null : rawDesc,
+      visibility: decodeCollectionVisibility(
+        '${map['visibility'] ?? 'PUBLIC'}',
+      ),
+      isDefault: map['isDefault'] == true,
+      itemCount: number(map['itemCount']),
+      createdAt: nextTimestamp(map['createdAt']),
+      updatedAt: nextTimestamp(map['updatedAt']),
+    );
+  }
+
   @override
-  Future<PageSlice<Resource>> favorites(int page) async {
+  Future<PageSlice<Resource>> favorites(int page, {int? collectionId}) async {
     final id = client.session.profile?.id;
     if (id == null) throw const ApiException('请先登录');
-    return numberedPage(
+    return userFavorites(
+      id,
+      page,
+      collectionId: collectionId,
+      requireLogin: true,
+    );
+  }
+
+  @override
+  Future<PageSlice<Resource>> userFavorites(
+    int userId,
+    int page, {
+    int? collectionId,
+    bool requireLogin = false,
+  }) async => numberedPage(
+    await client.request(
+      'GET',
+      '/api/v1/collections/users/$userId/articles',
+      query: {
+        'page': '$page',
+        'size': '20',
+        if (collectionId != null) 'collectionId': '$collectionId',
+      },
+      requireLogin: requireLogin,
+    ),
+    _decode,
+  );
+
+  @override
+  Future<List<CollectionFolder>> collectionFolders() async => List.unmodifiable(
+    objects(
+      await client.request('GET', '/api/v1/collections', requireLogin: true),
+    ).map(_decodeCollectionFolder),
+  );
+
+  @override
+  Future<List<CollectionFolder>> userCollectionFolders(int userId) async =>
+      List.unmodifiable(
+        objects(
+          await client.request('GET', '/api/v1/users/$userId/collections'),
+        ).map(_decodeCollectionFolder),
+      );
+
+  @override
+  Future<CollectionFolder> createCollectionFolder({
+    required String name,
+    String? description,
+    CollectionVisibility visibility = CollectionVisibility.publicCollection,
+  }) async {
+    final trimmedDesc = description?.trim();
+    final res = jsonObject(
+      await client.request(
+        'POST',
+        '/api/v1/collections',
+        requireLogin: true,
+        body: {
+          'name': name.trim(),
+          if (trimmedDesc != null && trimmedDesc.isNotEmpty)
+            'description': trimmedDesc,
+          'visibility': visibility.wireValue,
+        },
+      ),
+    );
+    return _decodeCollectionFolder(res);
+  }
+
+  @override
+  Future<CollectionFolder> updateCollectionFolder(
+    int collectionId, {
+    String? name,
+    String? description,
+    CollectionVisibility? visibility,
+  }) async {
+    final res = jsonObject(
+      await client.request(
+        'PATCH',
+        '/api/v1/collections/$collectionId',
+        requireLogin: true,
+        body: {
+          if (name != null) 'name': name.trim(),
+          if (description != null) 'description': description.trim(),
+          if (visibility != null) 'visibility': visibility.wireValue,
+        },
+      ),
+    );
+    return _decodeCollectionFolder(res);
+  }
+
+  @override
+  Future<bool> deleteCollectionFolder(int collectionId) async {
+    final res = await client.request(
+      'DELETE',
+      '/api/v1/collections/$collectionId',
+      requireLogin: true,
+    );
+    return res == true;
+  }
+
+  @override
+  Future<bool> addArticleToCollection(int collectionId, int articleId) async {
+    final owner = client.session.generation;
+    final res = await client.request(
+      'PUT',
+      '/api/v1/collections/$collectionId/articles/$articleId',
+      requireLogin: true,
+    );
+    _checkOwner(owner);
+    _details.remove('${client.session.generation}:$articleId');
+    return res == true;
+  }
+
+  @override
+  Future<bool> removeArticleFromCollection(
+    int collectionId,
+    int articleId,
+  ) async {
+    final owner = client.session.generation;
+    final res = await client.request(
+      'DELETE',
+      '/api/v1/collections/$collectionId/articles/$articleId',
+      requireLogin: true,
+    );
+    _checkOwner(owner);
+    _details.remove('${client.session.generation}:$articleId');
+    return res == true;
+  }
+
+  @override
+  Future<ArticleCollectionMembership> articleCollectionMembership(
+    int articleId,
+  ) async {
+    final owner = client.session.generation;
+    final res = jsonObject(
       await client.request(
         'GET',
-        '/api/v1/collections/users/$id/articles',
-        query: {'page': '$page', 'size': '20'},
+        '/api/v1/collections/articles/$articleId',
         requireLogin: true,
       ),
-      _decode,
+    );
+    _checkOwner(owner);
+    final rawIds = res['collectionIds'];
+    final ids = rawIds is List
+        ? rawIds
+              .map((item) => int.tryParse('$item'))
+              .whereType<int>()
+              .where((id) => id > 0)
+              .toList(growable: false)
+        : const <int>[];
+    final collected = res['collected'] == true || ids.isNotEmpty;
+    return ArticleCollectionMembership(
+      collected: collected,
+      collectionIds: List.unmodifiable(ids),
     );
   }
 

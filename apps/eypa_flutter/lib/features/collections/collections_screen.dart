@@ -5,11 +5,12 @@ import '../../design_system/components/paged_list.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../design_system/components/user_avatar.dart';
+import '../../domain/models/collection_folder.dart';
 import '../../domain/models/commerce.dart';
 import '../../domain/models/community_post.dart';
-import '../../domain/models/content_section.dart';
 import '../../domain/models/resource.dart';
 import '../resources/resource_feed.dart';
+import 'collection_folder_dialog.dart';
 import 'collections_view_model.dart';
 
 class CollectionsScreen extends StatefulWidget {
@@ -43,31 +44,101 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
     super.dispose();
   }
 
-  Widget _visibilityAction() {
-    if (!widget.model.isLoggedIn || widget.demo) {
-      return const SizedBox.shrink();
-    }
-    final isPublic =
-        widget.model.visibility == CollectionVisibility.publicCollection;
-    return IconButton(
-      tooltip: isPublic ? '收藏夹已公开（点击设为私密）' : '收藏夹仅自己可见（点击设为公开）',
-      onPressed: widget.model.togglingVisibility
-          ? null
-          : () async {
-              final ok = await widget.model.toggleVisibility();
-              if (!mounted) return;
-              final msg = ok
-                  ? (widget.model.visibility ==
-                            CollectionVisibility.publicCollection
-                        ? '默认收藏夹已设为公开'
-                        : '默认收藏夹已设为仅自己可见')
-                  : (widget.model.actionError ?? '收藏夹设置更新失败');
-              ScaffoldMessenger.of(
-                context,
-              ).showSnackBar(SnackBar(content: Text(msg)));
-            },
-      icon: Icon(isPublic ? Icons.public : Icons.lock_outline),
+  String get _title {
+    if (!widget.model.isPublicProfileView) return '我的收藏';
+    final name = widget.model.ownerName?.trim() ?? '';
+    return name.isEmpty ? 'TA 的收藏' : '$name 的收藏';
+  }
+
+  void _showSnack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _createFolder() async {
+    final result = await showCollectionFolderDialog(context);
+    if (result == null || !mounted) return;
+    final created = await widget.model.createFolder(
+      name: result.name,
+      description: result.description,
+      visibility: result.visibility,
     );
+    if (created != null) {
+      _showSnack('已创建收藏夹「${created.name}」');
+    } else {
+      _showSnack(widget.model.actionError ?? '创建收藏夹失败');
+    }
+  }
+
+  Future<void> _editFolder(CollectionFolder folder) async {
+    final result = await showCollectionFolderDialog(context, existing: folder);
+    if (result == null || !mounted) return;
+    final updated = await widget.model.updateFolder(
+      folder.id,
+      name: result.name,
+      description: result.description,
+      visibility: result.visibility,
+    );
+    if (updated != null) {
+      _showSnack('已更新收藏夹「${updated.name}」');
+    } else {
+      _showSnack(widget.model.actionError ?? '更新收藏夹失败');
+    }
+  }
+
+  Future<void> _toggleFolderVisibility(CollectionFolder folder) async {
+    final ok = await widget.model.toggleFolderVisibility(folder);
+    if (!mounted) return;
+    if (ok) {
+      final updated = widget.model.selectedFolder;
+      final isPublic = updated?.isPublic ?? !folder.isPublic;
+      _showSnack(isPublic ? '已设为公开收藏夹' : '已设为仅自己可见');
+    } else {
+      _showSnack(widget.model.actionError ?? '收藏夹设置更新失败');
+    }
+  }
+
+  Future<void> _deleteFolder(CollectionFolder folder) async {
+    if (folder.isDefault) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('删除收藏夹'),
+        content: Text('确定删除收藏夹「${folder.name}」吗？该收藏夹内的收藏关联将被移除，默认收藏夹不受影响。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            key: const ValueKey('confirm-delete-folder'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final ok = await widget.model.deleteFolder(folder);
+    if (ok) {
+      _showSnack('已删除收藏夹「${folder.name}」');
+    } else {
+      _showSnack(widget.model.actionError ?? '删除收藏夹失败');
+    }
+  }
+
+  List<Widget> _appBarActions() {
+    if (!widget.model.canManageFolders) return const [];
+    return [
+      IconButton(
+        key: const ValueKey('collections-create-folder-action'),
+        tooltip: '新建收藏夹',
+        onPressed: widget.model.mutatingFolder ? null : _createFolder,
+        icon: const Icon(Icons.create_new_folder_outlined),
+      ),
+    ];
   }
 
   @override
@@ -84,10 +155,7 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
       return ListenableBuilder(
         listenable: widget.model,
         builder: (context, _) => Scaffold(
-          appBar: AppBar(
-            title: const Text('我的收藏'),
-            actions: [_visibilityAction()],
-          ),
+          appBar: AppBar(title: Text(_title), actions: _appBarActions()),
           body: _buildBody(showTopics: false, showProducts: false),
         ),
       );
@@ -98,9 +166,9 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
         listenable: widget.model,
         builder: (context, _) => Scaffold(
           appBar: AppBar(
-            title: const Text('我的收藏'),
-            actions: [_visibilityAction()],
-            bottom: widget.model.isLoggedIn
+            title: Text(_title),
+            actions: _appBarActions(),
+            bottom: widget.model.canViewCollections
                 ? TabBar(
                     tabs: [for (final label in tabLabels) Tab(text: label)],
                   )
@@ -112,33 +180,238 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
     );
   }
 
+  Widget _buildFolderStrip(BuildContext context) {
+    final model = widget.model;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    if (model.folders.isEmpty &&
+        !model.foldersLoading &&
+        model.foldersError == null) {
+      return const SizedBox.shrink();
+    }
+    return Material(
+      color: scheme.surface,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+            child: Row(
+              children: [
+                ChoiceChip(
+                  key: const ValueKey('collection-folder-chip-all'),
+                  label: const Text('全部'),
+                  selected: model.selectedFolderId == null,
+                  onSelected: (_) => model.selectFolder(null),
+                ),
+                for (final folder in model.folders) ...[
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    key: ValueKey('collection-folder-chip-${folder.id}'),
+                    avatar: Icon(
+                      folder.isPublic ? Icons.public : Icons.lock_outline,
+                      size: 16,
+                    ),
+                    label: Text('${folder.name} (${folder.itemCount})'),
+                    selected: model.selectedFolderId == folder.id,
+                    onSelected: (_) => model.selectFolder(folder.id),
+                  ),
+                ],
+                if (model.foldersLoading) ...[
+                  const SizedBox(width: 12),
+                  const SizedBox.square(
+                    dimension: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ],
+                if (model.foldersError != null) ...[
+                  const SizedBox(width: 8),
+                  ActionChip(
+                    avatar: const Icon(Icons.refresh, size: 16),
+                    label: const Text('重试加载收藏夹'),
+                    onPressed: model.loadFolders,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (model.selectedFolder != null)
+            _buildSelectedFolderBar(context, model.selectedFolder!),
+          Divider(
+            height: 1,
+            color: scheme.outlineVariant.withValues(alpha: 0.4),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSelectedFolderBar(
+    BuildContext context,
+    CollectionFolder folder,
+  ) {
+    final model = widget.model;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        folder.isPublic ? Icons.public : Icons.lock_outline,
+                        size: 15,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${folder.name} · ${folder.visibility.label}',
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (folder.isDefault) ...[
+                        const SizedBox(width: 6),
+                        Text(
+                          '默认',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  if (folder.description != null &&
+                      folder.description!.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      folder.description!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              if (model.canManageFolders)
+                Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: [
+                    TextButton.icon(
+                      key: const ValueKey(
+                        'collection-folder-toggle-visibility',
+                      ),
+                      onPressed: model.mutatingFolder
+                          ? null
+                          : () => _toggleFolderVisibility(folder),
+                      icon: Icon(
+                        folder.isPublic ? Icons.lock_outline : Icons.public,
+                        size: 16,
+                      ),
+                      label: Text(folder.isPublic ? '设为私密' : '设为公开'),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                    TextButton.icon(
+                      key: const ValueKey('collection-folder-edit'),
+                      onPressed: model.mutatingFolder
+                          ? null
+                          : () => _editFolder(folder),
+                      icon: const Icon(Icons.edit_outlined, size: 16),
+                      label: const Text('编辑'),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                    if (!folder.isDefault)
+                      TextButton.icon(
+                        key: const ValueKey('collection-folder-delete'),
+                        onPressed: model.mutatingFolder
+                            ? null
+                            : () => _deleteFolder(folder),
+                        icon: Icon(
+                          Icons.delete_outline,
+                          size: 16,
+                          color: scheme.error,
+                        ),
+                        label: Text(
+                          '删除',
+                          style: TextStyle(color: scheme.error),
+                        ),
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildBody({
     required bool showTopics,
     required bool showProducts,
   }) => ListenableBuilder(
     listenable: widget.model,
     builder: (context, _) {
-      if (!widget.model.isLoggedIn) {
+      if (!widget.model.canViewCollections) {
         return StatePanel(
-          message: widget.demo ? '离线演示不包含账号收藏' : '登录后查看收藏',
+          message: '登录后查看收藏',
           icon: Icons.bookmark_outline,
           actionLabel: '登录',
-          action: widget.demo ? null : widget.onLogin,
+          action: widget.onLogin,
         );
       }
-      final worksFeed = ResourceFeed(
-        model: widget.model.resources,
-        images: widget.images,
-        onOpen: widget.openResource,
-        emptyMessage: '还没有收藏的资源',
-        storageKey: 'favorites',
+      final emptyMsg = widget.model.selectedFolder == null
+          ? (widget.model.isPublicProfileView ? '暂无公开收藏的作品' : '还没有收藏的资源')
+          : '该收藏夹还没有作品';
+      final worksTab = Column(
+        children: [
+          _buildFolderStrip(context),
+          Expanded(
+            child: ResourceFeed(
+              model: widget.model.resources,
+              images: widget.images,
+              onOpen: widget.openResource,
+              emptyMessage: emptyMsg,
+              storageKey:
+                  'favorites-${widget.model.ownerId ?? 'me'}-${widget.model.selectedFolderId ?? 'all'}',
+            ),
+          ),
+        ],
       );
-      if (!showTopics && !showProducts) return worksFeed;
+      if (!showTopics && !showProducts) return worksTab;
       final theme = Theme.of(context);
       final scheme = theme.colorScheme;
       return TabBarView(
         children: [
-          worksFeed,
+          worksTab,
           if (showTopics)
             Center(
               child: ConstrainedBox(

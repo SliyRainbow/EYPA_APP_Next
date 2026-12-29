@@ -12,7 +12,10 @@ export 'account_fixture.dart';
 
 class NextAccountFixture extends AccountFixture {
   @override
-  Future<AuthenticatedUser> authorize() async {
+  Future<AuthenticatedUser> authorize({
+    AuthMode authMode = AuthMode.login,
+  }) async {
+    requestedAuthModes.add(authMode);
     final username = nextUsername;
     return AuthenticatedUser(
       UserProfile(username == 'second' ? 2 : 1, username, '', '', ''),

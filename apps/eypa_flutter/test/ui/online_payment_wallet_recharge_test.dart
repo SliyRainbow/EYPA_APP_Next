@@ -1,0 +1,485 @@
+import 'package:eypa/data/demo/demo_repositories.dart';
+import 'package:eypa/domain/models/commerce.dart';
+import 'package:eypa/domain/models/page_slice.dart';
+import 'package:eypa/domain/models/user_center.dart';
+import 'package:eypa/domain/models/user_profile.dart';
+import 'package:eypa/features/mall/orders_screen.dart';
+import 'package:eypa/features/wallet/wallet_recharge_sheet.dart';
+import 'package:eypa/features/wallet/wallet_screen.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import '../support/ui_dependencies.dart';
+
+class _OnlinePaymentCommerce extends DemoCommerceRepository {
+  _OnlinePaymentCommerce({
+    this.orderLaunchUrl =
+        'https://eqmemory.cn/api/v1/commerce/payments/launch/order_ticket',
+  });
+
+  final List<OnlinePaymentChannel> availableChannels = const [
+    OnlinePaymentChannel.alipay,
+    OnlinePaymentChannel.wechat,
+  ];
+  String? orderLaunchUrl;
+  String? rechargeLaunchUrl =
+      'https://eqmemory.cn/api/v1/commerce/payments/launch/recharge_ticket';
+  OrderStatus orderStatus = OrderStatus.pendingPayment;
+  OrderStatus statusAfterOrderSync = OrderStatus.paid;
+  WalletRechargeStatus statusAfterRechargeSync = WalletRechargeStatus.paid;
+
+  final initiatedOrderPays =
+      <({int orderId, OnlinePaymentChannel channel, String? returnTarget})>[];
+  final syncedOrderIds = <int>[];
+  final initiatedRecharges =
+      <({String amount, OnlinePaymentChannel channel, String? returnTarget})>[];
+  final syncedPayNos = <String>[];
+
+  ShopOrder _buildOrder(int id, OrderStatus status) => ShopOrder(
+    id: id,
+    orderNo: 'ORD-$id',
+    merchantId: 1,
+    merchantName: 'EYPA 周边工坊',
+    status: status,
+    totalAmount: '39.90',
+    totalPoints: 399,
+    lines: const [
+      ShopOrderLine(
+        id: 1,
+        productTitle: '限定徽章',
+        skuName: '暮光闪闪款',
+        unitPriceAmount: '39.90',
+        unitPricePoints: 399,
+        quantity: 1,
+        lineTotalAmount: '39.90',
+        lineTotalPoints: 399,
+      ),
+    ],
+  );
+
+  @override
+  Future<ShopOrder> orderDetail(int orderId) async =>
+      _buildOrder(orderId, orderStatus);
+
+  @override
+  Future<List<OnlinePaymentChannel>> paymentChannels() async =>
+      availableChannels;
+
+  @override
+  Future<CashOrderPayment> payOrderOnline(
+    int orderId, {
+    required OnlinePaymentChannel channel,
+    String? returnTarget,
+  }) async {
+    initiatedOrderPays.add((
+      orderId: orderId,
+      channel: channel,
+      returnTarget: returnTarget,
+    ));
+    return CashOrderPayment(
+      order: _buildOrder(orderId, orderStatus),
+      launchUrl: orderLaunchUrl,
+    );
+  }
+
+  @override
+  Future<ShopOrder> syncOrderPayment(int orderId) async {
+    syncedOrderIds.add(orderId);
+    orderStatus = statusAfterOrderSync;
+    return _buildOrder(orderId, orderStatus);
+  }
+
+  @override
+  Future<WalletRechargeInitiation> initiateWalletRecharge({
+    required String amount,
+    required OnlinePaymentChannel channel,
+    String? returnTarget,
+  }) async {
+    initiatedRecharges.add((
+      amount: amount,
+      channel: channel,
+      returnTarget: returnTarget,
+    ));
+    return WalletRechargeInitiation(
+      payNo: 'RCH-100',
+      amount: amount,
+      launchUrl: rechargeLaunchUrl,
+    );
+  }
+
+  @override
+  Future<WalletRechargeResult> syncWalletRecharge(String payNo) async {
+    syncedPayNos.add(payNo);
+    return WalletRechargeResult(
+      payNo: payNo,
+      status: statusAfterRechargeSync,
+      amount: initiatedRecharges.isEmpty
+          ? '30.00'
+          : initiatedRecharges.last.amount,
+      paidAt: statusAfterRechargeSync.isPaid ? '2026-12-29T10:00:00Z' : '',
+    );
+  }
+}
+
+class _MutableProfileRepository extends DemoProfileRepository {
+  String balance = '12.00';
+
+  @override
+  Future<UserProfile> getMyProfile() async =>
+      UserProfile(1, 'first', '', '', '', points: '120', balance: balance);
+}
+
+class _MutableWalletUserCenter extends DemoUserCenterRepository {
+  final balanceRecords = <WalletRecord>[];
+
+  @override
+  Future<PageSlice<WalletRecord>> walletRecords(
+    int page, {
+    required WalletRecordType type,
+  }) async {
+    if (page > 1) return PageSlice(const [], false);
+    if (type == WalletRecordType.balance) {
+      return PageSlice(List.of(balanceRecords), false);
+    }
+    return PageSlice(const [], false);
+  }
+}
+
+void main() {
+  test('normalizeRechargeAmount validates and formats amounts', () {
+    expect(normalizeRechargeAmount('10'), '10.00');
+    expect(normalizeRechargeAmount(' 25.5 '), '25.50');
+    expect(normalizeRechargeAmount('0.01'), '0.01');
+    expect(normalizeRechargeAmount('0'), isNull);
+    expect(normalizeRechargeAmount('0.00'), isNull);
+    expect(normalizeRechargeAmount('-5'), isNull);
+    expect(normalizeRechargeAmount('12.345'), isNull);
+    expect(normalizeRechargeAmount('100001'), isNull);
+    expect(normalizeRechargeAmount('abc'), isNull);
+  });
+
+  testWidgets(
+    'OrderDetailScreen initiates CASH payment in system browser and auto-syncs on deep-link return',
+    (tester) async {
+      final commerce = _OnlinePaymentCommerce();
+      final profiles = _MutableProfileRepository();
+      final oauth = FakeOAuthLauncher(
+        redirectUri: Uri.parse('eypa-dev://oauth/callback'),
+      );
+      final deps = testDependencies(commerce: commerce, profiles: profiles);
+      addTearDown(deps.dispose);
+      addTearDown(oauth.dispose);
+      await deps.session.authorize();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OrderDetailScreen(
+            repository: commerce,
+            orderId: 42,
+            session: deps.session,
+            oauth: oauth,
+            profiles: profiles,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('在线支付'), findsOneWidget);
+      expect(find.text('支付宝'), findsOneWidget);
+      expect(find.text('微信支付'), findsOneWidget);
+
+      await tester.tap(find.text('微信支付'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('使用微信支付支付'));
+      await tester.pumpAndSettle();
+
+      expect(commerce.initiatedOrderPays, hasLength(1));
+      expect(commerce.initiatedOrderPays.single.orderId, 42);
+      expect(
+        commerce.initiatedOrderPays.single.channel,
+        OnlinePaymentChannel.wechat,
+      );
+      expect(
+        commerce.initiatedOrderPays.single.returnTarget,
+        'eypa-dev://payment/return',
+      );
+      expect(oauth.openedUrls, [
+        Uri.parse(
+          'https://eqmemory.cn/api/v1/commerce/payments/launch/order_ticket',
+        ),
+      ]);
+
+      // Simulate deep-link return from system browser
+      oauth.emitPaymentCallback(
+        Uri.parse('eypa-dev://payment/return?orderId=42'),
+      );
+      await tester.pumpAndSettle();
+
+      expect(commerce.syncedOrderIds, [42]);
+      expect(find.text('待发货'), findsOneWidget);
+      expect(find.text('在线支付'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'OrderDetailScreen rejects non-HTTPS launchUrl and supports lifecycle resume + manual sync',
+    (tester) async {
+      final commerce = _OnlinePaymentCommerce(
+        orderLaunchUrl: 'http://insecure.example.com/launch/1',
+      );
+      final oauth = FakeOAuthLauncher();
+      final deps = testDependencies(commerce: commerce);
+      addTearDown(deps.dispose);
+      addTearDown(oauth.dispose);
+      await deps.session.authorize();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OrderDetailScreen(
+            repository: commerce,
+            orderId: 7,
+            session: deps.session,
+            oauth: oauth,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('使用支付宝支付'));
+      await tester.pumpAndSettle();
+      expect(oauth.openedUrls, isEmpty);
+      expect(find.textContaining('在线支付链接无效'), findsOneWidget);
+
+      // Fix launch URL and verify resume auto-sync when still pending, then manual sync to PAID
+      commerce.orderLaunchUrl =
+          'https://eqmemory.cn/api/v1/commerce/payments/launch/valid_7';
+      commerce.statusAfterOrderSync = OrderStatus.pendingPayment;
+      await tester.tap(find.text('使用支付宝支付'));
+      await tester.pumpAndSettle();
+      expect(oauth.openedUrls, hasLength(1));
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(commerce.syncedOrderIds, [7]);
+
+      commerce.statusAfterOrderSync = OrderStatus.paid;
+      ScaffoldMessenger.of(
+        tester.element(find.byType(OrderDetailScreen)),
+      ).clearSnackBars();
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('我已支付 / 刷新状态'));
+      await tester.tap(find.text('我已支付 / 刷新状态'));
+      await tester.pumpAndSettle();
+      expect(commerce.syncedOrderIds, [7, 7]);
+      expect(find.text('待发货'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'CheckoutResultsScreen allows selecting channel, launching browser, and syncing order status',
+    (tester) async {
+      final commerce = _OnlinePaymentCommerce();
+      final oauth = FakeOAuthLauncher();
+      final deps = testDependencies(commerce: commerce);
+      addTearDown(deps.dispose);
+      addTearDown(oauth.dispose);
+      await deps.session.authorize();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CheckoutResultsScreen(
+            receipts: const [
+              CheckoutReceipt(
+                id: 88,
+                orderNo: 'ORD-88',
+                merchantId: 1,
+                status: OrderStatus.pendingPayment,
+                totalAmount: '68.00',
+                cashPayable: true,
+              ),
+            ],
+            session: deps.session,
+            generation: deps.session.generation,
+            onOpen: (_) {},
+            repository: commerce,
+            oauth: oauth,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('使用支付宝支付'));
+      await tester.pumpAndSettle();
+      expect(commerce.initiatedOrderPays.single.orderId, 88);
+      expect(oauth.openedUrls, hasLength(1));
+
+      oauth.emitPaymentCallback(Uri.parse('eypa://payment/return?orderId=88'));
+      await tester.pumpAndSettle();
+
+      expect(commerce.syncedOrderIds, [88]);
+      expect(find.text('待发货'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'WalletScreen completes recharge via system browser, refreshes balance and ledger, and blocks demo mode',
+    (tester) async {
+      final commerce = _OnlinePaymentCommerce();
+      final profiles = _MutableProfileRepository();
+      final userCenter = _MutableWalletUserCenter();
+      final oauth = FakeOAuthLauncher();
+      final deps = testDependencies(
+        commerce: commerce,
+        profiles: profiles,
+        userCenter: userCenter,
+      );
+      addTearDown(deps.dispose);
+      addTearDown(oauth.dispose);
+      await deps.session.authorize();
+      deps.session.syncProfile(await profiles.getMyProfile());
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: WalletScreen(
+            repository: userCenter,
+            session: deps.session,
+            onLogin: () {},
+            commerce: commerce,
+            profiles: profiles,
+            oauth: oauth,
+            initialTab: WalletRecordType.balance,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('¥12'), findsOneWidget);
+      await tester.tap(find.text('余额充值'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('¥50'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('使用支付宝充值'));
+      await tester.pumpAndSettle();
+
+      expect(commerce.initiatedRecharges, hasLength(1));
+      expect(commerce.initiatedRecharges.single.amount, '50.00');
+      expect(
+        commerce.initiatedRecharges.single.returnTarget,
+        'eypa://payment/return',
+      );
+      expect(oauth.openedUrls, [
+        Uri.parse(
+          'https://eqmemory.cn/api/v1/commerce/payments/launch/recharge_ticket',
+        ),
+      ]);
+
+      // Simulate settlement on backend before deep-link return
+      profiles.balance = '62.00';
+      userCenter.balanceRecords.add(
+        const WalletRecord(
+          id: 'RCH:100',
+          type: WalletRecordType.balance,
+          amountText: '+¥50.00',
+          isPositive: true,
+          description: '在线充值',
+          subtitle: '单号 RCH-100',
+          createdAt: '2026-12-29 10:00',
+        ),
+      );
+
+      oauth.emitPaymentCallback(
+        Uri.parse('eypa://payment/return?payNo=RCH-100'),
+      );
+      await tester.pumpAndSettle();
+
+      expect(commerce.syncedPayNos, ['RCH-100']);
+      expect(find.text('¥62'), findsOneWidget);
+      expect(find.text('在线充值'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'WalletScreen retains pending recharge banner when sheet is closed and supports manual sync',
+    (tester) async {
+      final commerce = _OnlinePaymentCommerce()
+        ..statusAfterRechargeSync = WalletRechargeStatus.pending;
+      final profiles = _MutableProfileRepository();
+      final userCenter = _MutableWalletUserCenter();
+      final oauth = FakeOAuthLauncher();
+      final deps = testDependencies(
+        commerce: commerce,
+        profiles: profiles,
+        userCenter: userCenter,
+      );
+      addTearDown(deps.dispose);
+      addTearDown(oauth.dispose);
+      await deps.session.authorize();
+      deps.session.syncProfile(await profiles.getMyProfile());
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: WalletScreen(
+            repository: userCenter,
+            session: deps.session,
+            onLogin: () {},
+            commerce: commerce,
+            profiles: profiles,
+            oauth: oauth,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('余额充值'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('使用支付宝充值'));
+      await tester.pumpAndSettle();
+
+      // Dismiss modal while recharge is still pending
+      await tester.tap(find.byTooltip('关闭'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('待确认充值：¥30.00'), findsOneWidget);
+      expect(find.text('我已充值 / 刷新状态'), findsOneWidget);
+
+      // Mark paid and manually tap sync on the WalletScreen banner
+      commerce.statusAfterRechargeSync = WalletRechargeStatus.paid;
+      profiles.balance = '42.00';
+      await tester.tap(find.text('我已充值 / 刷新状态'));
+      await tester.pumpAndSettle();
+
+      expect(commerce.syncedPayNos, ['RCH-100']);
+      expect(find.text('¥42'), findsOneWidget);
+      expect(find.textContaining('待确认充值'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'WalletScreen blocks online recharge in demo mode with zero network writes',
+    (tester) async {
+      final commerce = _OnlinePaymentCommerce();
+      final deps = testDependencies(commerce: commerce);
+      addTearDown(deps.dispose);
+      await deps.session.authorize();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: WalletScreen(
+            repository: deps.userCenter,
+            session: deps.session,
+            onLogin: () {},
+            commerce: commerce,
+            demo: true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('余额充值'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('离线演示不支持在线充值'), findsOneWidget);
+      expect(commerce.initiatedRecharges, isEmpty);
+    },
+  );
+}

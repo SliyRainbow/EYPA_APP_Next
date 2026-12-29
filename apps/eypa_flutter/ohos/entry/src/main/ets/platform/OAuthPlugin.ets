@@ -29,6 +29,10 @@ export default class OAuthPlugin implements FlutterPlugin, MethodCallHandler {
     return `${this.scheme()}://oauth/callback`;
   }
 
+  private paymentReturnUri(): string {
+    return `${this.scheme()}://payment/return`;
+  }
+
   onAttachedToEngine(binding: FlutterPluginBinding): void {
     this.attached = true;
     this.channel = new MethodChannel(binding.getBinaryMessenger(), 'cn.eqmemory.eypa/oauth');
@@ -46,8 +50,11 @@ export default class OAuthPlugin implements FlutterPlugin, MethodCallHandler {
     if (!uri || uri.length > 4096 || /[\x00-\x20\x7f#]/.test(uri)) {
       return;
     }
-    const prefix: string = `${this.redirectUri()}`;
-    if (uri !== prefix && !uri.startsWith(`${prefix}?`)) {
+    const oauthPrefix: string = this.redirectUri();
+    const paymentPrefix: string = this.paymentReturnUri();
+    const matchesOAuth: boolean = uri === oauthPrefix || uri.startsWith(`${oauthPrefix}?`);
+    const matchesPayment: boolean = uri === paymentPrefix || uri.startsWith(`${paymentPrefix}?`);
+    if (!matchesOAuth && !matchesPayment) {
       return;
     }
     if (this.attached && this.listening && this.channel !== null) {
