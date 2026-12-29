@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:eypa/app/app_settings.dart';
 import 'package:eypa/core/auth/session.dart';
 import 'package:eypa/core/network/api_client.dart';
 import 'package:eypa/data/demo/demo_repositories.dart';
@@ -6,6 +7,7 @@ import 'package:eypa/data/demo/memory_token_store.dart';
 import 'package:eypa/domain/models/literature.dart';
 import 'package:eypa/features/resources/resource_detail_view_model.dart';
 import 'package:eypa/features/literature/literature_reader_view_model.dart';
+import 'package:eypa/platform/preferences/preferences_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import '../support/account_fixture.dart';
 import '../support/literature_fixture.dart';
@@ -148,6 +150,254 @@ void main() {
       await loading;
       await Future<void>.delayed(Duration.zero);
       expect(model.chapter, isNull);
+    },
+  );
+
+  test('scroll ratio clamping and timestamp merge resolve edge cases', () {
+    expect(clampReadingScrollRatio(-0.5), 0.0);
+    expect(clampReadingScrollRatio(-0.0), 0.0);
+    expect(clampReadingScrollRatio(double.nan), 0.0);
+    expect(clampReadingScrollRatio(double.infinity), 0.0);
+    expect(clampReadingScrollRatio(double.negativeInfinity), 0.0);
+    expect(clampReadingScrollRatio(1.75), 1.0);
+    expect(clampReadingScrollRatio(0.42), 0.42);
+
+    final older = LiteratureReadingProgress(
+      articleId: 9,
+      chapterId: 11,
+      scrollRatio: 0.3,
+      updatedAt: DateTime.utc(2026, 9, 27, 10),
+    );
+    final newer = LiteratureReadingProgress(
+      articleId: 9,
+      chapterId: 12,
+      scrollRatio: 0.7,
+      updatedAt: DateTime.utc(2026, 9, 27, 11),
+    );
+    expect(
+      LiteratureReadingProgress.mergeLatest(local: newer, remote: older),
+      newer,
+    );
+    expect(
+      LiteratureReadingProgress.mergeLatest(local: older, remote: newer),
+      newer,
+    );
+    expect(
+      LiteratureReadingProgress.mergeLatest(local: older, remote: null),
+      older,
+    );
+    expect(
+      LiteratureReadingProgress.mergeLatest(local: null, remote: newer),
+      newer,
+    );
+  });
+
+  test(
+    'AppSettings persists local reading progress and stays within 16 KB budget',
+    () async {
+      final store = MemoryPreferencesStore();
+      final settings = AppSettings(store: store);
+      addTearDown(settings.dispose);
+
+      for (var i = 1; i <= 150; i++) {
+        settings.saveReadingProgress(
+          LiteratureReadingProgress(
+            articleId: i,
+            chapterId: i * 10,
+            scrollRatio: 0.45,
+            updatedAt: DateTime.utc(2026, 9, 27, 0, i),
+          ),
+        );
+      }
+      final raw = await store.read();
+      expect(raw, isNotNull);
+      expect(raw!.length, lessThanOrEqualTo(16384));
+
+      final restored = AppSettings(store: store);
+      addTearDown(restored.dispose);
+      await restored.restore();
+      expect(restored.readingProgressFor(150)?.chapterId, 1500);
+      expect(restored.readingProgressFor(150)?.scrollRatio, 0.45);
+      // Oldest entries beyond the 80-entry cap are evicted.
+      expect(restored.readingProgressFor(1), isNull);
+    },
+  );
+
+  test(
+    'signed-in reader merges newer local progress and pushes it to server, or adopts newer remote progress',
+    () async {
+      await session.login('reader', 'fixture');
+      final settings = AppSettings(store: MemoryPreferencesStore());
+      addTearDown(settings.dispose);
+
+      // Case 1: Local is newer than remote -> local wins and pushes to server.
+      final localNewer = LiteratureReadingProgress(
+        articleId: 9,
+        chapterId: 12,
+        scrollRatio: 0.62,
+        updatedAt: DateTime.utc(2026, 9, 27, 12, 5),
+      );
+      settings.saveReadingProgress(localNewer);
+      source.savedProgress = LiteratureReadingProgress(
+        articleId: 9,
+        chapterId: 11,
+        scrollRatio: 0.2,
+        updatedAt: DateTime.utc(2026, 9, 27, 12, 0),
+      );
+
+      final model1 = LiteratureReaderViewModel(
+        source,
+        literatureBook(),
+        11,
+        session,
+        settings: settings,
+        restoreSavedProgress: true,
+      );
+      addTearDown(model1.dispose);
+      await model1.load();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(model1.chapter?.id, 12);
+      expect(model1.pendingScrollRatio, 0.62);
+      expect(source.progressFetches, [9]);
+      expect(source.progressSaves.last.chapterId, 12);
+      expect(source.progressSaves.last.scrollRatio, 0.62);
+
+      // Case 2: Remote is newer than local -> remote wins and updates local.
+      final remoteNewer = LiteratureReadingProgress(
+        articleId: 9,
+        chapterId: 11,
+        scrollRatio: 0.88,
+        updatedAt: DateTime.utc(2026, 9, 27, 13, 0),
+      );
+      source.savedProgress = remoteNewer;
+
+      final model2 = LiteratureReaderViewModel(
+        source,
+        literatureBook(),
+        12,
+        session,
+        settings: settings,
+        restoreSavedProgress: true,
+      );
+      addTearDown(model2.dispose);
+      await model2.load();
+      expect(model2.chapter?.id, 11);
+      expect(model2.pendingScrollRatio, 0.88);
+      expect(settings.readingProgressFor(9), remoteNewer);
+    },
+  );
+
+  test(
+    'scroll updates are throttled, flushed on dispose, and silent on background errors',
+    () async {
+      await session.login('reader', 'fixture');
+      source.saveHandler = (_) async => throw const ApiException('网络抖动');
+      final settings = AppSettings(store: MemoryPreferencesStore());
+      addTearDown(settings.dispose);
+      var clock = DateTime.utc(2026, 9, 27, 12, 0, 0);
+
+      final model = LiteratureReaderViewModel(
+        source,
+        literatureBook(),
+        11,
+        session,
+        settings: settings,
+        now: () => clock,
+        syncThrottle: const Duration(seconds: 3),
+      );
+      await model.load();
+      expect(model.error, isNull);
+      final initialSaves = source.progressSaves.length;
+
+      // Rapid scroll within throttle window does not immediately spam server.
+      clock = clock.add(const Duration(seconds: 1));
+      model.recordScrollRatio(0.25);
+      model.recordScrollRatio(0.40);
+      expect(source.progressSaves.length, initialSaves);
+
+      // Dispose flushes the latest scroll ratio silently.
+      clock = clock.add(const Duration(seconds: 1));
+      model.dispose();
+      await Future<void>.delayed(Duration.zero);
+      expect(source.progressSaves.length, initialSaves + 1);
+      expect(source.progressSaves.last.scrollRatio, 0.40);
+      expect(settings.readingProgressFor(9)?.scrollRatio, 0.40);
+    },
+  );
+
+  test(
+    'deleted saved chapter falls back cleanly to the first published chapter',
+    () async {
+      await session.login('reader', 'fixture');
+      final settings = AppSettings(store: MemoryPreferencesStore());
+      addTearDown(settings.dispose);
+      source.savedProgress = LiteratureReadingProgress(
+        articleId: 9,
+        chapterId: 999, // Removed by author
+        scrollRatio: 0.75,
+        updatedAt: DateTime.utc(2026, 9, 27, 12),
+      );
+
+      final model = LiteratureReaderViewModel(
+        source,
+        literatureBook(),
+        999,
+        session,
+        settings: settings,
+        restoreSavedProgress: true,
+      );
+      addTearDown(model.dispose);
+      await model.load();
+      expect(model.error, isNull);
+      expect(model.chapter?.id, 11);
+      expect(model.pendingScrollRatio, 0.0);
+    },
+  );
+
+  test(
+    'guest reading persists locally with zero unauthenticated API calls',
+    () async {
+      expect(session.isLoggedIn, isFalse);
+      final settings = AppSettings(store: MemoryPreferencesStore());
+      addTearDown(settings.dispose);
+      var clock = DateTime.utc(2026, 9, 27, 12, 0);
+
+      final reader = LiteratureReaderViewModel(
+        source,
+        literatureBook(),
+        11,
+        session,
+        settings: settings,
+        now: () => clock,
+      );
+      await reader.load();
+      clock = clock.add(const Duration(seconds: 5));
+      reader.recordScrollRatio(0.55);
+      reader.dispose();
+
+      expect(source.progressFetches, isEmpty);
+      expect(source.progressSaves, isEmpty);
+      expect(settings.readingProgressFor(9)?.chapterId, 11);
+      expect(settings.readingProgressFor(9)?.scrollRatio, 0.55);
+
+      // Detail view model reads local progress with zero remote calls.
+      final book = literatureBook();
+      final detail = ResourceDetailViewModel(
+        LiteratureResources(book),
+        book,
+        session,
+        profiles: DemoProfileRepository(),
+        literature: source,
+        settings: settings,
+      );
+      addTearDown(detail.dispose);
+      await detail.load();
+      await Future<void>.delayed(Duration.zero);
+      expect(detail.readingProgress?.chapterId, 11);
+      expect(detail.readingProgress?.scrollRatio, 0.55);
+      expect(source.progressFetches, isEmpty);
+      expect(source.progressSaves, isEmpty);
     },
   );
 }

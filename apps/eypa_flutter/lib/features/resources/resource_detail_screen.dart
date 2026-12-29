@@ -66,7 +66,7 @@ class ResourceDetailScreen extends StatefulWidget {
   final void Function(List<String> images, int index) onGallery;
   final ValueChanged<DownloadRequest> onDownload;
   final ValueChanged<Resource> onOpenResource;
-  final ValueChanged<int>? onOpenChapter;
+  final void Function(int chapterId, {bool resume})? onOpenChapter;
 
   @override
   State<ResourceDetailScreen> createState() => _ResourceDetailScreenState();
@@ -1014,6 +1014,18 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
     }
     final chapters = literature.chapters, chapter = model.inlineChapter;
     final single = chapters.length == 1;
+    final saved = model.readingProgress;
+    final savedIndex = saved == null
+        ? -1
+        : chapters.indexWhere((item) => item.id == saved.chapterId);
+    final hasSavedProgress = saved != null && savedIndex >= 0;
+    String resumeLabel() {
+      final percent = (saved!.scrollRatio * 100).round();
+      return percent > 0
+          ? '继续阅读 · 第 ${savedIndex + 1} 章 ($percent%)'
+          : '继续阅读 · 第 ${savedIndex + 1} 章';
+    }
+
     return SelectionArea(
       child: CustomScrollView(
         key: const PageStorageKey('literature-detail'),
@@ -1064,6 +1076,22 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
               ),
             ),
           if (single) ...[
+            if (hasSavedProgress && widget.onOpenChapter != null)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: FilledButton.icon(
+                      key: const ValueKey('literature-resume-button'),
+                      icon: const Icon(Icons.play_arrow_rounded),
+                      label: Text(resumeLabel()),
+                      onPressed: () =>
+                          widget.onOpenChapter!(saved.chapterId, resume: true),
+                    ),
+                  ),
+                ),
+              ),
             if (chapter != null &&
                 chapter.title.trim() != resource.title.trim())
               SliverToBoxAdapter(
@@ -1126,13 +1154,40 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
                     ),
                     if (chapters.isNotEmpty) ...[
                       const SizedBox(height: 12),
-                      FilledButton.icon(
-                        icon: const Icon(Icons.menu_book_outlined),
-                        label: const Text('开始阅读'),
-                        onPressed: widget.onOpenChapter == null
-                            ? null
-                            : () => widget.onOpenChapter!(chapters.first.id),
-                      ),
+                      if (hasSavedProgress)
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 8,
+                          children: [
+                            FilledButton.icon(
+                              key: const ValueKey('literature-resume-button'),
+                              icon: const Icon(Icons.play_arrow_rounded),
+                              label: Text(resumeLabel()),
+                              onPressed: widget.onOpenChapter == null
+                                  ? null
+                                  : () => widget.onOpenChapter!(
+                                      saved.chapterId,
+                                      resume: true,
+                                    ),
+                            ),
+                            OutlinedButton(
+                              onPressed: widget.onOpenChapter == null
+                                  ? null
+                                  : () => widget.onOpenChapter!(
+                                      chapters.first.id,
+                                    ),
+                              child: const Text('从头开始'),
+                            ),
+                          ],
+                        )
+                      else
+                        FilledButton.icon(
+                          icon: const Icon(Icons.menu_book_outlined),
+                          label: const Text('开始阅读'),
+                          onPressed: widget.onOpenChapter == null
+                              ? null
+                              : () => widget.onOpenChapter!(chapters.first.id),
+                        ),
                     ] else
                       const Padding(
                         padding: EdgeInsets.symmetric(vertical: 16),
@@ -1147,6 +1202,7 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
               itemBuilder: (context, index) => LiteratureChapterTile(
                 chapter: chapters[index],
                 number: index + 1,
+                selected: chapters[index].id == saved?.chapterId,
                 onTap: widget.onOpenChapter == null
                     ? null
                     : () => widget.onOpenChapter!(chapters[index].id),

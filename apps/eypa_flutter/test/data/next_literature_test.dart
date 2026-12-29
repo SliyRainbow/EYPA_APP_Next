@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:eypa/core/network/api_client.dart';
+import 'package:eypa/data/demo/demo_repositories.dart';
 import 'package:eypa/data/next/next_literature_repository.dart';
 import 'package:eypa/data/next/resource_mapper.dart';
+import 'package:eypa/domain/models/literature.dart';
 import 'package:eypa/domain/models/resource.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -158,4 +160,118 @@ void main() {
     await Future.wait(checks);
     expect(fixture.requests, hasLength(4));
   });
+
+  test(
+    'reading progress GET parses saved progress and returns null when server data is null',
+    () async {
+      Object? response = {
+        'articleId': '9',
+        'chapterId': '12',
+        'scrollRatio': 1.4,
+        'updatedAt': '2026-09-27T12:00:00Z',
+      };
+      final fixture = NextFixture((_) => response);
+      addTearDown(fixture.dispose);
+      await fixture.session.login('reader', 'fixture');
+      final source = NextLiteratureRepository(fixture.client);
+
+      final loaded = await source.fetchReadingProgress(9);
+      expect(loaded, isNotNull);
+      expect(loaded!.articleId, 9);
+      expect(loaded.chapterId, 12);
+      expect(loaded.scrollRatio, 1.0);
+      expect(loaded.updatedAt, DateTime.utc(2026, 9, 27, 12));
+      expect(
+        fixture.requests.last.url.path,
+        '/api/v1/content/articles/9/reading/progress',
+      );
+      expect(fixture.requests.last.method, 'GET');
+
+      response = null;
+      expect(await source.fetchReadingProgress(9), isNull);
+    },
+  );
+
+  test(
+    'reading progress PUT sends integer chapterId, clamped scrollRatio, and ISO updatedAt',
+    () async {
+      final fixture = NextFixture(
+        (_) => {
+          'articleId': '9',
+          'chapterId': '12',
+          'scrollRatio': 0.65,
+          'updatedAt': '2026-09-27T12:30:00Z',
+        },
+      );
+      addTearDown(fixture.dispose);
+      await fixture.session.login('reader', 'fixture');
+      final source = NextLiteratureRepository(fixture.client);
+
+      final saved = await source.saveReadingProgress(
+        LiteratureReadingProgress(
+          articleId: 9,
+          chapterId: 12,
+          scrollRatio: 0.65,
+          updatedAt: DateTime.utc(2026, 9, 27, 12, 30),
+        ),
+      );
+      expect(saved.articleId, 9);
+      expect(saved.chapterId, 12);
+      expect(saved.scrollRatio, 0.65);
+      final req = fixture.requests.single;
+      expect(req.method, 'PUT');
+      expect(req.url.path, '/api/v1/content/articles/9/reading/progress');
+      final body = jsonDecode(req.body) as Map<String, dynamic>;
+      expect(body['chapterId'], 12);
+      expect(body['scrollRatio'], 0.65);
+      expect(body['updatedAt'], '2026-09-27T12:30:00.000Z');
+    },
+  );
+
+  test(
+    'reading progress endpoints require login and reject mismatched articleId',
+    () async {
+      final fixture = NextFixture(
+        (_) => {
+          'articleId': '99',
+          'chapterId': '12',
+          'scrollRatio': 0.25,
+          'updatedAt': '2026-09-27T12:00:00Z',
+        },
+      );
+      addTearDown(fixture.dispose);
+      final source = NextLiteratureRepository(fixture.client);
+
+      await expectLater(
+        source.fetchReadingProgress(9),
+        throwsA(isA<ApiException>().having((e) => e.statusCode, 'status', 401)),
+      );
+      expect(fixture.requests, isEmpty);
+
+      await fixture.session.login('reader', 'fixture');
+      await expectLater(
+        source.fetchReadingProgress(9),
+        throwsA(isA<ApiException>()),
+      );
+    },
+  );
+
+  test(
+    'DemoLiteratureRepository returns null progress and fails offline writes',
+    () async {
+      final demo = DemoLiteratureRepository();
+      expect(await demo.fetchReadingProgress(9), isNull);
+      await expectLater(
+        demo.saveReadingProgress(
+          LiteratureReadingProgress(
+            articleId: 9,
+            chapterId: 11,
+            scrollRatio: 0.3,
+            updatedAt: DateTime.utc(2026, 9, 27),
+          ),
+        ),
+        throwsA(isA<ApiException>()),
+      );
+    },
+  );
 }

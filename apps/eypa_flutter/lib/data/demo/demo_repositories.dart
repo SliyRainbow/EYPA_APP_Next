@@ -5,6 +5,7 @@ import 'package:eypa/domain/models/community_post.dart';
 import 'package:eypa/domain/models/comment.dart';
 import 'package:eypa/domain/models/commerce.dart';
 import 'package:eypa/domain/models/download_request.dart';
+import 'package:eypa/domain/models/literature.dart';
 import 'package:eypa/domain/models/message_content.dart';
 import 'package:eypa/domain/models/message_summary.dart';
 import 'package:eypa/domain/models/user_center.dart';
@@ -13,6 +14,7 @@ import 'package:eypa/domain/models/page_slice.dart';
 import 'package:eypa/domain/repositories/resource_repository.dart';
 import 'package:eypa/domain/repositories/community_repository.dart';
 import 'package:eypa/domain/repositories/comment_repository.dart';
+import 'package:eypa/domain/repositories/literature_repository.dart';
 import 'package:eypa/domain/repositories/message_repository.dart';
 import 'package:eypa/domain/repositories/profile_repository.dart';
 import 'package:eypa/domain/repositories/account_repository.dart';
@@ -950,6 +952,25 @@ class DemoCommerceRepository implements CommerceRepository {
 
   @override
   Future<ShopOrder> confirmReceipt(int orderId) async => _offline();
+
+  @override
+  void clear() {}
+}
+
+class DemoLiteratureRepository implements LiteratureRepository {
+  @override
+  Future<LiteratureChapter> readChapter(int articleId, int chapterId) async =>
+      _offline();
+
+  @override
+  Future<LiteratureReadingProgress?> fetchReadingProgress(
+    int articleId,
+  ) async => null;
+
+  @override
+  Future<LiteratureReadingProgress> saveReadingProgress(
+    LiteratureReadingProgress progress,
+  ) async => _offline();
 
   @override
   void clear() {}

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import '../domain/models/literature.dart';
 import '../platform/preferences/preferences_store.dart';
 
 // Keep the public `store` parameter name while retaining the private field.
@@ -20,6 +21,9 @@ enum ReaderPaperPreset {
 class AppSettings extends ChangeNotifier {
   AppSettings({PreferencesStore? store}) : _store = store;
 
+  static const int maxLocalReadingProgressEntries = 80;
+  static const int _maxPayloadLength = 14000;
+
   final PreferencesStore? _store;
   ThemeMode _themeMode = ThemeMode.system;
   double _readerFontSize = 17;
@@ -27,6 +31,7 @@ class AppSettings extends ChangeNotifier {
   ReaderPaperPreset _readerPaper = ReaderPaperPreset.followTheme;
   bool _defaultDanmakuEnabled = true;
   bool _autoPlayVideo = false;
+  final Map<int, LiteratureReadingProgress> _readingProgress = {};
   bool _disposed = false;
 
   ThemeMode get themeMode => _themeMode;
@@ -35,6 +40,9 @@ class AppSettings extends ChangeNotifier {
   ReaderPaperPreset get readerPaper => _readerPaper;
   bool get defaultDanmakuEnabled => _defaultDanmakuEnabled;
   bool get autoPlayVideo => _autoPlayVideo;
+
+  LiteratureReadingProgress? readingProgressFor(int articleId) =>
+      _readingProgress[articleId];
 
   Future<void> restore() async {
     final store = _store;
@@ -91,10 +99,72 @@ class AppSettings extends ChangeNotifier {
         _autoPlayVideo = autoPlay;
         changed = true;
       }
+      final rawProgress = decoded['literatureReadingProgress'];
+      if (rawProgress is Map) {
+        for (final entry in rawProgress.entries) {
+          final articleId = int.tryParse('${entry.key}');
+          final value = entry.value;
+          if (articleId == null || articleId <= 0 || value is! Map) continue;
+          final chapterId = int.tryParse('${value['chapterId']}');
+          final rawRatio = value['scrollRatio'];
+          final rawUpdatedAt = value['updatedAt'];
+          final updatedAt = rawUpdatedAt is String
+              ? DateTime.tryParse(rawUpdatedAt)?.toUtc()
+              : null;
+          if (chapterId == null ||
+              chapterId <= 0 ||
+              rawRatio is! num ||
+              updatedAt == null) {
+            continue;
+          }
+          final parsed = LiteratureReadingProgress(
+            articleId: articleId,
+            chapterId: chapterId,
+            scrollRatio: rawRatio.toDouble(),
+            updatedAt: updatedAt,
+          );
+          final existing = _readingProgress[articleId];
+          final merged = LiteratureReadingProgress.mergeLatest(
+            local: existing,
+            remote: parsed,
+          );
+          if (merged != null && merged != existing) {
+            _readingProgress[articleId] = merged;
+            changed = true;
+          }
+        }
+        _pruneReadingProgress();
+      }
       if (changed) notifyListeners();
     } on FormatException {
       // Ignore malformed historical local preference payload.
     }
+  }
+
+  void saveReadingProgress(LiteratureReadingProgress progress) {
+    if (progress.articleId <= 0 || progress.chapterId <= 0) return;
+    final existing = _readingProgress[progress.articleId];
+    if (existing != null && existing.updatedAt.isAfter(progress.updatedAt)) {
+      return;
+    }
+    if (existing == progress) return;
+    _readingProgress[progress.articleId] = progress;
+    _pruneReadingProgress();
+    _notifyAndPersist();
+  }
+
+  void clearReadingProgress(int articleId) {
+    if (_readingProgress.remove(articleId) == null) return;
+    _notifyAndPersist();
+  }
+
+  void _pruneReadingProgress() {
+    if (_readingProgress.length <= maxLocalReadingProgressEntries) return;
+    final sorted = _readingProgress.entries.toList()
+      ..sort((a, b) => b.value.updatedAt.compareTo(a.value.updatedAt));
+    _readingProgress
+      ..clear()
+      ..addEntries(sorted.take(maxLocalReadingProgressEntries));
   }
 
   void setThemeMode(ThemeMode value) {
@@ -135,20 +205,47 @@ class AppSettings extends ChangeNotifier {
     _notifyAndPersist();
   }
 
-  void _notifyAndPersist() {
-    if (_disposed) return;
-    notifyListeners();
-    final store = _store;
-    if (store == null) return;
-    final payload = jsonEncode({
+  String _encodePayload() {
+    Map<String, dynamic> buildMap(
+      Iterable<MapEntry<int, LiteratureReadingProgress>> entries,
+    ) => {
       'themeMode': _themeMode.name,
       'readerFontSize': _readerFontSize,
       'readerLineHeight': _readerLineHeight,
       'readerPaper': _readerPaper.name,
       'defaultDanmakuEnabled': _defaultDanmakuEnabled,
       'autoPlayVideo': _autoPlayVideo,
-    });
-    unawaited(store.write(payload));
+      if (entries.isNotEmpty)
+        'literatureReadingProgress': {
+          for (final entry in entries)
+            '${entry.key}': {
+              'chapterId': entry.value.chapterId,
+              'scrollRatio': entry.value.scrollRatio,
+              'updatedAt': entry.value.updatedAt.toUtc().toIso8601String(),
+            },
+        },
+    };
+    var sorted = _readingProgress.entries.toList()
+      ..sort((a, b) => b.value.updatedAt.compareTo(a.value.updatedAt));
+    var payload = jsonEncode(buildMap(sorted));
+    while (payload.length > _maxPayloadLength && sorted.isNotEmpty) {
+      sorted = sorted.sublist(0, sorted.length - 1);
+      payload = jsonEncode(buildMap(sorted));
+    }
+    if (sorted.length < _readingProgress.length) {
+      _readingProgress
+        ..clear()
+        ..addEntries(sorted);
+    }
+    return payload;
+  }
+
+  void _notifyAndPersist() {
+    if (_disposed) return;
+    notifyListeners();
+    final store = _store;
+    if (store == null) return;
+    unawaited(store.write(_encodePayload()));
   }
 
   @override

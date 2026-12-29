@@ -62,3 +62,25 @@ LiteratureChapter decodeLiteratureChapter(
     nextId: next,
   );
 }
+
+LiteratureReadingProgress decodeLiteratureReadingProgress(
+  JsonMap value,
+  int articleId,
+) {
+  final owner = identifier(value['articleId']);
+  final chapterId = identifier(value['chapterId']);
+  final rawRatio = value['scrollRatio'];
+  final rawUpdatedAt = value['updatedAt'];
+  final updatedAt = rawUpdatedAt is String
+      ? DateTime.tryParse(rawUpdatedAt)?.toUtc()
+      : null;
+  if (owner != articleId || rawRatio is! num || updatedAt == null) {
+    throw const ApiException('阅读进度响应无效');
+  }
+  return LiteratureReadingProgress(
+    articleId: owner,
+    chapterId: chapterId,
+    scrollRatio: clampReadingScrollRatio(rawRatio.toDouble()),
+    updatedAt: updatedAt,
+  );
+}

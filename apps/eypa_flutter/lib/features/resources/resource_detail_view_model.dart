@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import '../../app/app_settings.dart';
 import '../../core/auth/session.dart';
 import '../../core/auth/session_view_model.dart';
 import '../../core/network/api_client.dart';
@@ -34,6 +35,7 @@ class ResourceDetailViewModel extends SessionViewModel {
     Session session, {
     required this.profiles,
     this.literature,
+    this.settings,
     this.userCenter,
     this.videoRoomGateway,
     bool initialDanmakuEnabled = true,
@@ -44,10 +46,12 @@ class ResourceDetailViewModel extends SessionViewModel {
   final ResourceRepository repository;
   final ProfileRepository profiles;
   final LiteratureRepository? literature;
+  final AppSettings? settings;
   final UserCenterRepository? userCenter;
   final VideoEpisodeRoomGateway? videoRoomGateway;
 
   LiteratureChapter? inlineChapter;
+  LiteratureReadingProgress? readingProgress;
   bool chapterLoading = false;
   String? chapterError;
   Future<void>? _chapterPending;
@@ -188,6 +192,7 @@ class ResourceDetailViewModel extends SessionViewModel {
     reactionsFailed = reactionsPending = false;
     saving = false;
     inlineChapter = null;
+    readingProgress = null;
     chapterLoading = false;
     chapterError = null;
     _chapterPending = null;
@@ -209,8 +214,11 @@ class ResourceDetailViewModel extends SessionViewModel {
               isFavorited: resolved.collected,
             )
           : result;
-      if (resource.literature?.chapters.length == 1) {
-        unawaited(loadInlineChapter());
+      if (resource.literature != null) {
+        if (resource.literature!.chapters.length == 1) {
+          unawaited(loadInlineChapter());
+        }
+        unawaited(loadReadingProgress());
       }
       episode = 0;
       if (resource.kind == ResourceKind.music) {
@@ -508,6 +516,80 @@ class ResourceDetailViewModel extends SessionViewModel {
         revealingLinkIds = {...revealingLinkIds}..remove(linkId);
         notifyListeners();
       }
+    }
+  }
+
+  Future<void> loadReadingProgress({bool remote = true}) async {
+    final chapters = resource.literature?.chapters;
+    if (disposed || chapters == null || chapters.isEmpty || resource.id <= 0) {
+      if (readingProgress != null) {
+        readingProgress = null;
+        if (!disposed) notifyListeners();
+      }
+      return;
+    }
+    final request = revision;
+    final generation = session.generation;
+    bool hasChapter(int id) => chapters.any((item) => item.id == id);
+
+    final localRaw = settings?.readingProgressFor(resource.id);
+    final local = localRaw != null && hasChapter(localRaw.chapterId)
+        ? localRaw
+        : null;
+    if (localRaw != null && local == null) {
+      settings?.clearReadingProgress(resource.id);
+    }
+    if (local != readingProgress) {
+      readingProgress = local;
+      notifyListeners();
+    }
+
+    if (!remote || !isLoggedIn || literature == null) return;
+    LiteratureReadingProgress? fetched;
+    try {
+      fetched = await literature!.fetchReadingProgress(resource.id);
+    } catch (_) {
+      return;
+    }
+    if (disposed || request != revision || session.generation != generation) {
+      return;
+    }
+    final validRemote = fetched != null && hasChapter(fetched.chapterId)
+        ? fetched
+        : null;
+    final merged = LiteratureReadingProgress.mergeLatest(
+      local: local,
+      remote: validRemote,
+    );
+    if (merged != null) {
+      if (validRemote != null &&
+          merged == validRemote &&
+          (local == null || validRemote.updatedAt.isAfter(local.updatedAt))) {
+        settings?.saveReadingProgress(validRemote);
+      } else if (local != null &&
+          merged == local &&
+          (validRemote == null ||
+              local.updatedAt.isAfter(validRemote.updatedAt))) {
+        unawaited(_pushLocalProgressSafe(local, generation));
+      }
+    }
+    if (merged != readingProgress) {
+      readingProgress = merged;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _pushLocalProgressSafe(
+    LiteratureReadingProgress progress,
+    int generation,
+  ) async {
+    try {
+      final saved = await literature?.saveReadingProgress(progress);
+      if (saved != null && session.generation == generation) {
+        settings?.saveReadingProgress(saved);
+      }
+    } catch (_) {
+      // Background sync failure must never interrupt reading.
     }
   }
 

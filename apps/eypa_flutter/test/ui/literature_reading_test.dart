@@ -1,9 +1,14 @@
 import 'package:eypa/app/app_dependencies.dart';
 import 'package:eypa/app/app_router.dart';
+import 'package:eypa/app/app_settings.dart';
+import 'package:eypa/core/auth/session.dart';
 import 'package:eypa/core/network/api_client.dart';
+import 'package:eypa/data/demo/memory_token_store.dart';
+import 'package:eypa/domain/models/literature.dart';
 import 'package:eypa/domain/models/resource.dart';
 import 'package:eypa/features/literature/literature_chapter_tile.dart';
 import 'package:eypa/features/literature/literature_reader_screen.dart';
+import 'package:eypa/platform/preferences/preferences_store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import '../support/literature_fixture.dart';
@@ -14,10 +19,14 @@ Future<AppDependencies> openBook(
   Resource book,
   LiteratureFixture chapters, {
   double scale = 1,
+  Session? session,
+  AppSettings? settings,
 }) async {
   final deps = testDependencies(
     resources: LiteratureResources(book),
     literature: chapters,
+    sessionOverride: session,
+    settings: settings,
   );
   addTearDown(() async {
     await tester.pumpWidget(const SizedBox.shrink());
@@ -162,4 +171,87 @@ void main() {
     expect(find.text('暂无章节'), findsOneWidget);
     expect(find.text('开始阅读'), findsNothing);
   });
+
+  testWidgets(
+    'signed-in detail shows resume action for chapter 1 mid-chapter progress and restores scroll ratio',
+    (tester) async {
+      final session = Session(AccountFixture(), MemoryTokenStore());
+      await session.login('reader', 'fixture');
+      final longBody = List.generate(
+        60,
+        (i) => '<p>第 $i 段很长的正文内容，用于验证垂直滚动位置恢复功能。</p>',
+      ).join();
+      final source = LiteratureFixture()
+        ..savedProgress = LiteratureReadingProgress(
+          articleId: 9,
+          chapterId: 11,
+          scrollRatio: 0.5,
+          updatedAt: DateTime.utc(2026, 9, 27, 12),
+        )
+        ..handler = (_, id) async => literatureChapter(id, body: longBody);
+
+      await openBook(tester, literatureBook(), source, session: session);
+      expect(
+        find.byKey(const ValueKey('literature-resume-button')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('继续阅读 · 第 1 章 (50%)'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('literature-resume-button')));
+      await tester.pumpAndSettle();
+
+      final scrollView = tester.widget<CustomScrollView>(
+        find.byType(CustomScrollView).last,
+      );
+      final controller = scrollView.controller!;
+      expect(controller.position.maxScrollExtent, greaterThan(0));
+      final restoredRatio =
+          controller.offset / controller.position.maxScrollExtent;
+      expect(restoredRatio, closeTo(0.5, 0.05));
+
+      // Navigating manually to another chapter jumps to 0.
+      await tester.tap(find.text('下一章'));
+      await tester.pumpAndSettle();
+      expect(controller.offset, 0.0);
+    },
+  );
+
+  testWidgets(
+    'guest saves scroll progress locally, sees resume action on return, and makes zero progress API calls',
+    (tester) async {
+      final settings = AppSettings(store: MemoryPreferencesStore());
+      final longBody = List.generate(
+        60,
+        (i) => '<p>游客第 $i 段很长的正文内容，用于验证本地断点续读。</p>',
+      ).join();
+      final source = LiteratureFixture()
+        ..handler = (_, id) async => literatureChapter(id, body: longBody);
+
+      await openBook(tester, literatureBook(), source, settings: settings);
+      expect(find.text('开始阅读'), findsOneWidget);
+
+      await tester.tap(find.text('开始阅读'));
+      await tester.pumpAndSettle();
+
+      final scrollView = tester.widget<CustomScrollView>(
+        find.byType(CustomScrollView).last,
+      );
+      final controller = scrollView.controller!;
+      final targetOffset = controller.position.maxScrollExtent * 0.6;
+      controller.jumpTo(targetOffset);
+      await tester.pump();
+
+      // Pop back to detail screen -> flushes local progress.
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(source.progressFetches, isEmpty);
+      expect(source.progressSaves, isEmpty);
+      expect(
+        find.byKey(const ValueKey('literature-resume-button')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('继续阅读 · 第 1 章 (60%)'), findsOneWidget);
+    },
+  );
 }
