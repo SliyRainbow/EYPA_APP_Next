@@ -4,6 +4,7 @@ import '../../app/app_settings.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
+import '../../domain/models/literature.dart';
 import '../resources/resource_body.dart';
 import 'literature_chapter_tile.dart';
 import 'literature_reader_view_model.dart';
@@ -24,20 +25,39 @@ class LiteratureReaderScreen extends StatefulWidget {
   State<LiteratureReaderScreen> createState() => _LiteratureReaderScreenState();
 }
 
-class _LiteratureReaderScreenState extends State<LiteratureReaderScreen> {
+class _LiteratureReaderScreenState extends State<LiteratureReaderScreen>
+    with WidgetsBindingObserver {
   final _scroll = ScrollController();
   late final AppSettings _localSettings = AppSettings();
+  bool _restoringScroll = false;
+  int _restoredGeneration = -1;
 
   AppSettings get _settings => widget.settings ?? _localSettings;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _scroll.addListener(_onScroll);
+    widget.model.addListener(_onModelChanged);
     unawaited(widget.model.load());
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      widget.model.flushProgress();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _scroll.removeListener(_onScroll);
+    widget.model.removeListener(_onModelChanged);
+    widget.model.flushProgress();
     _scroll.dispose();
     if (widget.settings == null) {
       _localSettings.dispose();
@@ -46,8 +66,89 @@ class _LiteratureReaderScreenState extends State<LiteratureReaderScreen> {
     super.dispose();
   }
 
+  void _onScroll() {
+    final model = widget.model;
+    if (_restoringScroll ||
+        !_scroll.hasClients ||
+        model.loading ||
+        model.chapter == null ||
+        model.identityInvalid) {
+      return;
+    }
+    final maxExtent = _scroll.position.maxScrollExtent;
+    final ratio = maxExtent <= 0
+        ? 0.0
+        : clampReadingScrollRatio(_scroll.offset / maxExtent);
+    model.recordScrollRatio(ratio);
+  }
+
+  void _onModelChanged() {
+    final model = widget.model;
+    if (model.loading || model.chapter == null || model.identityInvalid) return;
+    if (_restoredGeneration == model.contentGeneration) return;
+    final targetRatio = model.consumePendingScrollRatio();
+    if (targetRatio == null) return;
+    _restoredGeneration = model.contentGeneration;
+    _scheduleScrollRestore(
+      targetRatio,
+      generation: model.contentGeneration,
+      remainingRetries: 2,
+    );
+  }
+
+  void _scheduleScrollRestore(
+    double targetRatio, {
+    required int generation,
+    required int remainingRetries,
+  }) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          widget.model.disposed ||
+          widget.model.loading ||
+          widget.model.contentGeneration != generation) {
+        return;
+      }
+      if (!_scroll.hasClients) {
+        if (remainingRetries > 0) {
+          _scheduleScrollRestore(
+            targetRatio,
+            generation: generation,
+            remainingRetries: remainingRetries - 1,
+          );
+        }
+        return;
+      }
+      final maxExtent = _scroll.position.maxScrollExtent;
+      final clamped = clampReadingScrollRatio(targetRatio);
+      if (maxExtent <= 0 && clamped > 0 && remainingRetries > 0) {
+        _scheduleScrollRestore(
+          clamped,
+          generation: generation,
+          remainingRetries: remainingRetries - 1,
+        );
+        return;
+      }
+      final offset = maxExtent <= 0
+          ? 0.0
+          : (maxExtent * clamped).clamp(0.0, maxExtent);
+      _restoringScroll = true;
+      try {
+        _scroll.jumpTo(offset);
+      } finally {
+        _restoringScroll = false;
+      }
+    });
+  }
+
   void _open(int id) {
-    if (_scroll.hasClients) _scroll.jumpTo(0);
+    if (id != widget.model.chapterId && _scroll.hasClients) {
+      _restoringScroll = true;
+      try {
+        _scroll.jumpTo(0);
+      } finally {
+        _restoringScroll = false;
+      }
+    }
     unawaited(widget.model.load(id));
   }
 
@@ -360,58 +461,68 @@ class _LiteratureReaderScreenState extends State<LiteratureReaderScreen> {
     builder: (context, _) {
       final model = widget.model, chapter = model.chapter;
       final palette = _palette(context);
-      return Scaffold(
-        backgroundColor: palette.paper,
-        appBar: AppBar(
-          backgroundColor: palette.bar,
-          foregroundColor: palette.ink,
-          title: Text(
-            model.identityInvalid ? '文学' : model.book.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          actions: [
-            IconButton(
-              tooltip: '阅读设置',
-              onPressed: _showReaderSettings,
-              icon: const Icon(Icons.tune_rounded),
+      return PopScope(
+        onPopInvokedWithResult: (_, _) => widget.model.flushProgress(),
+        child: Scaffold(
+          backgroundColor: palette.paper,
+          appBar: AppBar(
+            backgroundColor: palette.bar,
+            foregroundColor: palette.ink,
+            title: Text(
+              model.identityInvalid ? '文学' : model.book.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
-          ],
-        ),
-        body: SafeArea(top: false, child: _content(palette)),
-        bottomNavigationBar: ColoredBox(
-          color: palette.bar,
-          child: SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextButton(
-                      style: TextButton.styleFrom(foregroundColor: palette.ink),
-                      onPressed: !model.loading && chapter?.previousId != null
-                          ? () => _open(chapter!.previousId!)
-                          : null,
-                      child: const Text('上一章'),
+            actions: [
+              IconButton(
+                tooltip: '阅读设置',
+                onPressed: _showReaderSettings,
+                icon: const Icon(Icons.tune_rounded),
+              ),
+            ],
+          ),
+          body: SafeArea(top: false, child: _content(palette)),
+          bottomNavigationBar: ColoredBox(
+            color: palette.bar,
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 4,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextButton(
+                        style: TextButton.styleFrom(
+                          foregroundColor: palette.ink,
+                        ),
+                        onPressed: !model.loading && chapter?.previousId != null
+                            ? () => _open(chapter!.previousId!)
+                            : null,
+                        child: const Text('上一章'),
+                      ),
                     ),
-                  ),
-                  IconButton(
-                    tooltip: '目录',
-                    color: palette.ink,
-                    onPressed: model.identityInvalid ? null : _contents,
-                    icon: const Icon(Icons.format_list_bulleted),
-                  ),
-                  Expanded(
-                    child: TextButton(
-                      style: TextButton.styleFrom(foregroundColor: palette.ink),
-                      onPressed: !model.loading && chapter?.nextId != null
-                          ? () => _open(chapter!.nextId!)
-                          : null,
-                      child: const Text('下一章'),
+                    IconButton(
+                      tooltip: '目录',
+                      color: palette.ink,
+                      onPressed: model.identityInvalid ? null : _contents,
+                      icon: const Icon(Icons.format_list_bulleted),
                     ),
-                  ),
-                ],
+                    Expanded(
+                      child: TextButton(
+                        style: TextButton.styleFrom(
+                          foregroundColor: palette.ink,
+                        ),
+                        onPressed: !model.loading && chapter?.nextId != null
+                            ? () => _open(chapter!.nextId!)
+                            : null,
+                        child: const Text('下一章'),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

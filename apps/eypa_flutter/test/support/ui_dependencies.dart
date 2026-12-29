@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:eypa/app/app_dependencies.dart';
+import 'package:eypa/app/app_settings.dart';
 import 'package:eypa/core/auth/session.dart';
 import 'package:eypa/core/media/media_access_coordinator.dart';
 import 'package:eypa/core/media/media_image_cache.dart';
@@ -77,6 +78,7 @@ AppDependencies testDependencies({
   ShareService? sharing,
   Session? sessionOverride,
   LiteratureRepository? literature,
+  AppSettings? settings,
 }) {
   final api = DemoApiClient(),
       session =
@@ -91,6 +93,7 @@ AppDependencies testDependencies({
     transport: transport,
     resources: resources ?? DemoResourceRepository(),
     literature: literature,
+    settings: settings,
     sharing: sharing,
     community: community ?? DemoCommunityRepository(),
     commerce: commerce ?? DemoCommerceRepository(),

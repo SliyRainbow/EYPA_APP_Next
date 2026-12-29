@@ -78,6 +78,7 @@ class AppRouter {
       dependencies.session,
       profiles: dependencies.profiles,
       literature: dependencies.literature,
+      settings: dependencies.settings,
       userCenter: dependencies.userCenter,
       videoRoomGateway: dependencies.videoRooms,
       initialDanmakuEnabled: dependencies.settings.defaultDanmakuEnabled,
@@ -107,7 +108,7 @@ class AppRouter {
         onGallery: (sources, index) => gallery(context, sources, index),
         onDownload: (file) => download(context, file),
         onOpenResource: (item) => resource(context, item),
-        onOpenChapter: (id) {
+        onOpenChapter: (id, {bool resume = false}) async {
           if (model.disposed ||
               model.loading ||
               model.error != null ||
@@ -117,7 +118,18 @@ class AppRouter {
                   false)) {
             return;
           }
-          chapter(context, model.resource, id);
+          await chapter(
+            context,
+            model.resource,
+            id,
+            initialScrollRatio: resume
+                ? model.readingProgress?.scrollRatio
+                : null,
+            restoreSavedProgress: resume,
+          );
+          if (!model.disposed) {
+            await model.loadReadingProgress(remote: false);
+          }
         },
         demo: dependencies.demo,
       ),
@@ -142,7 +154,13 @@ class AppRouter {
         ),
       );
 
-  Future<void> chapter(BuildContext context, Resource book, int id) async {
+  Future<void> chapter(
+    BuildContext context,
+    Resource book,
+    int id, {
+    double? initialScrollRatio,
+    bool restoreSavedProgress = false,
+  }) async {
     final source = dependencies.literature;
     if (source == null) return;
     await _push(
@@ -153,6 +171,9 @@ class AppRouter {
           book,
           id,
           dependencies.session,
+          settings: dependencies.settings,
+          initialScrollRatio: initialScrollRatio,
+          restoreSavedProgress: restoreSavedProgress,
         ),
         images: dependencies.images,
         settings: dependencies.settings,

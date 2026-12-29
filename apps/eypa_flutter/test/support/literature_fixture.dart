@@ -57,12 +57,39 @@ LiteratureChapter literatureChapter(
 
 class LiteratureFixture implements LiteratureRepository {
   final reads = <int>[];
+  final progressFetches = <int>[];
+  final progressSaves = <LiteratureReadingProgress>[];
+  LiteratureReadingProgress? savedProgress;
   Future<LiteratureChapter> Function(int articleId, int chapterId)? handler;
+  Future<LiteratureReadingProgress?> Function(int articleId)? fetchHandler;
+  Future<LiteratureReadingProgress> Function(
+    LiteratureReadingProgress progress,
+  )?
+  saveHandler;
+
   @override
   Future<LiteratureChapter> readChapter(int articleId, int chapterId) {
     reads.add(chapterId);
     return handler?.call(articleId, chapterId) ??
         Future.value(literatureChapter(chapterId));
+  }
+
+  @override
+  Future<LiteratureReadingProgress?> fetchReadingProgress(int articleId) {
+    progressFetches.add(articleId);
+    if (fetchHandler != null) return fetchHandler!(articleId);
+    final current = savedProgress;
+    return Future.value(current?.articleId == articleId ? current : null);
+  }
+
+  @override
+  Future<LiteratureReadingProgress> saveReadingProgress(
+    LiteratureReadingProgress progress,
+  ) {
+    progressSaves.add(progress);
+    if (saveHandler != null) return saveHandler!(progress);
+    savedProgress = progress;
+    return Future.value(progress);
   }
 
   @override
