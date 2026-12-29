@@ -25,6 +25,7 @@ class ProfileScreen extends StatefulWidget {
     required this.onChat,
     required this.onSettings,
     required this.onCollections,
+    this.onUserCollections,
     this.onHistory,
     this.onGrowth,
     this.onDocs,
@@ -50,6 +51,7 @@ class ProfileScreen extends StatefulWidget {
   final ValueChanged<WalletRecordType>? onWallet;
   final AppSettings? settings;
   final void Function(int id, String name) onPosts;
+  final void Function(int id, String name)? onUserCollections;
   final void Function(int id, String name, String avatar) onChat;
   final void Function(int id, UserRelation relation) onRelation;
   final bool demo;
@@ -301,6 +303,28 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             const SizedBox(height: 8),
                             _buildQuickGridCard(theme, scheme),
                           ],
+                        ] else if (profile != null &&
+                            widget.onUserCollections != null) ...[
+                          const SizedBox(height: 10),
+                          Card(
+                            shape: AppTheme.cardShapeOf(scheme, radius: 16),
+                            child: ListTile(
+                              key: const ValueKey('profile-public-collections'),
+                              leading: Icon(
+                                Icons.bookmarks_outlined,
+                                color: scheme.primary,
+                              ),
+                              title: Text(
+                                model.isOwnProfile ? '我的收藏夹' : '公开收藏夹',
+                              ),
+                              subtitle: const Text('按收藏夹浏览收藏的作品'),
+                              trailing: const Icon(Icons.chevron_right),
+                              onTap: () => widget.onUserCollections!(
+                                profile.id,
+                                profile.name,
+                              ),
+                            ),
+                          ),
                         ],
                         if (model.actionError != null)
                           Padding(
