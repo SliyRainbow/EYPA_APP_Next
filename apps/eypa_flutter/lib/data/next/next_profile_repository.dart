@@ -1,4 +1,5 @@
 import '../../core/network/api_client.dart';
+import '../../domain/models/moderation.dart';
 import '../../domain/models/page_slice.dart';
 import '../../domain/models/user_center.dart';
 import '../../domain/models/user_profile.dart';
@@ -160,6 +161,140 @@ class NextProfileRepository implements ProfileRepository {
         'detail': description.trim(),
       },
     );
+  }
+
+  static String _requiredId(dynamic value) {
+    final text = '${value ?? ''}'.trim();
+    if (text.isEmpty || text == 'null') {
+      throw const ApiException('NEXT 标识无效');
+    }
+    return text;
+  }
+
+  MyModerationReport _decodeMyReport(JsonMap item) => MyModerationReport(
+    id: _requiredId(item['id']),
+    targetType: '${item['targetType'] ?? ''}'.trim().toUpperCase(),
+    targetId: '${item['targetId'] ?? ''}'.trim(),
+    targetExcerpt: plainText(item['targetExcerpt']).trim(),
+    targetLink: '${item['targetLink'] ?? ''}'.trim(),
+    targetMissing: item['targetMissing'] == true,
+    reason: '${item['reason'] ?? ''}'.trim().toUpperCase(),
+    detail: plainText(item['detail']).trim(),
+    status: decodeModerationReportStatus('${item['status'] ?? ''}'),
+    handleNote: plainText(item['handleNote']).trim(),
+    createdAt: nextTimestamp(item['createdAt']),
+    handledAt: item['handledAt'] == null
+        ? ''
+        : nextTimestamp(item['handledAt']),
+  );
+
+  SanctionAppealSummary _decodeAppealSummary(JsonMap item) =>
+      SanctionAppealSummary(
+        id: _requiredId(item['id']),
+        status: decodeSanctionAppealStatus('${item['status'] ?? ''}'),
+        reason: plainText(item['reason']).trim(),
+        reviewNote: plainText(item['reviewNote']).trim(),
+        createdAt: nextTimestamp(item['createdAt']),
+        reviewedAt: item['reviewedAt'] == null
+            ? ''
+            : nextTimestamp(item['reviewedAt']),
+      );
+
+  MySanction _decodeMySanction(JsonMap item) {
+    final rawLatestStatus = '${item['latestAppealStatus'] ?? ''}'.trim();
+    final latestAppealMap = item['latestAppeal'] is Map
+        ? jsonObject(item['latestAppeal'])
+        : null;
+    return MySanction(
+      id: _requiredId(item['id']),
+      type: '${item['type'] ?? ''}'.trim().toUpperCase(),
+      reason: plainText(item['reason']).trim(),
+      startsAt: nextTimestamp(item['startsAt']),
+      expiresAt: item['expiresAt'] == null
+          ? ''
+          : nextTimestamp(item['expiresAt']),
+      revokedAt: item['revokedAt'] == null
+          ? ''
+          : nextTimestamp(item['revokedAt']),
+      active: item['active'] == true,
+      latestAppealStatus: rawLatestStatus.isEmpty
+          ? null
+          : decodeSanctionAppealStatus(rawLatestStatus),
+      latestAppeal: latestAppealMap == null
+          ? null
+          : _decodeAppealSummary(latestAppealMap),
+    );
+  }
+
+  @override
+  Future<PageSlice<MyModerationReport>> myReports(
+    int page, {
+    ModerationReportStatus? status,
+    int size = 20,
+  }) async {
+    final owner = client.session.generation;
+    final resolvedPage = page < 1 ? 1 : page;
+    final resolvedSize = size.clamp(1, 50);
+    final raw = await client.request(
+      'GET',
+      '/api/v1/moderation/reports/mine',
+      requireLogin: true,
+      query: {
+        'page': '$resolvedPage',
+        'size': '$resolvedSize',
+        if (status != null && status != ModerationReportStatus.unknown)
+          'status': status.wireValue,
+      },
+    );
+    if (owner != client.session.generation) {
+      throw const ApiException('登录状态已改变');
+    }
+    return numberedPage(raw, _decodeMyReport);
+  }
+
+  @override
+  Future<List<MySanction>> mySanctions({int limit = 50}) async {
+    final owner = client.session.generation;
+    final resolvedLimit = limit.clamp(1, 50);
+    final raw = await client.request(
+      'GET',
+      '/api/v1/moderation/sanctions/mine',
+      requireLogin: true,
+      query: {'limit': '$resolvedLimit'},
+    );
+    if (owner != client.session.generation) {
+      throw const ApiException('登录状态已改变');
+    }
+    return List.unmodifiable(objects(raw).map(_decodeMySanction));
+  }
+
+  @override
+  Future<SanctionAppealSummary> submitSanctionAppeal({
+    required String sanctionId,
+    required String reason,
+  }) async {
+    final trimmedId = sanctionId.trim();
+    if (trimmedId.isEmpty) {
+      throw const ApiException('处罚记录标识无效', statusCode: 400);
+    }
+    final trimmedReason = reason.trim();
+    if (trimmedReason.isEmpty) {
+      throw const ApiException('请填写申诉理由', statusCode: 400);
+    }
+    if (trimmedReason.length > 500) {
+      throw const ApiException('申诉理由不能超过 500 字', statusCode: 400);
+    }
+    final owner = client.session.generation;
+    final raw = await client.request(
+      'POST',
+      '/api/v1/moderation/sanctions/${Uri.encodeComponent(trimmedId)}/appeal',
+      requireLogin: true,
+      body: {'reason': trimmedReason},
+    );
+    if (owner != client.session.generation) {
+      throw const ApiException('登录状态已改变');
+    }
+    return _decodeAppealSummary(jsonObject(raw));
   }
 
   UserPrivacySettings _decodePrivacy(JsonMap data) => UserPrivacySettings(

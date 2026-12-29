@@ -33,6 +33,7 @@ class ProfileScreen extends StatefulWidget {
     this.onDecorations,
     this.onOrders,
     this.onPrivacy,
+    this.onModeration,
     this.onWallet,
     this.settings,
     this.demo = false,
@@ -47,7 +48,8 @@ class ProfileScreen extends StatefulWidget {
       onPass,
       onDecorations,
       onOrders,
-      onPrivacy;
+      onPrivacy,
+      onModeration;
   final ValueChanged<WalletRecordType>? onWallet;
   final AppSettings? settings;
   final void Function(int id, String name) onPosts;
@@ -757,6 +759,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
           containerColor: unifiedContainer,
           iconColor: unifiedIconColor,
           onTap: widget.onPrivacy!,
+        ),
+      if (widget.onModeration != null)
+        _QuickGridItem(
+          icon: Icons.gavel_outlined,
+          label: '举报与处罚',
+          containerColor: unifiedContainer,
+          iconColor: unifiedIconColor,
+          onTap: widget.onModeration!,
         ),
     ];
 

@@ -74,13 +74,34 @@ class NextMessageRepository
     final actorName = plainText(
       value['actorName'] ?? payload['actorName'],
     ).trim();
-    final rawTargetType = '${value['targetType'] ?? ''}'.toUpperCase();
-    final targetKind = switch (rawTargetType) {
-      'ARTICLE' => NotificationTargetKind.article,
-      'TOPIC' => NotificationTargetKind.topic,
-      'ORDER' => NotificationTargetKind.order,
-      _ => NotificationTargetKind.none,
-    };
+    final rawType = '${value['type'] ?? ''}'.trim().toUpperCase();
+    final rawTargetType = '${value['targetType'] ?? ''}'.trim().toUpperCase();
+    final rawLink = '${payload['link'] ?? ''}'.trim();
+    final isModeration =
+        rawLink == '/account/moderation' ||
+        rawType.startsWith('MODERATION_') ||
+        rawTargetType == 'REPORT' ||
+        rawTargetType == 'SANCTION' ||
+        rawTargetType == 'SANCTION_APPEAL';
+    final targetKind = isModeration
+        ? NotificationTargetKind.moderation
+        : switch (rawTargetType) {
+            'ARTICLE' => NotificationTargetKind.article,
+            'TOPIC' => NotificationTargetKind.topic,
+            'ORDER' => NotificationTargetKind.order,
+            _ => NotificationTargetKind.none,
+          };
+    var targetSection = '${payload['section'] ?? ''}'.trim().toLowerCase();
+    if (isModeration && targetSection.isEmpty) {
+      if (rawType.startsWith('MODERATION_SANCTION_') ||
+          rawType.startsWith('MODERATION_APPEAL_') ||
+          rawTargetType == 'SANCTION' ||
+          rawTargetType == 'SANCTION_APPEAL') {
+        targetSection = 'sanctions';
+      } else {
+        targetSection = 'reports';
+      }
+    }
     final rawTargetId = value['targetId'];
     final parsedTargetId = rawTargetId == null
         ? null
@@ -88,12 +109,24 @@ class NextMessageRepository
     final subjectTitle = plainText(
       payload['topicTitle'] ?? payload['articleTitle'] ?? payload['title'],
     ).trim();
+    final fallbackTitle = isModeration
+        ? switch (rawType) {
+            'MODERATION_REPORT_RESOLVED' ||
+            'MODERATION_REPORT_DISMISSED' => '举报处理结果',
+            'MODERATION_SANCTION_MUTED' => '禁言处罚通知',
+            'MODERATION_SANCTION_UNMUTED' => '处罚解除通知',
+            'MODERATION_APPEAL_APPROVED' ||
+            'MODERATION_APPEAL_REJECTED' => '处罚申诉结果',
+            _ => '社区治理通知',
+          }
+        : '社区通知';
     final title = subjectTitle.isNotEmpty
         ? (actorName.isNotEmpty ? '$actorName · $subjectTitle' : subjectTitle)
-        : (actorName.isNotEmpty ? actorName : '社区通知');
+        : (actorName.isNotEmpty ? actorName : fallbackTitle);
     final body = nextMessagePreview(
       plainText(
-        payload['content'] ??
+        payload['summary'] ??
+            payload['content'] ??
             payload['excerpt'] ??
             payload['message'] ??
             payload['reason'] ??
@@ -110,6 +143,7 @@ class NextMessageRepository
           ? parsedTargetId
           : null,
       targetKind: targetKind,
+      targetSection: targetSection,
       unread: value['read'] != true,
     );
   }

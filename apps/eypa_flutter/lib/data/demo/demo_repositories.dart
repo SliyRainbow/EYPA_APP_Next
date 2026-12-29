@@ -10,6 +10,7 @@ import 'package:eypa/domain/models/download_request.dart';
 import 'package:eypa/domain/models/literature.dart';
 import 'package:eypa/domain/models/message_content.dart';
 import 'package:eypa/domain/models/message_summary.dart';
+import 'package:eypa/domain/models/moderation.dart';
 import 'package:eypa/domain/models/user_center.dart';
 import 'package:eypa/domain/models/user_profile.dart';
 import 'package:eypa/domain/models/page_slice.dart';
@@ -839,6 +840,69 @@ class DemoProfileRepository implements ProfileRepository {
     int targetId, {
     required String reason,
     required String description,
+  }) async => _offline();
+  @override
+  Future<PageSlice<MyModerationReport>> myReports(
+    int page, {
+    ModerationReportStatus? status,
+    int size = 20,
+  }) async {
+    const sample = [
+      MyModerationReport(
+        id: '9001',
+        targetType: 'COMMENT',
+        targetId: '4021',
+        targetExcerpt: '演示评论内容：涉嫌发布垃圾广告链接',
+        targetLink: '/articles/101#comment-4021',
+        reason: 'SPAM',
+        detail: '重复刷屏推广',
+        status: ModerationReportStatus.resolved,
+        handleNote: '经核实属于广告引流，已清理相关评论并警告账号。',
+        createdAt: '2026-12-28 14:20',
+        handledAt: '2026-12-28 15:05',
+      ),
+      MyModerationReport(
+        id: '9002',
+        targetType: 'TOPIC',
+        targetId: '518',
+        targetExcerpt: '演示帖子标题：社区活动讨论贴',
+        targetLink: '/community/518',
+        reason: 'OTHER',
+        status: ModerationReportStatus.open,
+        createdAt: '2026-12-29 09:10',
+      ),
+    ];
+    final filtered = page == 1
+        ? sample.where((item) => status == null || item.status == status)
+        : const <MyModerationReport>[];
+    return PageSlice(filtered, false);
+  }
+
+  @override
+  Future<List<MySanction>> mySanctions({int limit = 50}) async => const [
+    MySanction(
+      id: '7001',
+      type: 'MUTE',
+      reason: '在评论区发布引战言论',
+      startsAt: '2026-12-27 10:00',
+      expiresAt: '2026-12-30 10:00',
+      active: true,
+      latestAppealStatus: SanctionAppealStatus.rejected,
+      latestAppeal: SanctionAppealSummary(
+        id: '8001',
+        status: SanctionAppealStatus.rejected,
+        reason: '当时沟通存在误会，已删除相关发言。',
+        reviewNote: '核实记录确有不当措辞，维持原处罚。',
+        createdAt: '2026-12-27 12:00',
+        reviewedAt: '2026-12-27 18:30',
+      ),
+    ),
+  ];
+
+  @override
+  Future<SanctionAppealSummary> submitSanctionAppeal({
+    required String sanctionId,
+    required String reason,
   }) async => _offline();
   @override
   Future<UserPrivacySettings> getPrivacySettings() async =>

@@ -35,6 +35,7 @@ import '../features/messaging/chat_screen.dart';
 import '../features/messaging/chat_view_model.dart';
 import '../features/messaging/notice_screen.dart';
 import '../features/messaging/notice_view_model.dart';
+import '../features/moderation/moderation_screen.dart';
 import '../features/pass/access_pass_screen.dart';
 import '../features/profile/profile_screen.dart';
 import '../features/profile/profile_view_model.dart';
@@ -277,6 +278,7 @@ class AppRouter {
     onDecorations: userId == null ? () => decorations(context) : null,
     onOrders: userId == null ? () => orders(context) : null,
     onPrivacy: userId == null ? () => privacy(context) : null,
+    onModeration: userId == null ? () => moderation(context) : null,
     onWallet: userId == null ? (tab) => wallet(context, initialTab: tab) : null,
     onPosts: (id, name) => authorPosts(context, id, name),
     onUserCollections: (id, name) => userCollections(context, id, name),
@@ -449,7 +451,10 @@ class AppRouter {
   Future<void> notice(BuildContext context, MessageSummary message) {
     VoidCallback? openTarget;
     final targetId = message.targetId;
-    if (targetId != null && targetId > 0) {
+    if (message.targetKind == NotificationTargetKind.moderation) {
+      final initialTab = message.targetSection == 'sanctions' ? 1 : 0;
+      openTarget = () => moderation(context, initialTab: initialTab);
+    } else if (targetId != null && targetId > 0) {
       openTarget = switch (message.targetKind) {
         NotificationTargetKind.article => () => resource(
           context,
@@ -476,6 +481,7 @@ class AppRouter {
           ),
         ),
         NotificationTargetKind.order => () => orderDetail(context, targetId),
+        NotificationTargetKind.moderation => () => moderation(context),
         NotificationTargetKind.none => null,
       };
     }
@@ -488,6 +494,17 @@ class AppRouter {
       ),
     );
   }
+
+  Future<void> moderation(BuildContext context, {int initialTab = 0}) => _push(
+    context,
+    ModerationScreen(
+      profiles: dependencies.profiles,
+      session: dependencies.session,
+      onLogin: () => login(context),
+      initialTab: initialTab,
+      demo: dependencies.demo,
+    ),
+  );
 
   Future<void> accountSecurity(BuildContext context) => _push(
     context,
@@ -702,6 +719,7 @@ class AppRouter {
       session: dependencies.session,
       onSecurity: () => accountSecurity(context),
       onPrivacy: () => privacy(context),
+      onModeration: () => moderation(context),
       onDocs: () => docs(context),
       cacheBytes: () => dependencies.images.encodedBytes,
       onClearCache: dependencies.clearCaches,

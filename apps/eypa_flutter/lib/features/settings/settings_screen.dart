@@ -15,6 +15,7 @@ class SettingsScreen extends StatefulWidget {
     this.session,
     this.onSecurity,
     this.onPrivacy,
+    this.onModeration,
     this.onDocs,
     this.cacheBytes,
     this.onClearCache,
@@ -27,6 +28,7 @@ class SettingsScreen extends StatefulWidget {
   final Session? session;
   final VoidCallback? onSecurity;
   final VoidCallback? onPrivacy;
+  final VoidCallback? onModeration;
   final VoidCallback? onDocs;
   final int Function()? cacheBytes;
   final VoidCallback? onClearCache;
@@ -143,6 +145,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         title: '隐私与黑名单',
                         subtitle: '管理私信接收权限、主页可见度与屏蔽名单',
                         onTap: widget.onPrivacy!,
+                      ),
+                    if (widget.onModeration != null && isLoggedIn)
+                      _SettingsActionRow(
+                        key: const ValueKey('settings-moderation-tile'),
+                        icon: Icons.gavel_outlined,
+                        title: '举报与处罚记录',
+                        subtitle: '查看举报处理进度、处罚记录与在线申诉',
+                        onTap: widget.onModeration!,
                       ),
                     if (widget.onDocs != null)
                       _SettingsActionRow(
