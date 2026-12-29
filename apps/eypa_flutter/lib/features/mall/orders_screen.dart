@@ -646,12 +646,52 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen>
   List<OnlinePaymentChannel> _channels = const [];
   OnlinePaymentChannel? _selectedChannel;
   int? _busyOrderId;
+  bool _busyBatch = false;
   int? _awaitingOrderId;
+  int? _awaitingGroupId;
+  Set<int> _awaitingGroupOrderIds = const {};
   StreamSubscription<Uri>? _paymentCallbackSub;
 
   bool get _sessionValid =>
       widget.session.generation == widget.generation &&
       widget.session.isLoggedIn;
+
+  bool get _busy => _busyOrderId != null || _busyBatch;
+
+  List<CheckoutReceipt> get _pendingCashReceipts => [
+    for (final row in widget.receipts)
+      if (row.cashPayable && _statuses[row.id] == OrderStatus.pendingPayment)
+        row,
+  ];
+
+  bool get _hasPendingAwaitingGroupOrders {
+    if (_awaitingGroupId == null) return false;
+    if (_awaitingGroupOrderIds.isEmpty) {
+      return _pendingCashReceipts.isNotEmpty;
+    }
+    return _awaitingGroupOrderIds.any(
+      (id) => _statuses[id] == OrderStatus.pendingPayment,
+    );
+  }
+
+  static String _sumMoneyAmounts(Iterable<String> amounts) {
+    var totalCents = 0;
+    for (final raw in amounts) {
+      final cleaned = raw.trim().replaceFirst('¥', '');
+      if (cleaned.isEmpty) continue;
+      final parts = cleaned.split('.');
+      final yuan = int.tryParse(parts.first) ?? 0;
+      var cents = 0;
+      if (parts.length > 1) {
+        final frac = parts[1].padRight(2, '0').substring(0, 2);
+        cents = int.tryParse(frac) ?? 0;
+      }
+      totalCents += yuan * 100 + (yuan < 0 ? -cents : cents);
+    }
+    final sign = totalCents < 0 ? '-' : '';
+    final abs = totalCents.abs();
+    return '$sign${abs ~/ 100}.${(abs % 100).toString().padLeft(2, '0')}';
+  }
 
   @override
   void initState() {
@@ -672,18 +712,37 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    final pendingGroupId = _awaitingGroupId;
+    if (pendingGroupId != null && _hasPendingAwaitingGroupOrders) {
+      unawaited(_syncPaymentGroup(pendingGroupId, automatic: true));
+      return;
+    }
     final pendingId = _awaitingOrderId;
-    if (state == AppLifecycleState.resumed && pendingId != null) {
+    if (pendingId != null) {
       unawaited(_syncOrder(pendingId, automatic: true));
     }
   }
 
   void _onPaymentCallback(Uri uri) {
     if (!_sessionValid) return;
+    final rawGroupId = uri.queryParameters['groupId'];
+    final parsedGroupId = rawGroupId == null ? null : int.tryParse(rawGroupId);
+    if (parsedGroupId != null &&
+        parsedGroupId > 0 &&
+        (_awaitingGroupId == null || _awaitingGroupId == parsedGroupId)) {
+      unawaited(_syncPaymentGroup(parsedGroupId, automatic: true));
+      return;
+    }
     final rawId = uri.queryParameters['orderId'];
     final parsedId = rawId == null ? _awaitingOrderId : int.tryParse(rawId);
     if (parsedId != null && _statuses.containsKey(parsedId)) {
       unawaited(_syncOrder(parsedId, automatic: true));
+      return;
+    }
+    final pendingGroupId = _awaitingGroupId;
+    if (rawGroupId == null && rawId == null && pendingGroupId != null) {
+      unawaited(_syncPaymentGroup(pendingGroupId, automatic: true));
     }
   }
 
@@ -713,8 +772,136 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen>
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
+  Future<void> _payBatchOnline() async {
+    if (!_sessionValid || _busy) return;
+    if (widget.demo) {
+      _showSnack('离线演示不支持在线支付');
+      return;
+    }
+    final repo = widget.repository;
+    final channel = _selectedChannel;
+    final launcher = widget.oauth;
+    final pending = _pendingCashReceipts;
+    if (repo == null || channel == null || pending.length < 2) return;
+    if (launcher == null) {
+      _showSnack('当前平台暂不支持打开系统浏览器完成在线支付');
+      return;
+    }
+    final orderIds = pending.map((row) => row.id).toList(growable: false);
+    setState(() => _busyBatch = true);
+    try {
+      String? returnTarget;
+      try {
+        returnTarget = (await launcher.paymentReturnUri()).toString();
+      } catch (_) {
+        returnTarget = null;
+      }
+      if (!mounted || !_sessionValid) return;
+      final initiation = await repo.payOrdersBatch(
+        orderIds,
+        channel: channel,
+        returnTarget: returnTarget,
+      );
+      if (!mounted || !_sessionValid) return;
+      final trackedIds = initiation.orderIds.isNotEmpty
+          ? initiation.orderIds.toSet()
+          : orderIds.toSet();
+      setState(() {
+        for (final order in initiation.orders) {
+          if (_statuses.containsKey(order.id)) {
+            _statuses[order.id] = order.status;
+          }
+        }
+      });
+      final hasRemainingPending = trackedIds.any(
+        (id) => _statuses[id] == OrderStatus.pendingPayment,
+      );
+      if (!hasRemainingPending) {
+        setState(() {
+          _awaitingGroupId = null;
+          _awaitingGroupOrderIds = const {};
+        });
+        unawaited(_refreshProfile());
+        _showSnack('订单支付状态已更新');
+        return;
+      }
+      final launchUri = OAuthLauncher.parseValidHttpsLaunchUrl(
+        initiation.launchUrl,
+      );
+      if (launchUri == null) {
+        _showSnack('在线支付链接无效，请稍后重试');
+        return;
+      }
+      await launcher.openBrowser(launchUri);
+      if (!mounted || !_sessionValid) return;
+      setState(() {
+        _awaitingGroupId = initiation.groupId;
+        _awaitingGroupOrderIds = trackedIds;
+        _awaitingOrderId = null;
+      });
+      _showSnack('已在系统浏览器中打开${channel.label}合并支付，完成支付后返回应用将自动同步');
+    } catch (e) {
+      _showSnack('$e');
+    } finally {
+      if (mounted) {
+        setState(() => _busyBatch = false);
+      }
+    }
+  }
+
+  Future<void> _syncPaymentGroup(int groupId, {bool automatic = false}) async {
+    final repo = widget.repository;
+    if (repo == null || !_sessionValid || _busy) return;
+    if (automatic &&
+        _awaitingGroupOrderIds.isNotEmpty &&
+        !_hasPendingAwaitingGroupOrders) {
+      return;
+    }
+    if (widget.demo) {
+      if (!automatic) _showSnack('离线演示不支持同步支付状态');
+      return;
+    }
+    setState(() => _busyBatch = true);
+    try {
+      final synced = await repo.syncPaymentGroup(groupId);
+      if (!mounted || !_sessionValid) return;
+      var updatedCount = 0;
+      setState(() {
+        for (final order in synced.orders) {
+          if (_statuses.containsKey(order.id)) {
+            _statuses[order.id] = order.status;
+            updatedCount++;
+          }
+        }
+        if (synced.status.isTerminal && _awaitingGroupId == groupId) {
+          _awaitingGroupId = null;
+          _awaitingGroupOrderIds = const {};
+        }
+      });
+      if (synced.status.isPaid) {
+        unawaited(_refreshProfile());
+        _showSnack(
+          updatedCount > 0 ? '合并支付成功，$updatedCount 笔订单状态已更新' : '合并支付成功，订单状态已更新',
+        );
+      } else if (synced.status == PaymentGroupStatus.cancelled) {
+        _showSnack('该合并支付单已失效，请重新发起支付');
+      } else if (synced.status == PaymentGroupStatus.unapplied) {
+        unawaited(_refreshProfile());
+        _showSnack('合并支付状态异常，款项将进入退款处理，请查看订单详情');
+      } else if (!automatic) {
+        _showSnack('暂未查询到支付完成记录，请稍后再试');
+      }
+    } catch (e) {
+      if (!automatic) _showSnack('同步支付状态失败：$e');
+    } finally {
+      if (mounted) {
+        setState(() => _busyBatch = false);
+      }
+    }
+  }
+
   Future<void> _payOnline(CheckoutReceipt receipt) async {
-    if (!_sessionValid || _busyOrderId != null) return;
+    if (!_sessionValid || _busy) return;
     if (widget.demo) {
       _showSnack('离线演示不支持在线支付');
       return;
@@ -771,7 +958,7 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen>
 
   Future<void> _syncOrder(int orderId, {bool automatic = false}) async {
     final repo = widget.repository;
-    if (repo == null || !_sessionValid || _busyOrderId != null) return;
+    if (repo == null || !_sessionValid || _busy) return;
     if (_statuses[orderId] != OrderStatus.pendingPayment) return;
     if (widget.demo) {
       if (!automatic) _showSnack('离线演示不支持同步支付状态');
@@ -831,18 +1018,26 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen>
           if (!_sessionValid) {
             return const StatePanel(message: '登录状态已改变，请返回');
           }
-          final hasPendingCash = widget.receipts.any(
-            (row) =>
-                row.cashPayable &&
-                _statuses[row.id] == OrderStatus.pendingPayment,
-          );
+          final pendingCashReceipts = _pendingCashReceipts;
+          final hasPendingCash = pendingCashReceipts.isNotEmpty;
+          final canPayBatch =
+              widget.repository != null && pendingCashReceipts.length > 1;
+          final combinedCashTotal = canPayBatch
+              ? _sumMoneyAmounts(pendingCashReceipts.map((r) => r.totalAmount))
+              : '';
+          final showBatchSync =
+              widget.repository != null &&
+              _awaitingGroupId != null &&
+              _hasPendingAwaitingGroupOrders;
+          final showOnlinePaymentCard =
+              (hasPendingCash && _channels.isNotEmpty) || showBatchSync;
           return Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 760),
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
-                  if (hasPendingCash && _channels.isNotEmpty) ...[
+                  if (showOnlinePaymentCard) ...[
                     Card(
                       shape: AppTheme.cardShapeOf(scheme, radius: 16),
                       child: Padding(
@@ -850,29 +1045,80 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              '选择在线支付渠道',
-                              style: theme.textTheme.titleSmall?.copyWith(
-                                fontWeight: FontWeight.w700,
+                            if (_channels.isNotEmpty) ...[
+                              Text(
+                                '选择在线支付渠道',
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 8),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                for (final channel in _channels)
-                                  ChoiceChip(
-                                    label: Text(channel.label),
-                                    selected: _selectedChannel == channel,
-                                    onSelected: _busyOrderId != null
-                                        ? null
-                                        : (_) => setState(
-                                            () => _selectedChannel = channel,
-                                          ),
-                                  ),
-                              ],
-                            ),
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  for (final channel in _channels)
+                                    ChoiceChip(
+                                      label: Text(channel.label),
+                                      selected: _selectedChannel == channel,
+                                      onSelected: _busy
+                                          ? null
+                                          : (_) => setState(
+                                              () => _selectedChannel = channel,
+                                            ),
+                                    ),
+                                ],
+                              ),
+                            ],
+                            if (canPayBatch) ...[
+                              if (_channels.isNotEmpty)
+                                const SizedBox(height: 12),
+                              Text(
+                                '共 ${pendingCashReceipts.length} 笔待支付现金订单，合计 ¥$combinedCashTotal',
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  if (_selectedChannel != null)
+                                    FilledButton.icon(
+                                      onPressed: _busy ? null : _payBatchOnline,
+                                      icon: const Icon(
+                                        Icons.open_in_browser_outlined,
+                                        size: 16,
+                                      ),
+                                      label: Text(
+                                        '合并在线支付（¥$combinedCashTotal）',
+                                      ),
+                                    ),
+                                  if (showBatchSync)
+                                    OutlinedButton.icon(
+                                      onPressed: _busy
+                                          ? null
+                                          : () => _syncPaymentGroup(
+                                              _awaitingGroupId!,
+                                            ),
+                                      icon: const Icon(Icons.sync, size: 16),
+                                      label: const Text('我已完成支付 / 刷新状态'),
+                                    ),
+                                ],
+                              ),
+                            ] else if (showBatchSync) ...[
+                              if (_channels.isNotEmpty)
+                                const SizedBox(height: 12),
+                              OutlinedButton.icon(
+                                onPressed: _busy
+                                    ? null
+                                    : () =>
+                                          _syncPaymentGroup(_awaitingGroupId!),
+                                icon: const Icon(Icons.sync, size: 16),
+                                label: const Text('我已完成支付 / 刷新状态'),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -884,12 +1130,12 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen>
                       builder: (context) {
                         final status = _statuses[row.id] ?? row.status;
                         final canPayOnline =
+                            !canPayBatch &&
                             widget.repository != null &&
                             row.cashPayable &&
                             status == OrderStatus.pendingPayment &&
                             (_channels.isNotEmpty ||
                                 _awaitingOrderId == row.id);
-                        final busy = _busyOrderId != null;
                         return Card(
                           shape: AppTheme.cardShapeOf(scheme, radius: 16),
                           child: InkWell(
@@ -936,7 +1182,7 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen>
                                       children: [
                                         if (_selectedChannel != null)
                                           FilledButton.icon(
-                                            onPressed: busy
+                                            onPressed: _busy
                                                 ? null
                                                 : () => _payOnline(row),
                                             icon: const Icon(
@@ -948,7 +1194,7 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen>
                                             ),
                                           ),
                                         OutlinedButton.icon(
-                                          onPressed: busy
+                                          onPressed: _busy
                                               ? null
                                               : () => _syncOrder(row.id),
                                           icon: const Icon(

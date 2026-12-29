@@ -93,6 +93,15 @@ WalletRechargeStatus decodeWalletRechargeStatus(String raw) =>
       _ => WalletRechargeStatus.unknown,
     };
 
+PaymentGroupStatus decodePaymentGroupStatus(String raw) =>
+    switch (raw.trim().toUpperCase()) {
+      'CREATED' => PaymentGroupStatus.created,
+      'PAID' => PaymentGroupStatus.paid,
+      'CANCELLED' => PaymentGroupStatus.cancelled,
+      'UNAPPLIED' => PaymentGroupStatus.unapplied,
+      _ => PaymentGroupStatus.unknown,
+    };
+
 extension NextCommunitySort on CommunitySort {
   String get wireValue => switch (this) {
     CommunitySort.latestReply => 'latest-reply',
