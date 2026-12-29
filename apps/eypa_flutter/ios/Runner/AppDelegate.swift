@@ -130,10 +130,11 @@ import ImageIO
 
   private func captureOAuthCallback(_ url: URL) -> Bool {
     let raw = url.absoluteString
+    let isOAuth = url.host == "oauth" && url.path == "/callback"
+    let isPayment = url.host == "payment" && url.path == "/return"
     guard raw.utf16.count <= 4096,
       url.scheme == oauthScheme,
-      url.host == "oauth",
-      url.path == "/callback",
+      isOAuth || isPayment,
       url.user == nil,
       url.password == nil,
       url.fragment == nil else {

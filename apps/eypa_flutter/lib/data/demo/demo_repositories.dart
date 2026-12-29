@@ -1,4 +1,5 @@
 import 'package:eypa/core/network/api_client.dart';
+import 'package:eypa/domain/models/collection_folder.dart';
 import 'package:eypa/domain/models/resource.dart';
 import 'package:eypa/domain/models/content_section.dart';
 import 'package:eypa/domain/models/community_post.dart';
@@ -44,6 +45,85 @@ class DemoAccountRepository implements AccountRepository {
 }
 
 class DemoResourceRepository implements ResourceRepository {
+  DemoResourceRepository({bool seedDemoCollections = false}) {
+    _resetCollections(seeded: seedDemoCollections);
+  }
+
+  late List<CollectionFolder> _folders;
+  late Map<int, Set<int>> _folderItems;
+  int _nextFolderId = 100;
+
+  void _resetCollections({required bool seeded}) {
+    if (seeded) {
+      _folders = [
+        const CollectionFolder(
+          id: 1,
+          name: '默认收藏夹',
+          description: '常用默认收藏',
+          visibility: CollectionVisibility.publicCollection,
+          isDefault: true,
+          itemCount: 2,
+          createdAt: '2026-06-01 10:00',
+          updatedAt: '2026-06-01 10:00',
+        ),
+        const CollectionFolder(
+          id: 2,
+          name: '精选动画与音乐',
+          description: '公开分享给同好的精选作品',
+          visibility: CollectionVisibility.publicCollection,
+          isDefault: false,
+          itemCount: 2,
+          createdAt: '2026-06-02 12:00',
+          updatedAt: '2026-06-02 12:00',
+        ),
+        const CollectionFolder(
+          id: 3,
+          name: '私人参考图集',
+          description: '仅自己可见的构图参考',
+          visibility: CollectionVisibility.privateCollection,
+          isDefault: false,
+          itemCount: 2,
+          createdAt: '2026-06-03 18:30',
+          updatedAt: '2026-06-03 18:30',
+        ),
+      ];
+      _folderItems = {
+        1: {1, 2},
+        2: {1, 3},
+        3: {4, 5},
+      };
+      _nextFolderId = 4;
+    } else {
+      _folders = [
+        const CollectionFolder(
+          id: 1,
+          name: '默认收藏夹',
+          visibility: CollectionVisibility.publicCollection,
+          isDefault: true,
+          itemCount: 0,
+        ),
+      ];
+      _folderItems = {1: <int>{}};
+      _nextFolderId = 2;
+    }
+  }
+
+  List<CollectionFolder> _snapshotFolders({bool publicOnly = false}) =>
+      List.unmodifiable(
+        _folders
+            .where((folder) => !publicOnly || folder.isPublic)
+            .map(
+              (folder) => folder.copyWith(
+                itemCount: _folderItems[folder.id]?.length ?? 0,
+              ),
+            ),
+      );
+
+  bool _isCollected(int articleId) =>
+      _folderItems.values.any((items) => items.contains(articleId));
+
+  Resource _withFavoriteState(Resource item) =>
+      item.copyWith(isFavorited: _isCollected(item.id));
   static final resources = <Resource>[
     Resource(
       id: 1,
@@ -239,7 +319,7 @@ class DemoResourceRepository implements ResourceRepository {
 
   @override
   Future<Resource> detail(int id) async =>
-      resources.firstWhere((v) => v.id == id);
+      _withFavoriteState(resources.firstWhere((v) => v.id == id));
   @override
   Future<List<Resource>> related(Resource resource) async => List.unmodifiable(
     resources
@@ -253,14 +333,197 @@ class DemoResourceRepository implements ResourceRepository {
       ContentSection(kind.index, kind.label),
   ];
   @override
-  Future<PageSlice<Resource>> favorites(int page) async => PageSlice([], false);
+  Future<PageSlice<Resource>> favorites(int page, {int? collectionId}) async {
+    if (page > 1) return PageSlice(const [], false);
+    final ids = <int>{};
+    if (collectionId != null) {
+      ids.addAll(_folderItems[collectionId] ?? const <int>{});
+    } else {
+      for (final folder in _folders) {
+        ids.addAll(_folderItems[folder.id] ?? const <int>{});
+      }
+    }
+    return PageSlice(
+      resources.where((v) => ids.contains(v.id)).map(_withFavoriteState),
+      false,
+    );
+  }
+
+  @override
+  Future<PageSlice<Resource>> userFavorites(
+    int userId,
+    int page, {
+    int? collectionId,
+  }) async {
+    if (page > 1) return PageSlice(const [], false);
+    final visibleFolders = _folders.where((folder) => folder.isPublic);
+    final ids = <int>{};
+    if (collectionId != null) {
+      final target = visibleFolders.where((f) => f.id == collectionId);
+      if (target.isNotEmpty) {
+        ids.addAll(_folderItems[collectionId] ?? const <int>{});
+      }
+    } else {
+      for (final folder in visibleFolders) {
+        ids.addAll(_folderItems[folder.id] ?? const <int>{});
+      }
+    }
+    return PageSlice(
+      resources.where((v) => ids.contains(v.id)).map(_withFavoriteState),
+      false,
+    );
+  }
+
+  @override
+  Future<List<CollectionFolder>> collectionFolders() async =>
+      _snapshotFolders();
+
+  @override
+  Future<List<CollectionFolder>> userCollectionFolders(int userId) async =>
+      _snapshotFolders(publicOnly: true);
+
+  @override
+  Future<CollectionFolder> createCollectionFolder({
+    required String name,
+    String? description,
+    CollectionVisibility visibility = CollectionVisibility.publicCollection,
+  }) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) {
+      throw const ApiException('收藏夹名称不能为空');
+    }
+    final duplicate = _folders.any(
+      (folder) => folder.name.toLowerCase() == trimmed.toLowerCase(),
+    );
+    if (duplicate) {
+      throw const ApiException('已存在同名收藏夹');
+    }
+    final trimmedDesc = description?.trim();
+    final created = CollectionFolder(
+      id: _nextFolderId++,
+      name: trimmed,
+      description: trimmedDesc == null || trimmedDesc.isEmpty
+          ? null
+          : trimmedDesc,
+      visibility: visibility,
+      isDefault: false,
+      itemCount: 0,
+      createdAt: '刚刚',
+      updatedAt: '刚刚',
+    );
+    _folders.add(created);
+    _folderItems[created.id] = <int>{};
+    return created;
+  }
+
+  @override
+  Future<CollectionFolder> updateCollectionFolder(
+    int collectionId, {
+    String? name,
+    String? description,
+    CollectionVisibility? visibility,
+  }) async {
+    final index = _folders.indexWhere((folder) => folder.id == collectionId);
+    if (index < 0) {
+      throw const ApiException('收藏夹不存在');
+    }
+    final current = _folders[index];
+    final nextName = name?.trim();
+    if (nextName != null) {
+      if (nextName.isEmpty) {
+        throw const ApiException('收藏夹名称不能为空');
+      }
+      final duplicate = _folders.any(
+        (folder) =>
+            folder.id != collectionId &&
+            folder.name.toLowerCase() == nextName.toLowerCase(),
+      );
+      if (duplicate) {
+        throw const ApiException('已存在同名收藏夹');
+      }
+    }
+    final trimmedDesc = description?.trim();
+    final updated = current.copyWith(
+      name: nextName,
+      description: trimmedDesc != null && trimmedDesc.isNotEmpty
+          ? trimmedDesc
+          : null,
+      clearDescription: trimmedDesc != null && trimmedDesc.isEmpty,
+      visibility: visibility,
+      itemCount: _folderItems[collectionId]?.length ?? 0,
+      updatedAt: '刚刚',
+    );
+    _folders[index] = updated;
+    return updated;
+  }
+
+  @override
+  Future<bool> deleteCollectionFolder(int collectionId) async {
+    final index = _folders.indexWhere((folder) => folder.id == collectionId);
+    if (index < 0) {
+      throw const ApiException('收藏夹不存在');
+    }
+    if (_folders[index].isDefault) {
+      throw const ApiException('默认收藏夹不可删除');
+    }
+    _folders.removeAt(index);
+    _folderItems.remove(collectionId);
+    return true;
+  }
+
+  @override
+  Future<bool> addArticleToCollection(int collectionId, int articleId) async {
+    final items = _folderItems[collectionId];
+    if (items == null) {
+      throw const ApiException('收藏夹不存在');
+    }
+    items.add(articleId);
+    return true;
+  }
+
+  @override
+  Future<bool> removeArticleFromCollection(
+    int collectionId,
+    int articleId,
+  ) async {
+    final items = _folderItems[collectionId];
+    if (items == null) {
+      throw const ApiException('收藏夹不存在');
+    }
+    items.remove(articleId);
+    return true;
+  }
+
+  @override
+  Future<ArticleCollectionMembership> articleCollectionMembership(
+    int articleId,
+  ) async {
+    final ids = <int>[
+      for (final folder in _folders)
+        if (_folderItems[folder.id]?.contains(articleId) ?? false) folder.id,
+    ];
+    return ArticleCollectionMembership(
+      collected: ids.isNotEmpty,
+      collectionIds: List.unmodifiable(ids),
+    );
+  }
+
   @override
   Future<CollectionVisibility> defaultCollectionVisibility() async =>
-      CollectionVisibility.publicCollection;
+      _folders.firstWhere((folder) => folder.isDefault).visibility;
+
   @override
   Future<CollectionVisibility> setDefaultCollectionVisibility(
     CollectionVisibility visibility,
-  ) async => _offline();
+  ) async {
+    final def = _folders.firstWhere((folder) => folder.isDefault);
+    final updated = await updateCollectionFolder(
+      def.id,
+      visibility: visibility,
+    );
+    return updated.visibility;
+  }
+
   @override
   Future<PageSlice<Resource>> authorPosts(int authorId, int page) async =>
       PageSlice(
@@ -946,6 +1209,30 @@ class DemoCommerceRepository implements CommerceRepository {
     int orderId, {
     required bool usePoints,
   }) async => _offline();
+
+  @override
+  Future<List<OnlinePaymentChannel>> paymentChannels() async => const [];
+
+  @override
+  Future<CashOrderPayment> payOrderOnline(
+    int orderId, {
+    required OnlinePaymentChannel channel,
+    String? returnTarget,
+  }) async => _offline();
+
+  @override
+  Future<ShopOrder> syncOrderPayment(int orderId) async => _offline();
+
+  @override
+  Future<WalletRechargeInitiation> initiateWalletRecharge({
+    required String amount,
+    required OnlinePaymentChannel channel,
+    String? returnTarget,
+  }) async => _offline();
+
+  @override
+  Future<WalletRechargeResult> syncWalletRecharge(String payNo) async =>
+      _offline();
 
   @override
   Future<ShopOrder> cancelOrder(int orderId) async => _offline();

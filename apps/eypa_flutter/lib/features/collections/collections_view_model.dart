@@ -1,9 +1,9 @@
 import 'dart:async';
 import '../../core/auth/session_view_model.dart';
 import '../../core/paging/paged_list_view_model.dart';
+import '../../domain/models/collection_folder.dart';
 import '../../domain/models/commerce.dart';
 import '../../domain/models/community_post.dart';
-import '../../domain/models/content_section.dart';
 import '../../domain/models/page_slice.dart';
 import '../../domain/models/resource.dart';
 import '../../domain/repositories/commerce_repository.dart';
@@ -16,11 +16,10 @@ class CollectionsViewModel extends SessionViewModel {
     super.session, {
     this.community,
     this.commerce,
-  }) : resources = PagedListViewModel(
-         resourceRepository.favorites,
-         (item) => item.id,
-       ),
-       topics = PagedListViewModel(
+    this.ownerId,
+    this.ownerName,
+    this.demo = false,
+  }) : topics = PagedListViewModel(
          (page) => community == null
              ? Future.value(PageSlice<CommunityPost>(const [], false))
              : community.favoriteTopics(page),
@@ -32,24 +31,235 @@ class CollectionsViewModel extends SessionViewModel {
              : commerce.favoriteProducts(page),
          (item) => item.id,
        ) {
-    if (isLoggedIn) {
-      unawaited(loadVisibility());
+    resources = PagedListViewModel(_loadFavoritesPage, (item) => item.id);
+    if (canViewCollections) {
+      unawaited(loadFolders());
     }
   }
 
   final ResourceRepository resourceRepository;
   final CommunityRepository? community;
   final CommerceRepository? commerce;
-  final PagedListViewModel<Resource> resources;
+  final int? ownerId;
+  final String? ownerName;
+  final bool demo;
+  late final PagedListViewModel<Resource> resources;
   final PagedListViewModel<CommunityPost> topics;
   final PagedListViewModel<StorefrontProduct> products;
 
-  CollectionVisibility visibility = CollectionVisibility.publicCollection;
+  List<CollectionFolder> folders = const [];
+  int? selectedFolderId;
+  bool foldersLoading = false;
+  bool mutatingFolder = false;
   bool togglingVisibility = false;
+  String? foldersError;
   String? actionError;
 
-  bool get hasTopicsTab => community != null;
-  bool get hasProductsTab => commerce != null;
+  CollectionVisibility _fallbackVisibility =
+      CollectionVisibility.publicCollection;
+
+  bool get isPublicProfileView => ownerId != null;
+  bool get isOwner => ownerId == null
+      ? (isLoggedIn || demo)
+      : (isLoggedIn && session.profile?.id == ownerId);
+  bool get canViewCollections => isPublicProfileView || isLoggedIn || demo;
+  bool get canManageFolders => isOwner;
+
+  bool get hasTopicsTab => !isPublicProfileView && community != null;
+  bool get hasProductsTab => !isPublicProfileView && commerce != null;
+
+  CollectionFolder? get selectedFolder {
+    final targetId = selectedFolderId;
+    if (targetId == null) return null;
+    for (final folder in folders) {
+      if (folder.id == targetId) return folder;
+    }
+    return null;
+  }
+
+  CollectionVisibility get visibility {
+    for (final folder in folders) {
+      if (folder.isDefault) return folder.visibility;
+    }
+    return _fallbackVisibility;
+  }
+
+  Future<PageSlice<Resource>> _loadFavoritesPage(int page) {
+    final targetOwner = ownerId;
+    if (targetOwner != null) {
+      return resourceRepository.userFavorites(
+        targetOwner,
+        page,
+        collectionId: selectedFolderId,
+      );
+    }
+    return resourceRepository.favorites(page, collectionId: selectedFolderId);
+  }
+
+  Future<void> loadFolders() async {
+    if (disposed || !canViewCollections) return;
+    final request = revision;
+    foldersLoading = true;
+    foldersError = null;
+    notifyListeners();
+    try {
+      final targetOwner = ownerId;
+      final loaded = targetOwner != null
+          ? await resourceRepository.userCollectionFolders(targetOwner)
+          : await resourceRepository.collectionFolders();
+      if (disposed || request != revision) return;
+      folders = List.unmodifiable(loaded);
+      if (selectedFolderId != null &&
+          !folders.any((folder) => folder.id == selectedFolderId)) {
+        selectedFolderId = null;
+      }
+      for (final folder in folders) {
+        if (folder.isDefault) {
+          _fallbackVisibility = folder.visibility;
+          break;
+        }
+      }
+    } catch (exception) {
+      if (!disposed && request == revision) {
+        foldersError = exception.toString();
+      }
+    } finally {
+      if (!disposed && request == revision) {
+        foldersLoading = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> refreshAll() async {
+    if (disposed || !canViewCollections) return;
+    await Future.wait([loadFolders(), resources.refresh()]);
+  }
+
+  Future<void> selectFolder(int? folderId) async {
+    if (disposed || selectedFolderId == folderId) return;
+    selectedFolderId = folderId;
+    actionError = null;
+    notifyListeners();
+    await resources.refresh(discard: true);
+  }
+
+  Future<CollectionFolder?> createFolder({
+    required String name,
+    String? description,
+    CollectionVisibility visibility = CollectionVisibility.publicCollection,
+  }) async {
+    if (disposed || mutatingFolder || !canManageFolders) return null;
+    final request = revision;
+    mutatingFolder = true;
+    actionError = null;
+    notifyListeners();
+    try {
+      final created = await resourceRepository.createCollectionFolder(
+        name: name,
+        description: description,
+        visibility: visibility,
+      );
+      if (disposed || request != revision) return null;
+      folders = List.unmodifiable([...folders, created]);
+      return created;
+    } catch (exception) {
+      if (!disposed && request == revision) {
+        actionError = exception.toString();
+      }
+      return null;
+    } finally {
+      if (!disposed && request == revision) {
+        mutatingFolder = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<CollectionFolder?> updateFolder(
+    int collectionId, {
+    String? name,
+    String? description,
+    CollectionVisibility? visibility,
+  }) async {
+    if (disposed || mutatingFolder || !canManageFolders) return null;
+    final request = revision;
+    mutatingFolder = true;
+    actionError = null;
+    notifyListeners();
+    try {
+      final updated = await resourceRepository.updateCollectionFolder(
+        collectionId,
+        name: name,
+        description: description,
+        visibility: visibility,
+      );
+      if (disposed || request != revision) return null;
+      folders = List.unmodifiable([
+        for (final folder in folders)
+          if (folder.id == collectionId) updated else folder,
+      ]);
+      if (updated.isDefault) {
+        _fallbackVisibility = updated.visibility;
+      }
+      return updated;
+    } catch (exception) {
+      if (!disposed && request == revision) {
+        actionError = exception.toString();
+      }
+      return null;
+    } finally {
+      if (!disposed && request == revision) {
+        mutatingFolder = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<bool> toggleFolderVisibility(CollectionFolder folder) async {
+    final target = folder.isPublic
+        ? CollectionVisibility.privateCollection
+        : CollectionVisibility.publicCollection;
+    final updated = await updateFolder(folder.id, visibility: target);
+    return updated != null;
+  }
+
+  Future<bool> deleteFolder(CollectionFolder folder) async {
+    if (disposed || mutatingFolder || !canManageFolders) return false;
+    if (folder.isDefault) {
+      actionError = '默认收藏夹不可删除';
+      notifyListeners();
+      return false;
+    }
+    final request = revision;
+    mutatingFolder = true;
+    actionError = null;
+    notifyListeners();
+    try {
+      final ok = await resourceRepository.deleteCollectionFolder(folder.id);
+      if (disposed || request != revision) return false;
+      if (ok) {
+        folders = List.unmodifiable(
+          folders.where((item) => item.id != folder.id),
+        );
+        if (selectedFolderId == folder.id) {
+          selectedFolderId = null;
+        }
+        unawaited(resources.refresh(discard: true));
+      }
+      return ok;
+    } catch (exception) {
+      if (!disposed && request == revision) {
+        actionError = exception.toString();
+      }
+      return false;
+    } finally {
+      if (!disposed && request == revision) {
+        mutatingFolder = false;
+        notifyListeners();
+      }
+    }
+  }
 
   Future<void> loadVisibility() async {
     if (disposed || !isLoggedIn) return;
@@ -57,7 +267,7 @@ class CollectionsViewModel extends SessionViewModel {
     try {
       final loaded = await resourceRepository.defaultCollectionVisibility();
       if (disposed || request != revision) return;
-      visibility = loaded;
+      _fallbackVisibility = loaded;
       notifyListeners();
     } catch (_) {}
   }
@@ -76,7 +286,14 @@ class CollectionsViewModel extends SessionViewModel {
         target,
       );
       if (disposed || request != revision) return false;
-      visibility = updated;
+      _fallbackVisibility = updated;
+      folders = List.unmodifiable([
+        for (final folder in folders)
+          if (folder.isDefault)
+            folder.copyWith(visibility: updated)
+          else
+            folder,
+      ]);
       return true;
     } catch (exception) {
       if (!disposed && request == revision) {
@@ -96,12 +313,17 @@ class CollectionsViewModel extends SessionViewModel {
     resources.reset();
     topics.reset();
     products.reset();
+    folders = const [];
+    selectedFolderId = null;
+    foldersLoading = false;
+    mutatingFolder = false;
     togglingVisibility = false;
+    foldersError = null;
     actionError = null;
-    visibility = CollectionVisibility.publicCollection;
-    if (isLoggedIn) {
+    _fallbackVisibility = CollectionVisibility.publicCollection;
+    if (canViewCollections) {
       resources.loadNext();
-      unawaited(loadVisibility());
+      unawaited(loadFolders());
     }
   }
 

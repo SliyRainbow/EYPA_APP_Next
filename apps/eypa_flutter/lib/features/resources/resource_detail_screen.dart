@@ -24,6 +24,7 @@ import '../playback/danmaku_control_pill.dart';
 import '../playback/danmaku_overlay.dart';
 import '../playback/episode_picker.dart';
 import '../playback/player_panel.dart';
+import 'collection_picker_sheet.dart';
 import 'game_info_section.dart';
 import 'music_player_panel.dart';
 import 'related_resource_list.dart';
@@ -52,6 +53,7 @@ class ResourceDetailScreen extends StatefulWidget {
     this.onOpenChapter,
     this.backgroundMusic,
     this.mediaSession = const NoopMediaSessionService(),
+    this.demo = false,
   });
 
   final ResourceDetailViewModel model;
@@ -67,6 +69,7 @@ class ResourceDetailScreen extends StatefulWidget {
   final ValueChanged<DownloadRequest> onDownload;
   final ValueChanged<Resource> onOpenResource;
   final void Function(int chapterId, {bool resume})? onOpenChapter;
+  final bool demo;
 
   @override
   State<ResourceDetailScreen> createState() => _ResourceDetailScreenState();
@@ -325,15 +328,24 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
   }
 
   Future<void> _react(bool favorite) async {
+    if (favorite) {
+      if (!widget.model.isLoggedIn && !widget.demo) {
+        widget.onLogin();
+        return;
+      }
+      await showCollectionPickerSheet(
+        context,
+        repository: widget.model.repository,
+        articleId: widget.model.resource.id,
+        onMembershipChanged: widget.model.applyCollectionMembership,
+      );
+      return;
+    }
     if (!widget.model.isLoggedIn) {
       widget.onLogin();
       return;
     }
-    if (favorite) {
-      await widget.model.toggleFavorite();
-    } else {
-      await widget.model.toggleLike();
-    }
+    await widget.model.toggleLike();
     _showActionError();
   }
 
@@ -529,8 +541,9 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
             child: ResourceActionButton(
               vertical: true,
               icon: model.favorited ? Icons.star : Icons.star_outline,
-              label: model.favorited ? '取消收藏' : '收藏',
+              label: model.favorited ? '已收藏' : '收藏',
               selected: model.favorited,
+              count: resource.favorites,
               onPressed: !model.canReact ? null : () => _react(true),
             ),
           ),
@@ -1308,6 +1321,7 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
                   liked: resource.isLiked,
                   favorited: model.favorited,
                   likes: resource.likes,
+                  favorites: resource.favorites,
                   comments: resource.comments,
                 ),
         ),
