@@ -12,6 +12,7 @@ import '../../platform/playback/playback_adapter.dart';
 import '../resources/resource_body.dart';
 import 'product_detail_sections.dart';
 import 'product_detail_view_model.dart';
+import 'shopfront_screen.dart';
 
 class ProductDetailScreen extends StatefulWidget {
   const ProductDetailScreen({
@@ -26,6 +27,7 @@ class ProductDetailScreen extends StatefulWidget {
     this.createPlayer,
     this.onGallery,
     this.onContactSeller,
+    this.onOpenShop,
     this.demo = false,
   });
 
@@ -39,6 +41,12 @@ class ProductDetailScreen extends StatefulWidget {
   final PlaybackAdapter Function()? createPlayer;
   final void Function(List<String> sources, int initialIndex)? onGallery;
   final void Function(int userId, String name, String avatar)? onContactSeller;
+  final void Function(
+    int merchantId, {
+    StorefrontShop? shop,
+    ShopOffers? offers,
+  })?
+  onOpenShop;
   final bool demo;
 
   @override
@@ -186,6 +194,60 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
       return;
     }
     widget.onBuyNow(sku, qty);
+  }
+
+  void _openShop() {
+    final merchantId = model.product.merchantId;
+    if (merchantId <= 0) return;
+    final initialShop =
+        model.shop ??
+        StorefrontShop(
+          id: merchantId,
+          displayName: model.product.merchantName,
+          avatarUrl: model.product.merchantAvatarUrl,
+        );
+    final callback = widget.onOpenShop;
+    if (callback != null) {
+      callback(merchantId, shop: initialShop, offers: model.offers);
+      return;
+    }
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (routeContext) => ShopfrontScreen(
+            model: ShopfrontViewModel(
+              widget.repository,
+              merchantId: merchantId,
+              session: widget.session,
+              initialShop: initialShop,
+              initialOffers: model.offers,
+              demo: widget.demo,
+            ),
+            images: widget.images,
+            onLogin: widget.onLogin,
+            onContactSeller: widget.onContactSeller,
+            onOpenProduct: (product) => Navigator.of(routeContext).push<void>(
+              MaterialPageRoute(
+                builder: (_) => ProductDetailScreen(
+                  repository: widget.repository,
+                  summary: product,
+                  session: widget.session,
+                  images: widget.images,
+                  createPlayer: widget.createPlayer,
+                  onLogin: widget.onLogin,
+                  onOpenCart: widget.onOpenCart,
+                  onBuyNow: widget.onBuyNow,
+                  onGallery: widget.onGallery,
+                  onContactSeller: widget.onContactSeller,
+                  onOpenShop: widget.onOpenShop,
+                  demo: widget.demo,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _contactSeller() async {
@@ -770,6 +832,9 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                       currentPriceLabel: _skuPriceText(sku),
                       originalPriceLabel: origText,
                       savedLabel: savedText,
+                      onOpenShop: model.product.merchantId > 0
+                          ? _openShop
+                          : null,
                     ),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
@@ -1296,51 +1361,102 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     final shopSubtitle = model.shop != null && model.shop!.summary.isNotEmpty
         ? model.shop!.summary
         : '官方认证周边店铺';
+    final canOpenShop = model.product.merchantId > 0;
+    final canContact =
+        widget.onContactSeller != null && model.product.merchantId > 0;
 
     return _card(
       scheme,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-        child: Row(
+        padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            UserAvatar(source: shopAvatar, images: widget.images, size: 42),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    shopName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
+            InkWell(
+              key: const ValueKey('merchant-card-header'),
+              borderRadius: BorderRadius.circular(10),
+              onTap: canOpenShop ? _openShop : null,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Row(
+                  children: [
+                    UserAvatar(
+                      source: shopAvatar,
+                      images: widget.images,
+                      size: 42,
                     ),
-                  ),
-                  const SizedBox(height: 2.5),
-                  Text(
-                    shopSubtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: scheme.onSurfaceVariant,
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            shopName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 2.5),
+                          Text(
+                            shopSubtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
+                    if (canOpenShop) ...[
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 20,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ],
+                  ],
+                ),
               ),
             ),
-            if (widget.onContactSeller != null &&
-                model.product.merchantId > 0) ...[
-              const SizedBox(width: 10),
-              FilledButton.tonalIcon(
-                style: FilledButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                ),
-                onPressed: model.contacting ? null : _contactSeller,
-                icon: const Icon(Icons.chat_bubble_outline_rounded, size: 15),
-                label: const Text('联系店主'),
+            if (canContact || canOpenShop) ...[
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  if (canContact)
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        onPressed: model.contacting ? null : _contactSeller,
+                        icon: const Icon(
+                          Icons.chat_bubble_outline_rounded,
+                          size: 15,
+                        ),
+                        label: const Text('联系店主'),
+                      ),
+                    ),
+                  if (canContact && canOpenShop) const SizedBox(width: 10),
+                  if (canOpenShop)
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                        key: const ValueKey('merchant-card-visit-shop'),
+                        style: FilledButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        onPressed: _openShop,
+                        icon: const Icon(Icons.storefront_outlined, size: 15),
+                        label: const Text('进店逛逛'),
+                      ),
+                    ),
+                ],
               ),
             ],
           ],

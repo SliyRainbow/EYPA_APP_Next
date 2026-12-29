@@ -1410,12 +1410,21 @@ class DemoCommerceRepository implements CommerceRepository {
   Future<PageSlice<StorefrontProduct>> products(
     int page, {
     int? categoryId,
+    String? merchantId,
     String? keyword,
     StorefrontSort sort = StorefrontSort.latest,
   }) async {
     if (page > 1) return PageSlice(const [], false);
+    final parsedMerchantId = merchantId == null
+        ? null
+        : int.tryParse(merchantId.trim());
     final q = keyword?.trim().toLowerCase() ?? '';
     final filtered = demoProducts.where((p) {
+      if (parsedMerchantId != null &&
+          parsedMerchantId > 0 &&
+          p.merchantId != parsedMerchantId) {
+        return false;
+      }
       if (categoryId != null && p.categoryId != categoryId) return false;
       if (q.isNotEmpty &&
           !p.title.toLowerCase().contains(q) &&
@@ -1424,6 +1433,15 @@ class DemoCommerceRepository implements CommerceRepository {
       }
       return true;
     }).toList();
+    if (sort == StorefrontSort.priceAsc || sort == StorefrontSort.priceDesc) {
+      filtered.sort((a, b) {
+        final pa = double.tryParse(a.minPriceAmount ?? '') ?? double.infinity;
+        final pb = double.tryParse(b.minPriceAmount ?? '') ?? double.infinity;
+        return sort == StorefrontSort.priceAsc
+            ? pa.compareTo(pb)
+            : pb.compareTo(pa);
+      });
+    }
     return PageSlice(filtered, false);
   }
 
@@ -1433,6 +1451,13 @@ class DemoCommerceRepository implements CommerceRepository {
   @override
   Future<StorefrontProduct> productDetail(int productId) async => demoProducts
       .firstWhere((p) => p.id == productId, orElse: () => demoProducts.first);
+
+  @override
+  Future<StorefrontShop?> getShop(String merchantId) async {
+    final id = int.tryParse(merchantId.trim());
+    if (id == null || id <= 0) return null;
+    return shopProfile(id);
+  }
 
   @override
   Future<StorefrontShop?> shopProfile(int merchantId) async =>

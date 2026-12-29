@@ -8,11 +8,13 @@ abstract interface class CommerceRepository {
   Future<PageSlice<StorefrontProduct>> products(
     int page, {
     int? categoryId,
+    String? merchantId,
     String? keyword,
     StorefrontSort sort = StorefrontSort.latest,
   });
   Future<List<String>> searchSuggestions(String keyword);
   Future<StorefrontProduct> productDetail(int productId);
+  Future<StorefrontShop?> getShop(String merchantId);
   Future<StorefrontShop?> shopProfile(int merchantId);
   Future<ShopOffers?> shopOffers(int merchantId);
   Future<ProductEvaluationSummary> evaluationSummary(int productId);

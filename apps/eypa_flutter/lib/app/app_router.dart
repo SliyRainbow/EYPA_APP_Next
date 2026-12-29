@@ -31,6 +31,7 @@ import '../features/mall/after_sales_screen.dart';
 import '../features/mall/cart_checkout_screen.dart';
 import '../features/mall/orders_screen.dart';
 import '../features/mall/product_detail_screen.dart';
+import '../features/mall/shopfront_screen.dart';
 import '../features/messaging/chat_screen.dart';
 import '../features/messaging/chat_view_model.dart';
 import '../features/messaging/notice_screen.dart';
@@ -564,10 +565,40 @@ class AppRouter {
           onGallery: (sources, index) => gallery(context, sources, index),
           onContactSeller: (userId, name, avatar) =>
               chat(context, userId, name, avatar: avatar),
+          onOpenShop: (merchantId, {shop, offers}) => shopfront(
+            context,
+            merchantId,
+            initialShop: shop,
+            initialOffers: offers,
+          ),
           onBuyNow: (sku, quantity) =>
               checkout(context, items: [(skuId: sku.id, quantity: quantity)]),
         ),
       );
+
+  Future<void> shopfront(
+    BuildContext context,
+    int merchantId, {
+    StorefrontShop? initialShop,
+    ShopOffers? initialOffers,
+  }) => _push(
+    context,
+    ShopfrontScreen(
+      model: ShopfrontViewModel(
+        dependencies.commerce,
+        merchantId: merchantId,
+        session: dependencies.session,
+        initialShop: initialShop,
+        initialOffers: initialOffers,
+        demo: dependencies.demo,
+      ),
+      images: dependencies.images,
+      onOpenProduct: (item) => product(context, item),
+      onLogin: () => login(context),
+      onContactSeller: (userId, name, avatar) =>
+          chat(context, userId, name, avatar: avatar),
+    ),
+  );
 
   Future<void> cart(BuildContext context) => _push(
     context,

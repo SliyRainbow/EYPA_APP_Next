@@ -727,6 +727,7 @@ Future<void> showProductOffersSheet(
   required String currentPriceLabel,
   required String? originalPriceLabel,
   required String? savedLabel,
+  VoidCallback? onOpenShop,
 }) => showModalBottomSheet<void>(
   context: context,
   isScrollControlled: true,
@@ -835,6 +836,27 @@ Future<void> showProductOffersSheet(
                 if (offers.spendDiscountEndsAt.isNotEmpty)
                   '截止 ${offers.spendDiscountEndsAt}',
               ].join(' · '),
+              trailing: onOpenShop == null
+                  ? null
+                  : TextButton(
+                      key: const ValueKey('offer-sheet-visit-shop'),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: const Size(0, 32),
+                      ),
+                      onPressed: () {
+                        Navigator.of(sheetContext).pop();
+                        onOpenShop();
+                      },
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text('去凑单'),
+                          Icon(Icons.chevron_right_rounded, size: 16),
+                        ],
+                      ),
+                    ),
             ),
           ],
           if (offers != null) ...[
@@ -856,11 +878,13 @@ class _OfferRuleRow extends StatelessWidget {
     required this.badge,
     required this.title,
     required this.subtitle,
+    this.trailing,
   });
 
   final String badge;
   final String title;
   final String subtitle;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -904,6 +928,7 @@ class _OfferRuleRow extends StatelessWidget {
             ],
           ),
         ),
+        if (trailing != null) ...[const SizedBox(width: 6), trailing!],
       ],
     );
   }

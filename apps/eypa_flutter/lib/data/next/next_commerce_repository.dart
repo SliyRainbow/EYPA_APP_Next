@@ -262,10 +262,14 @@ class NextCommerceRepository implements CommerceRepository {
   Future<PageSlice<StorefrontProduct>> products(
     int page, {
     int? categoryId,
+    String? merchantId,
     String? keyword,
     StorefrontSort sort = StorefrontSort.latest,
   }) async {
     final trimmed = keyword?.trim() ?? '';
+    final parsedMerchantId = merchantId == null
+        ? null
+        : int.tryParse(merchantId.trim());
     return numberedPage(
       await client.request(
         'GET',
@@ -275,6 +279,8 @@ class NextCommerceRepository implements CommerceRepository {
           'size': '20',
           'sort': sort.wireValue,
           if (categoryId != null && categoryId > 0) 'categoryId': '$categoryId',
+          if (parsedMerchantId != null && parsedMerchantId > 0)
+            'merchantId': '$parsedMerchantId',
           if (trimmed.isNotEmpty) 'keyword': trimmed,
         },
       ),
@@ -317,6 +323,13 @@ class NextCommerceRepository implements CommerceRepository {
       } catch (_) {}
     }
     return _decodeProduct(raw, favorited: favorited);
+  }
+
+  @override
+  Future<StorefrontShop?> getShop(String merchantId) async {
+    final id = int.tryParse(merchantId.trim());
+    if (id == null || id <= 0) return null;
+    return shopProfile(id);
   }
 
   @override
