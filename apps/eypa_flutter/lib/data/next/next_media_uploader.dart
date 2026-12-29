@@ -6,15 +6,39 @@ import 'next_client.dart';
 import 'next_response.dart';
 
 /// Executes the `/api/v1/media/uploads` session protocol for public profile
-/// images (avatars and banners) and returns the site-relative content URL.
+/// images (`PUBLIC_IMAGE`) and private after-sales evidence (`PRIVATE_IMAGE`).
 class NextMediaUploader {
   NextMediaUploader(this.client);
 
   final NextClient client;
   static const int _maxBytes = 15 * 1024 * 1024;
+  static const Set<String> _evidenceMimeTypes = {
+    'image/jpeg',
+    'image/png',
+    'image/webp',
+  };
   static final RegExp _assetIdPattern = RegExp(r'^[1-9][0-9]{0,18}$');
 
   Future<String> uploadPublicImage(UploadableImage image) async {
+    final uploaded = await _uploadImage(image, purpose: 'PUBLIC_IMAGE');
+    return uploaded.url;
+  }
+
+  /// Uploads an after-sales evidence image strictly as `PRIVATE_IMAGE`
+  /// (never `PUBLIC_IMAGE`), enforcing <= 15 MB and JPEG/PNG/WebP MIME types.
+  Future<({int assetId, String url, String mimeType, int byteSize})>
+  uploadPrivateEvidenceImage(UploadableImage image) => _uploadImage(
+    image,
+    purpose: 'PRIVATE_IMAGE',
+    allowedMimeTypes: _evidenceMimeTypes,
+  );
+
+  Future<({int assetId, String url, String mimeType, int byteSize})>
+  _uploadImage(
+    UploadableImage image, {
+    required String purpose,
+    Set<String>? allowedMimeTypes,
+  }) async {
     final size = image.bytes.length;
     if (size <= 0) {
       throw const ApiException('所选图片为空，请重新选择');
@@ -27,7 +51,10 @@ class NextMediaUploader {
         : image.fileName.trim();
     final safeMime = image.mimeType.trim().isEmpty
         ? 'image/jpeg'
-        : image.mimeType.trim();
+        : image.mimeType.trim().toLowerCase();
+    if (allowedMimeTypes != null && !allowedMimeTypes.contains(safeMime)) {
+      throw const ApiException('仅支持 JPEG、PNG 或 WebP 格式的凭证图片', statusCode: 400);
+    }
 
     final session = jsonObject(
       await client.request(
@@ -40,13 +67,13 @@ class NextMediaUploader {
           'originalFilename': safeName,
           'mimeType': safeMime,
           'byteSize': size,
-          'purpose': 'PUBLIC_IMAGE',
+          'purpose': purpose,
         },
       ),
     );
 
     if ('${session['status'] ?? ''}' == 'COMPLETED') {
-      return _assetUrl(session['assetId']);
+      return _uploadedAsset(session['assetId'], safeMime, size);
     }
 
     final sessionId = '${session['sessionId'] ?? ''}'.trim();
@@ -109,7 +136,11 @@ class NextMediaUploader {
       ),
     );
     if ('${completion['status'] ?? ''}' == 'COMPLETED') {
-      return _assetUrl(completion['assetId'] ?? session['assetId']);
+      return _uploadedAsset(
+        completion['assetId'] ?? session['assetId'],
+        safeMime,
+        size,
+      );
     }
 
     for (var attempt = 0; attempt < 25; attempt++) {
@@ -123,7 +154,11 @@ class NextMediaUploader {
       );
       final status = '${current['status'] ?? ''}';
       if (status == 'COMPLETED') {
-        return _assetUrl(current['assetId'] ?? completion['assetId']);
+        return _uploadedAsset(
+          current['assetId'] ?? completion['assetId'],
+          safeMime,
+          size,
+        );
       }
       if (status == 'FAILED' || status == 'ABORTED' || status == 'EXPIRED') {
         final reason = plainText(current['failureReason']).trim();
@@ -133,11 +168,21 @@ class NextMediaUploader {
     throw const ApiException('图片处理超时，请稍后重试');
   }
 
-  String _assetUrl(dynamic rawAssetId) {
-    final assetId = '${rawAssetId ?? ''}'.trim();
-    if (!_assetIdPattern.hasMatch(assetId)) {
+  ({int assetId, String url, String mimeType, int byteSize}) _uploadedAsset(
+    dynamic rawAssetId,
+    String mimeType,
+    int byteSize,
+  ) {
+    final assetIdText = '${rawAssetId ?? ''}'.trim();
+    if (!_assetIdPattern.hasMatch(assetIdText)) {
       throw const ApiException('服务器未返回有效的媒体资产标识');
     }
-    return '/api/v1/media/$assetId/content';
+    final assetId = int.parse(assetIdText);
+    return (
+      assetId: assetId,
+      url: '/api/v1/media/$assetIdText/content',
+      mimeType: mimeType,
+      byteSize: byteSize,
+    );
   }
 }

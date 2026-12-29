@@ -566,8 +566,203 @@ class ShopOrder {
   bool get canPay => status == OrderStatus.pendingPayment;
   bool get canCancel => status == OrderStatus.pendingPayment;
   bool get canConfirmReceipt => status == OrderStatus.shipped;
+  bool get canRequestAfterSale =>
+      status == OrderStatus.paid ||
+      status == OrderStatus.shipped ||
+      status == OrderStatus.fulfilled;
+  bool get canReturnAndRefund =>
+      status == OrderStatus.shipped || status == OrderStatus.fulfilled;
   bool get isPointsPayable =>
       lines.isNotEmpty && lines.every((l) => l.unitPricePoints != null);
   bool get isCashPayable =>
       lines.isNotEmpty && lines.every((l) => l.unitPriceAmount != null);
+}
+
+enum AfterSaleType {
+  refundOnly('仅退款'),
+  returnAndRefund('退货退款');
+
+  const AfterSaleType(this.label);
+  final String label;
+}
+
+enum AfterSaleStatus {
+  requested('待商家处理'),
+  rejected('商家已拒绝'),
+  escalated('平台介入中'),
+  awaitingReturn('待寄回退货'),
+  returnShipped('已寄回待签收'),
+  refunding('退款处理中'),
+  refunded('已退款'),
+  withdrawn('已撤回'),
+  closed('已关闭'),
+  unknown('未知状态');
+
+  const AfterSaleStatus(this.label);
+  final String label;
+
+  bool get isOpen =>
+      this != refunded &&
+      this != withdrawn &&
+      this != closed &&
+      this != unknown;
+
+  bool get canWithdraw =>
+      this == requested ||
+      this == rejected ||
+      this == escalated ||
+      this == awaitingReturn;
+
+  bool get canEscalate => this == rejected;
+
+  bool get canShipReturn => this == awaitingReturn;
+}
+
+enum AfterSaleActor {
+  buyer('买家'),
+  merchant('商家'),
+  admin('平台客服'),
+  system('系统'),
+  unknown('其他');
+
+  const AfterSaleActor(this.label);
+  final String label;
+}
+
+class AfterSaleEvidence {
+  const AfterSaleEvidence({
+    required this.assetId,
+    required this.url,
+    this.mimeType = '',
+    this.byteSize = 0,
+    this.width,
+    this.height,
+  });
+
+  final int assetId;
+  final String url;
+  final String mimeType;
+  final int byteSize;
+  final int? width;
+  final int? height;
+}
+
+class AfterSaleEvent {
+  AfterSaleEvent({
+    this.fromStatus,
+    required this.toStatus,
+    required this.actor,
+    this.actorId,
+    this.note = '',
+    this.refundProgress = '',
+    this.createdAt = '',
+    Iterable<AfterSaleEvidence> evidences = const [],
+  }) : evidences = List.unmodifiable(evidences);
+
+  final AfterSaleStatus? fromStatus;
+  final AfterSaleStatus toStatus;
+  final AfterSaleActor actor;
+  final int? actorId;
+  final String note;
+  final String refundProgress;
+  final String createdAt;
+  final List<AfterSaleEvidence> evidences;
+}
+
+class AfterSaleRefund {
+  const AfterSaleRefund({
+    required this.id,
+    this.refundNo = '',
+    this.method = '',
+    this.amount,
+    this.points,
+    this.status = '',
+    this.failureReason = '',
+    this.createdAt = '',
+    this.finishedAt = '',
+  });
+
+  final int id;
+  final String refundNo;
+  final String method;
+  final String? amount;
+  final int? points;
+  final String status;
+  final String failureReason;
+  final String createdAt;
+  final String finishedAt;
+}
+
+class AfterSaleClaim {
+  const AfterSaleClaim({
+    required this.id,
+    required this.orderId,
+    this.orderNo = '',
+    this.buyerUserId = 0,
+    this.merchantId = 0,
+    this.merchantName = '',
+    required this.type,
+    required this.status,
+    this.reason = '',
+    this.resolutionNote = '',
+    this.dueAt = '',
+    this.returnReceiverName = '',
+    this.returnReceiverPhone = '',
+    this.returnReceiverAddress = '',
+    this.returnCarrier = '',
+    this.returnTrackingNo = '',
+    this.returnShippedAt = '',
+    this.paymentMethod = '',
+    this.refundAmount,
+    this.refundPoints = 0,
+    this.createdAt = '',
+    this.closedAt = '',
+  });
+
+  final int id;
+  final int orderId;
+  final String orderNo;
+  final int buyerUserId;
+  final int merchantId;
+  final String merchantName;
+  final AfterSaleType type;
+  final AfterSaleStatus status;
+  final String reason;
+  final String resolutionNote;
+  final String dueAt;
+  final String returnReceiverName;
+  final String returnReceiverPhone;
+  final String returnReceiverAddress;
+  final String returnCarrier;
+  final String returnTrackingNo;
+  final String returnShippedAt;
+  final String paymentMethod;
+  final String? refundAmount;
+  final int refundPoints;
+  final String createdAt;
+  final String closedAt;
+
+  String get refundSummary {
+    final parts = <String>[
+      if (refundAmount != null && refundAmount!.isNotEmpty) '¥$refundAmount',
+      if (refundPoints > 0) '$refundPoints 积分',
+    ];
+    return parts.isEmpty ? '原路退回' : parts.join(' / ');
+  }
+
+  bool get hasReturnAddress => returnReceiverAddress.isNotEmpty;
+  bool get hasReturnShipment => returnTrackingNo.isNotEmpty;
+}
+
+class AfterSaleDetail {
+  AfterSaleDetail({
+    required this.claim,
+    Iterable<AfterSaleEvent> events = const [],
+    Iterable<AfterSaleRefund> refunds = const [],
+  }) : events = List.unmodifiable(events),
+       refunds = List.unmodifiable(refunds);
+
+  final AfterSaleClaim claim;
+  final List<AfterSaleEvent> events;
+  final List<AfterSaleRefund> refunds;
 }

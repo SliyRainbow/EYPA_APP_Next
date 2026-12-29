@@ -5,6 +5,7 @@ import '../core/downloads/download_service.dart';
 import '../core/media/media_access_coordinator.dart';
 import '../core/media/media_image_cache.dart';
 import '../core/network/api_client.dart';
+import '../data/demo/demo_image_picker_service.dart';
 import '../data/demo/demo_repositories.dart';
 import '../data/demo/memory_token_store.dart';
 import '../data/demo/demo_media_gateway.dart';
@@ -88,7 +89,7 @@ class AppDependencies {
        imagePicker =
            imagePicker ??
            (demo
-               ? const UnsupportedImagePickerService()
+               ? const DemoImagePickerService()
                : const PlatformImagePickerService()) {
     _generation = session.generation;
     session.addListener(_identityChanged);

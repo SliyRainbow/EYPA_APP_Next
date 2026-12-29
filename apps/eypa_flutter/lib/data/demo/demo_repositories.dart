@@ -932,12 +932,219 @@ class DemoCommerceRepository implements CommerceRepository {
     required List<OrderQuote> quotes,
   }) async => _offline();
 
-  @override
-  Future<PageSlice<ShopOrder>> orders(int page, {OrderStatus? status}) async =>
-      PageSlice(const [], false);
+  late List<ShopOrder> _demoOrders = _buildInitialDemoOrders();
+  late Map<int, AfterSaleDetail> _demoClaims = _buildInitialDemoClaims();
+  int _nextClaimId = 9003;
+  int _nextEvidenceId = 8003;
+  final Map<int, AfterSaleEvidence> _uploadedDemoEvidence = {};
+
+  static List<ShopOrder> _buildInitialDemoOrders() => [
+    ShopOrder(
+      id: 1001,
+      orderNo: 'EYPA202612280001',
+      merchantId: 1,
+      merchantName: 'EYPA 周边工坊',
+      status: OrderStatus.shipped,
+      paymentMethod: 'BALANCE',
+      totalAmount: '68.00',
+      createdAt: '2026-12-26 14:20',
+      paidAt: '2026-12-26 14:21',
+      shipment: const ShopOrderShipment(
+        receiverName: '暮光闪闪',
+        receiverPhone: '13800001234',
+        province: '上海市',
+        city: '徐汇区',
+        detail: '小马谷大道 101 号',
+        carrier: '顺丰速运',
+        trackingNo: 'SF1234567890',
+        shippedAt: '2026-12-27 09:00',
+      ),
+      lines: const [
+        ShopOrderLine(
+          id: 1,
+          productId: 2,
+          skuId: 21,
+          productTitle: '坎特洛特同人画册精选',
+          skuName: '精装典藏版',
+          imageUrl: 'asset:assets/demo/gallery.webp',
+          unitPriceAmount: '68.00',
+          quantity: 1,
+          lineTotalAmount: '68.00',
+        ),
+      ],
+    ),
+    ShopOrder(
+      id: 1002,
+      orderNo: 'EYPA202612270002',
+      merchantId: 1,
+      merchantName: 'EYPA 周边工坊',
+      status: OrderStatus.fulfilled,
+      paymentMethod: 'BALANCE',
+      totalAmount: '28.00',
+      createdAt: '2026-12-24 18:10',
+      paidAt: '2026-12-24 18:11',
+      shipment: const ShopOrderShipment(
+        receiverName: '暮光闪闪',
+        receiverPhone: '13800001234',
+        province: '上海市',
+        city: '徐汇区',
+        detail: '小马谷大道 101 号',
+        carrier: '中通快递',
+        trackingNo: 'ZTO9876543210',
+        shippedAt: '2026-12-25 10:30',
+      ),
+      lines: const [
+        ShopOrderLine(
+          id: 2,
+          productId: 1,
+          skuId: 11,
+          productTitle: '小马谷纪念徽章套装',
+          skuName: '暮光闪闪款',
+          imageUrl: 'asset:assets/demo/wonderbolt.webp',
+          unitPriceAmount: '28.00',
+          quantity: 1,
+          lineTotalAmount: '28.00',
+        ),
+      ],
+    ),
+    ShopOrder(
+      id: 1003,
+      orderNo: 'EYPA202612290003',
+      merchantId: 1,
+      merchantName: 'EYPA 周边工坊',
+      status: OrderStatus.paid,
+      paymentMethod: 'POINTS',
+      totalAmount: '0.00',
+      totalPoints: 280,
+      createdAt: '2026-12-29 09:05',
+      paidAt: '2026-12-29 09:06',
+      lines: const [
+        ShopOrderLine(
+          id: 3,
+          productId: 1,
+          skuId: 12,
+          productTitle: '小马谷纪念徽章套装',
+          skuName: '云宝黛茜款',
+          imageUrl: 'asset:assets/demo/wonderbolt.webp',
+          unitPricePoints: 280,
+          quantity: 1,
+          lineTotalPoints: 280,
+        ),
+      ],
+    ),
+  ];
+
+  static Map<int, AfterSaleDetail> _buildInitialDemoClaims() {
+    const rejectedClaim = AfterSaleClaim(
+      id: 9001,
+      orderId: 1001,
+      orderNo: 'EYPA202612280001',
+      buyerUserId: 1,
+      merchantId: 1,
+      merchantName: 'EYPA 周边工坊',
+      type: AfterSaleType.returnAndRefund,
+      status: AfterSaleStatus.rejected,
+      reason: '收到的典藏画册封面边角有明显折损，希望能退货退款。',
+      resolutionNote: '外箱打包完好，疑似运输轻微挤压，暂不支持全额退货。',
+      dueAt: '2027-01-04 12:00',
+      paymentMethod: 'BALANCE',
+      refundAmount: '68.00',
+      createdAt: '2026-12-28 11:00',
+    );
+    const awaitingReturnClaim = AfterSaleClaim(
+      id: 9002,
+      orderId: 1002,
+      orderNo: 'EYPA202612270002',
+      buyerUserId: 1,
+      merchantId: 1,
+      merchantName: 'EYPA 周边工坊',
+      type: AfterSaleType.returnAndRefund,
+      status: AfterSaleStatus.awaitingReturn,
+      reason: '徽章背面蝴蝶扣松动，申请退货退款。',
+      dueAt: '2027-01-05 18:00',
+      returnReceiverName: 'EYPA 售后仓',
+      returnReceiverPhone: '13900005678',
+      returnReceiverAddress: '上海市徐汇区坎特洛特园区 2 号楼售后部',
+      paymentMethod: 'BALANCE',
+      refundAmount: '28.00',
+      createdAt: '2026-12-27 15:30',
+    );
+    return {
+      9001: AfterSaleDetail(
+        claim: rejectedClaim,
+        events: [
+          AfterSaleEvent(
+            toStatus: AfterSaleStatus.requested,
+            actor: AfterSaleActor.buyer,
+            actorId: 1,
+            note: '收到的典藏画册封面边角有明显折损，希望能退货退款。',
+            createdAt: '2026-12-28 11:00',
+            evidences: const [
+              AfterSaleEvidence(
+                assetId: 8001,
+                url: 'asset:assets/demo/gallery.webp',
+                mimeType: 'image/webp',
+                byteSize: 245760,
+                width: 1200,
+                height: 900,
+              ),
+            ],
+          ),
+          AfterSaleEvent(
+            fromStatus: AfterSaleStatus.requested,
+            toStatus: AfterSaleStatus.rejected,
+            actor: AfterSaleActor.merchant,
+            actorId: 2,
+            note: '外箱打包完好，疑似运输轻微挤压，暂不支持全额退货。',
+            createdAt: '2026-12-28 16:45',
+            evidences: const [
+              AfterSaleEvidence(
+                assetId: 8002,
+                url: 'asset:assets/demo/wonderbolt.webp',
+                mimeType: 'image/webp',
+                byteSize: 198400,
+                width: 1080,
+                height: 810,
+              ),
+            ],
+          ),
+        ],
+      ),
+      9002: AfterSaleDetail(
+        claim: awaitingReturnClaim,
+        events: [
+          AfterSaleEvent(
+            toStatus: AfterSaleStatus.requested,
+            actor: AfterSaleActor.buyer,
+            actorId: 1,
+            note: '徽章背面蝴蝶扣松动，申请退货退款。',
+            createdAt: '2026-12-27 15:30',
+          ),
+          AfterSaleEvent(
+            fromStatus: AfterSaleStatus.requested,
+            toStatus: AfterSaleStatus.awaitingReturn,
+            actor: AfterSaleActor.merchant,
+            actorId: 2,
+            note: '已同意退货退款，请按退货地址寄回并填写运单号。',
+            createdAt: '2026-12-27 17:10',
+          ),
+        ],
+      ),
+    };
+  }
 
   @override
-  Future<ShopOrder> orderDetail(int orderId) async => _offline();
+  Future<PageSlice<ShopOrder>> orders(int page, {OrderStatus? status}) async {
+    if (page > 1) return PageSlice(const [], false);
+    final items = _demoOrders
+        .where((o) => status == null || o.status == status)
+        .toList(growable: false);
+    return PageSlice(items, false);
+  }
+
+  @override
+  Future<ShopOrder> orderDetail(int orderId) async =>
+      _demoOrders.firstWhere((o) => o.id == orderId, orElse: () => _offline());
 
   @override
   Future<ShopOrder> payOrderWithWallet(
@@ -952,5 +1159,300 @@ class DemoCommerceRepository implements CommerceRepository {
   Future<ShopOrder> confirmReceipt(int orderId) async => _offline();
 
   @override
-  void clear() {}
+  Future<PageSlice<AfterSaleClaim>> afterSales(int page) async {
+    if (page > 1) return PageSlice(const [], false);
+    final items = _demoClaims.values.map((d) => d.claim).toList()
+      ..sort((a, b) => b.id.compareTo(a.id));
+    return PageSlice(items, false);
+  }
+
+  @override
+  Future<List<AfterSaleClaim>> orderAfterSales(int orderId) async {
+    final items =
+        _demoClaims.values
+            .map((d) => d.claim)
+            .where((c) => c.orderId == orderId)
+            .toList()
+          ..sort((a, b) => b.id.compareTo(a.id));
+    return List.unmodifiable(items);
+  }
+
+  @override
+  Future<AfterSaleDetail> afterSaleDetail(int afterSaleId) async {
+    final detail = _demoClaims[afterSaleId];
+    if (detail == null) {
+      throw const ApiException('售后单不存在', statusCode: 404);
+    }
+    return detail;
+  }
+
+  @override
+  Future<AfterSaleEvidence> uploadAfterSaleEvidence(
+    UploadableImage image,
+  ) async {
+    if (image.bytes.isEmpty) {
+      throw const ApiException('所选图片为空，请重新选择');
+    }
+    if (image.bytes.length > 15 * 1024 * 1024) {
+      throw const ApiException('图片超过 15 MB 大小限制', statusCode: 413);
+    }
+    final mime = image.mimeType.trim().toLowerCase();
+    if (mime != 'image/jpeg' && mime != 'image/png' && mime != 'image/webp') {
+      throw const ApiException('仅支持 JPEG、PNG 或 WebP 格式的凭证图片');
+    }
+    final assetId = _nextEvidenceId++;
+    final evidence = AfterSaleEvidence(
+      assetId: assetId,
+      url: assetId.isEven
+          ? 'asset:assets/demo/gallery.webp'
+          : 'asset:assets/demo/wonderbolt.webp',
+      mimeType: mime,
+      byteSize: image.bytes.length,
+    );
+    _uploadedDemoEvidence[assetId] = evidence;
+    return evidence;
+  }
+
+  @override
+  Future<AfterSaleClaim> applyAfterSale({
+    required int orderId,
+    required AfterSaleType type,
+    required String reason,
+    List<int> evidenceAssetIds = const [],
+  }) async {
+    final trimmed = reason.trim();
+    if (trimmed.isEmpty) throw const ApiException('请写明申请售后的原因');
+    if (evidenceAssetIds.length > 6) {
+      throw const ApiException('单次最多上传 6 张凭证图片');
+    }
+    final order = _demoOrders.firstWhere(
+      (o) => o.id == orderId,
+      orElse: () => ShopOrder(
+        id: orderId,
+        orderNo: 'DEMO-$orderId',
+        merchantId: 1,
+        merchantName: 'EYPA 周边工坊',
+        status: OrderStatus.shipped,
+        totalAmount: '68.00',
+      ),
+    );
+    final id = _nextClaimId++;
+    final claim = AfterSaleClaim(
+      id: id,
+      orderId: order.id,
+      orderNo: order.orderNo,
+      buyerUserId: 1,
+      merchantId: order.merchantId,
+      merchantName: order.merchantName,
+      type: type,
+      status: AfterSaleStatus.requested,
+      reason: trimmed,
+      dueAt: '2026-12-31 12:00',
+      paymentMethod: order.paymentMethod,
+      refundAmount: order.totalPoints > 0 && order.totalAmount == '0.00'
+          ? null
+          : order.totalAmount,
+      refundPoints: order.totalPoints,
+      createdAt: '2026-12-29 10:00',
+    );
+    final evidences = [
+      for (final assetId in evidenceAssetIds)
+        _uploadedDemoEvidence[assetId] ??
+            AfterSaleEvidence(
+              assetId: assetId,
+              url: 'asset:assets/demo/gallery.webp',
+              mimeType: 'image/jpeg',
+              byteSize: 102400,
+            ),
+    ];
+    _demoClaims[id] = AfterSaleDetail(
+      claim: claim,
+      events: [
+        AfterSaleEvent(
+          toStatus: AfterSaleStatus.requested,
+          actor: AfterSaleActor.buyer,
+          actorId: 1,
+          note: trimmed,
+          createdAt: '2026-12-29 10:00',
+          evidences: evidences,
+        ),
+      ],
+    );
+    return claim;
+  }
+
+  @override
+  Future<AfterSaleClaim> withdrawAfterSale(int afterSaleId) async {
+    final current = await afterSaleDetail(afterSaleId);
+    if (!current.claim.status.canWithdraw) {
+      throw const ApiException('当前状态不可撤回售后');
+    }
+    final updated = AfterSaleClaim(
+      id: current.claim.id,
+      orderId: current.claim.orderId,
+      orderNo: current.claim.orderNo,
+      buyerUserId: current.claim.buyerUserId,
+      merchantId: current.claim.merchantId,
+      merchantName: current.claim.merchantName,
+      type: current.claim.type,
+      status: AfterSaleStatus.withdrawn,
+      reason: current.claim.reason,
+      resolutionNote: current.claim.resolutionNote,
+      returnReceiverName: current.claim.returnReceiverName,
+      returnReceiverPhone: current.claim.returnReceiverPhone,
+      returnReceiverAddress: current.claim.returnReceiverAddress,
+      returnCarrier: current.claim.returnCarrier,
+      returnTrackingNo: current.claim.returnTrackingNo,
+      returnShippedAt: current.claim.returnShippedAt,
+      paymentMethod: current.claim.paymentMethod,
+      refundAmount: current.claim.refundAmount,
+      refundPoints: current.claim.refundPoints,
+      createdAt: current.claim.createdAt,
+      closedAt: '2026-12-29 10:10',
+    );
+    _demoClaims[afterSaleId] = AfterSaleDetail(
+      claim: updated,
+      events: [
+        ...current.events,
+        AfterSaleEvent(
+          fromStatus: current.claim.status,
+          toStatus: AfterSaleStatus.withdrawn,
+          actor: AfterSaleActor.buyer,
+          actorId: 1,
+          note: '买家主动撤回售后申请',
+          createdAt: '2026-12-29 10:10',
+        ),
+      ],
+      refunds: current.refunds,
+    );
+    return updated;
+  }
+
+  @override
+  Future<AfterSaleClaim> shipAfterSaleReturn(
+    int afterSaleId, {
+    required String carrier,
+    required String trackingNo,
+  }) async {
+    final current = await afterSaleDetail(afterSaleId);
+    if (!current.claim.status.canShipReturn) {
+      throw const ApiException('当前状态无需填写退货物流');
+    }
+    final trimmedCarrier = carrier.trim();
+    final trimmedTracking = trackingNo.trim();
+    if (trimmedCarrier.isEmpty || trimmedTracking.isEmpty) {
+      throw const ApiException('请完整填写物流公司与运单号');
+    }
+    final updated = AfterSaleClaim(
+      id: current.claim.id,
+      orderId: current.claim.orderId,
+      orderNo: current.claim.orderNo,
+      buyerUserId: current.claim.buyerUserId,
+      merchantId: current.claim.merchantId,
+      merchantName: current.claim.merchantName,
+      type: current.claim.type,
+      status: AfterSaleStatus.returnShipped,
+      reason: current.claim.reason,
+      resolutionNote: current.claim.resolutionNote,
+      dueAt: '2027-01-08 18:00',
+      returnReceiverName: current.claim.returnReceiverName,
+      returnReceiverPhone: current.claim.returnReceiverPhone,
+      returnReceiverAddress: current.claim.returnReceiverAddress,
+      returnCarrier: trimmedCarrier,
+      returnTrackingNo: trimmedTracking,
+      returnShippedAt: '2026-12-29 10:15',
+      paymentMethod: current.claim.paymentMethod,
+      refundAmount: current.claim.refundAmount,
+      refundPoints: current.claim.refundPoints,
+      createdAt: current.claim.createdAt,
+    );
+    _demoClaims[afterSaleId] = AfterSaleDetail(
+      claim: updated,
+      events: [
+        ...current.events,
+        AfterSaleEvent(
+          fromStatus: current.claim.status,
+          toStatus: AfterSaleStatus.returnShipped,
+          actor: AfterSaleActor.buyer,
+          actorId: 1,
+          note: '已寄回：$trimmedCarrier $trimmedTracking',
+          createdAt: '2026-12-29 10:15',
+        ),
+      ],
+      refunds: current.refunds,
+    );
+    return updated;
+  }
+
+  @override
+  Future<AfterSaleClaim> escalateAfterSale(
+    int afterSaleId, {
+    String? rebuttalNote,
+    List<int> evidenceAssetIds = const [],
+  }) async {
+    final current = await afterSaleDetail(afterSaleId);
+    if (!current.claim.status.canEscalate) {
+      throw const ApiException('当前状态不可申请平台介入');
+    }
+    if (evidenceAssetIds.length > 6) {
+      throw const ApiException('单次最多上传 6 张凭证图片');
+    }
+    final trimmedNote = rebuttalNote?.trim() ?? '';
+    final evidences = [
+      for (final assetId in evidenceAssetIds)
+        _uploadedDemoEvidence[assetId] ??
+            AfterSaleEvidence(
+              assetId: assetId,
+              url: 'asset:assets/demo/gallery.webp',
+              mimeType: 'image/jpeg',
+              byteSize: 102400,
+            ),
+    ];
+    final updated = AfterSaleClaim(
+      id: current.claim.id,
+      orderId: current.claim.orderId,
+      orderNo: current.claim.orderNo,
+      buyerUserId: current.claim.buyerUserId,
+      merchantId: current.claim.merchantId,
+      merchantName: current.claim.merchantName,
+      type: current.claim.type,
+      status: AfterSaleStatus.escalated,
+      reason: current.claim.reason,
+      resolutionNote: current.claim.resolutionNote,
+      returnReceiverName: current.claim.returnReceiverName,
+      returnReceiverPhone: current.claim.returnReceiverPhone,
+      returnReceiverAddress: current.claim.returnReceiverAddress,
+      returnCarrier: current.claim.returnCarrier,
+      returnTrackingNo: current.claim.returnTrackingNo,
+      returnShippedAt: current.claim.returnShippedAt,
+      paymentMethod: current.claim.paymentMethod,
+      refundAmount: current.claim.refundAmount,
+      refundPoints: current.claim.refundPoints,
+      createdAt: current.claim.createdAt,
+    );
+    _demoClaims[afterSaleId] = AfterSaleDetail(
+      claim: updated,
+      events: [
+        ...current.events,
+        AfterSaleEvent(
+          fromStatus: current.claim.status,
+          toStatus: AfterSaleStatus.escalated,
+          actor: AfterSaleActor.buyer,
+          actorId: 1,
+          note: trimmedNote,
+          createdAt: '2026-12-29 10:20',
+          evidences: evidences,
+        ),
+      ],
+      refunds: current.refunds,
+    );
+    return updated;
+  }
+
+  @override
+  void clear() {
+    _demoOrders = _buildInitialDemoOrders();
+    _demoClaims = _buildInitialDemoClaims();
+    _uploadedDemoEvidence.clear();
+  }
 }

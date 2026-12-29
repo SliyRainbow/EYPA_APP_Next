@@ -25,6 +25,9 @@ import '../features/growth/growth_screen.dart';
 import '../features/history/history_screen.dart';
 import '../features/literature/literature_reader_screen.dart';
 import '../features/literature/literature_reader_view_model.dart';
+import '../features/mall/after_sale_apply_screen.dart';
+import '../features/mall/after_sale_detail_screen.dart';
+import '../features/mall/after_sales_screen.dart';
 import '../features/mall/cart_checkout_screen.dart';
 import '../features/mall/orders_screen.dart';
 import '../features/mall/product_detail_screen.dart';
@@ -544,6 +547,7 @@ class AppRouter {
       demo: dependencies.demo,
       onLogin: () => login(context),
       onOpenOrder: (orderId) => orderDetail(context, orderId),
+      onOpenAfterSales: () => afterSales(context),
     ),
   );
 
@@ -553,6 +557,49 @@ class AppRouter {
       repository: dependencies.commerce,
       orderId: orderId,
       session: dependencies.session,
+      demo: dependencies.demo,
+      onApplyAfterSale: (order) => applyAfterSale(context, order),
+      onOpenAfterSale: (afterSaleId) => afterSaleDetail(context, afterSaleId),
+    ),
+  );
+
+  Future<void> afterSales(BuildContext context) => _push(
+    context,
+    AfterSalesScreen(
+      repository: dependencies.commerce,
+      session: dependencies.session,
+      demo: dependencies.demo,
+      onLogin: () => login(context),
+      onOpenDetail: (afterSaleId) => afterSaleDetail(context, afterSaleId),
+    ),
+  );
+
+  Future<AfterSaleClaim?> applyAfterSale(
+    BuildContext context,
+    ShopOrder order,
+  ) => Navigator.of(context).push<AfterSaleClaim>(
+    MaterialPageRoute(
+      builder: (_) => AfterSaleApplyScreen(
+        repository: dependencies.commerce,
+        order: order,
+        session: dependencies.session,
+        imagePicker: dependencies.imagePicker,
+        images: dependencies.images,
+        demo: dependencies.demo,
+      ),
+    ),
+  );
+
+  Future<void> afterSaleDetail(BuildContext context, int afterSaleId) => _push(
+    context,
+    AfterSaleDetailScreen(
+      repository: dependencies.commerce,
+      afterSaleId: afterSaleId,
+      session: dependencies.session,
+      images: dependencies.images,
+      imagePicker: dependencies.imagePicker,
+      demo: dependencies.demo,
+      onGallery: (sources, index) => gallery(context, sources, index),
     ),
   );
 

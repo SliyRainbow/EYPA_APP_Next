@@ -6,8 +6,13 @@ import '../../domain/repositories/commerce_repository.dart';
 enum OrderAction { cancel, payPoints, payBalance, confirm }
 
 class OrderDetailViewModel extends SessionViewModel {
-  OrderDetailViewModel(this.repository, this.orderId, super.session) {
-    if (isLoggedIn) {
+  OrderDetailViewModel(
+    this.repository,
+    this.orderId,
+    super.session, {
+    this.demo = false,
+  }) {
+    if (demo || isLoggedIn) {
       unawaited(load());
     } else {
       onIdentityChanged();
@@ -15,26 +20,52 @@ class OrderDetailViewModel extends SessionViewModel {
   }
   final CommerceRepository repository;
   final int orderId;
+  final bool demo;
   ShopOrder? order;
+  List<AfterSaleClaim> claims = const [];
   bool loading = false, busy = false, invalid = false;
   String? error;
+
+  AfterSaleClaim? get activeClaim {
+    for (final claim in claims) {
+      if (claim.status.isOpen) return claim;
+    }
+    return null;
+  }
+
+  AfterSaleClaim? get latestClaim => claims.isEmpty ? null : claims.first;
+
+  bool get canApplyAfterSale =>
+      order != null && order!.canRequestAfterSale && activeClaim == null;
+
   @override
   void onIdentityChanged() {
+    if (demo) return;
     invalid = true;
     order = null;
+    claims = const [];
     loading = busy = false;
     error = '登录状态已改变，请返回订单列表';
   }
 
   Future<void> load() async {
-    if (disposed || invalid || !isLoggedIn || loading || busy) return;
+    if (disposed || invalid || (!demo && !isLoggedIn) || loading || busy) {
+      return;
+    }
     final token = revision;
     loading = true;
     error = null;
     notifyListeners();
     try {
       final result = await repository.orderDetail(orderId);
-      if (token == revision) order = result;
+      List<AfterSaleClaim> loadedClaims = const [];
+      try {
+        loadedClaims = await repository.orderAfterSales(orderId);
+      } catch (_) {}
+      if (token == revision) {
+        order = result;
+        claims = loadedClaims;
+      }
     } catch (e) {
       if (token == revision) error = e.toString();
     } finally {

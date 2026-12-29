@@ -34,6 +34,40 @@ OrderStatus decodeOrderStatus(String raw) => switch (raw.toUpperCase()) {
   _ => OrderStatus.unknown,
 };
 
+extension NextAfterSaleType on AfterSaleType {
+  String get wireValue => switch (this) {
+    AfterSaleType.refundOnly => 'REFUND_ONLY',
+    AfterSaleType.returnAndRefund => 'RETURN_AND_REFUND',
+  };
+}
+
+AfterSaleType decodeAfterSaleType(String raw) => switch (raw.toUpperCase()) {
+  'RETURN_AND_REFUND' => AfterSaleType.returnAndRefund,
+  _ => AfterSaleType.refundOnly,
+};
+
+AfterSaleStatus decodeAfterSaleStatus(String raw) =>
+    switch (raw.toUpperCase()) {
+      'REQUESTED' => AfterSaleStatus.requested,
+      'REJECTED' => AfterSaleStatus.rejected,
+      'ESCALATED' => AfterSaleStatus.escalated,
+      'AWAITING_RETURN' => AfterSaleStatus.awaitingReturn,
+      'RETURN_SHIPPED' => AfterSaleStatus.returnShipped,
+      'REFUNDING' => AfterSaleStatus.refunding,
+      'REFUNDED' => AfterSaleStatus.refunded,
+      'WITHDRAWN' => AfterSaleStatus.withdrawn,
+      'CLOSED' => AfterSaleStatus.closed,
+      _ => AfterSaleStatus.unknown,
+    };
+
+AfterSaleActor decodeAfterSaleActor(String raw) => switch (raw.toUpperCase()) {
+  'BUYER' => AfterSaleActor.buyer,
+  'MERCHANT' => AfterSaleActor.merchant,
+  'ADMIN' => AfterSaleActor.admin,
+  'SYSTEM' => AfterSaleActor.system,
+  _ => AfterSaleActor.unknown,
+};
+
 extension NextCommunitySort on CommunitySort {
   String get wireValue => switch (this) {
     CommunitySort.latestReply => 'latest-reply',

@@ -17,6 +17,7 @@ class OrdersScreen extends StatefulWidget {
     required this.images,
     required this.onLogin,
     required this.onOpenOrder,
+    this.onOpenAfterSales,
     this.demo = false,
   });
 
@@ -25,6 +26,7 @@ class OrdersScreen extends StatefulWidget {
   final MediaImageCache images;
   final VoidCallback onLogin;
   final Future<void> Function(int) onOpenOrder;
+  final Future<void> Function()? onOpenAfterSales;
   final bool demo;
 
   @override
@@ -82,14 +84,14 @@ class _OrdersScreenState extends State<OrdersScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    if (!widget.session.isLoggedIn) {
+    if (!widget.session.isLoggedIn && !widget.demo) {
       return Scaffold(
         appBar: AppBar(title: const Text('我的订单')),
         body: StatePanel(
-          message: widget.demo ? '离线演示不包含订单数据' : '登录后查看周边购买订单',
+          message: '登录后查看周边购买订单',
           icon: Icons.receipt_long_outlined,
           actionLabel: '登录',
-          action: widget.demo ? null : widget.onLogin,
+          action: widget.onLogin,
         ),
       );
     }
@@ -101,7 +103,17 @@ class _OrdersScreenState extends State<OrdersScreen> {
       OrderStatus.fulfilled,
     ];
     return Scaffold(
-      appBar: AppBar(title: const Text('我的订单')),
+      appBar: AppBar(
+        title: const Text('我的订单'),
+        actions: [
+          if (widget.onOpenAfterSales != null)
+            TextButton.icon(
+              onPressed: widget.onOpenAfterSales,
+              icon: const Icon(Icons.support_agent_outlined, size: 18),
+              label: const Text('售后记录'),
+            ),
+        ],
+      ),
       body: Column(
         children: [
           SingleChildScrollView(
@@ -212,11 +224,17 @@ class OrderDetailScreen extends StatefulWidget {
     required this.repository,
     required this.orderId,
     required this.session,
+    this.onApplyAfterSale,
+    this.onOpenAfterSale,
+    this.demo = false,
   });
 
   final CommerceRepository repository;
   final int orderId;
   final Session session;
+  final Future<AfterSaleClaim?> Function(ShopOrder order)? onApplyAfterSale;
+  final Future<void> Function(int afterSaleId)? onOpenAfterSale;
+  final bool demo;
 
   @override
   State<OrderDetailScreen> createState() => _OrderDetailScreenState();
@@ -231,6 +249,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
       widget.repository,
       widget.orderId,
       widget.session,
+      demo: widget.demo,
     )..addListener(_changed);
   }
 
@@ -361,6 +380,20 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                         ),
                       ),
                     ),
+                    if (model.latestClaim != null) ...[
+                      const SizedBox(height: 14),
+                      _OrderAfterSaleCard(
+                        claim: model.latestClaim!,
+                        onOpen: widget.onOpenAfterSale == null
+                            ? null
+                            : () async {
+                                await widget.onOpenAfterSale!(
+                                  model.latestClaim!.id,
+                                );
+                                if (mounted) await model.load();
+                              },
+                      ),
+                    ],
                     const SizedBox(height: 20),
                     Wrap(
                       spacing: 10,
@@ -373,6 +406,25 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
                                 ? null
                                 : () => _perform(OrderAction.cancel),
                             child: const Text('取消订单'),
+                          ),
+                        if (model.canApplyAfterSale &&
+                            widget.onApplyAfterSale != null)
+                          OutlinedButton(
+                            onPressed: model.busy
+                                ? null
+                                : () async {
+                                    final created =
+                                        await widget.onApplyAfterSale!(order);
+                                    if (!mounted) return;
+                                    await model.load();
+                                    if (created != null &&
+                                        mounted &&
+                                        widget.onOpenAfterSale != null) {
+                                      await widget.onOpenAfterSale!(created.id);
+                                      if (mounted) await model.load();
+                                    }
+                                  },
+                            child: const Text('申请售后'),
                           ),
                         if (order.canPay && order.isPointsPayable)
                           FilledButton.tonal(
@@ -445,4 +497,85 @@ class CheckoutResultsScreen extends StatelessWidget {
       },
     ),
   );
+}
+
+class _OrderAfterSaleCard extends StatelessWidget {
+  const _OrderAfterSaleCard({required this.claim, this.onOpen});
+
+  final AfterSaleClaim claim;
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final statusColor = switch (claim.status) {
+      AfterSaleStatus.rejected => scheme.error,
+      AfterSaleStatus.escalated => scheme.tertiary,
+      AfterSaleStatus.refunded => Colors.green.shade700,
+      AfterSaleStatus.withdrawn ||
+      AfterSaleStatus.closed => scheme.onSurfaceVariant,
+      _ => scheme.primary,
+    };
+
+    return Card(
+      shape: AppTheme.cardShapeOf(scheme, radius: 18),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onOpen,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.support_agent_outlined,
+                    size: 18,
+                    color: statusColor,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '售后进度 · ${claim.type.label}',
+                      style: theme.textTheme.titleSmall,
+                    ),
+                  ),
+                  Text(
+                    claim.status.label,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: statusColor,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+              if (claim.reason.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  claim.reason,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+              if (onOpen != null) ...[
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: onOpen,
+                    child: const Text('查看售后详情'),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

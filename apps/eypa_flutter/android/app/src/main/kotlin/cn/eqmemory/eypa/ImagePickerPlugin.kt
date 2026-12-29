@@ -62,7 +62,11 @@ class ImagePickerPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCall
             result.error("image_picker", "已有图片选择正在进行", null)
             return
         }
-        pendingSlot = if (call.argument<String>("slot") == "banner") "banner" else "avatar"
+        pendingSlot = when (call.argument<String>("slot")) {
+            "banner" -> "banner"
+            "evidence" -> "evidence"
+            else -> "avatar"
+        }
         pendingResult = result
         val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -113,7 +117,11 @@ class ImagePickerPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCall
             throw IllegalStateException("Invalid image dimensions")
         }
 
-        val maxTargetSide = if (slot == "banner") 1600 else 512
+        val maxTargetSide = when (slot) {
+            "evidence" -> 2048
+            "banner" -> 1600
+            else -> 512
+        }
         var sampleSize = 1
         while (bounds.outWidth / (sampleSize * 2) >= maxTargetSide &&
             bounds.outHeight / (sampleSize * 2) >= maxTargetSide
@@ -140,43 +148,57 @@ class ImagePickerPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCall
             decoded = rotated
         }
 
-        val targetAspect = if (slot == "banner") 16f / 5f else 1f
         val srcW = decoded.width
         val srcH = decoded.height
-        val srcAspect = srcW.toFloat() / srcH.toFloat()
-
-        val cropW: Int
-        val cropH: Int
-        val cropX: Int
-        val cropY: Int
-        if (srcAspect > targetAspect) {
-            cropH = srcH
-            cropW = max(1, (srcH * targetAspect).roundToInt()).coerceAtMost(srcW)
-            cropX = (srcW - cropW) / 2
-            cropY = 0
-        } else {
-            cropW = srcW
-            cropH = max(1, (srcW / targetAspect).roundToInt()).coerceAtMost(srcH)
-            cropX = 0
-            cropY = (srcH - cropH) / 2
-        }
-
-        val cropped = if (cropX == 0 && cropY == 0 && cropW == srcW && cropH == srcH) {
-            decoded
-        } else {
-            val slice = Bitmap.createBitmap(decoded, cropX, cropY, cropW, cropH)
-            if (slice !== decoded) decoded.recycle()
-            slice
-        }
-
+        val cropped: Bitmap
         val outW: Int
         val outH: Int
-        if (slot == "banner") {
-            outW = cropW.coerceAtMost(1600)
-            outH = max(1, (outW * 5f / 16f).roundToInt())
+        if (slot == "evidence") {
+            cropped = decoded
+            val longEdge = max(srcW, srcH)
+            if (longEdge > 2048) {
+                val ratio = 2048f / longEdge.toFloat()
+                outW = max(1, (srcW * ratio).roundToInt())
+                outH = max(1, (srcH * ratio).roundToInt())
+            } else {
+                outW = srcW
+                outH = srcH
+            }
         } else {
-            outW = cropW.coerceAtMost(512)
-            outH = outW
+            val targetAspect = if (slot == "banner") 16f / 5f else 1f
+            val srcAspect = srcW.toFloat() / srcH.toFloat()
+
+            val cropW: Int
+            val cropH: Int
+            val cropX: Int
+            val cropY: Int
+            if (srcAspect > targetAspect) {
+                cropH = srcH
+                cropW = max(1, (srcH * targetAspect).roundToInt()).coerceAtMost(srcW)
+                cropX = (srcW - cropW) / 2
+                cropY = 0
+            } else {
+                cropW = srcW
+                cropH = max(1, (srcW / targetAspect).roundToInt()).coerceAtMost(srcH)
+                cropX = 0
+                cropY = (srcH - cropH) / 2
+            }
+
+            cropped = if (cropX == 0 && cropY == 0 && cropW == srcW && cropH == srcH) {
+                decoded
+            } else {
+                val slice = Bitmap.createBitmap(decoded, cropX, cropY, cropW, cropH)
+                if (slice !== decoded) decoded.recycle()
+                slice
+            }
+
+            if (slot == "banner") {
+                outW = cropW.coerceAtMost(1600)
+                outH = max(1, (outW * 5f / 16f).roundToInt())
+            } else {
+                outW = cropW.coerceAtMost(512)
+                outH = outW
+            }
         }
 
         val scaled = if (cropped.width == outW && cropped.height == outH) {
