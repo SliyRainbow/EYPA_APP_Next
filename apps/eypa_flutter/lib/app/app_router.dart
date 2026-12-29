@@ -630,6 +630,8 @@ class AppRouter {
       session: dependencies.session,
       oauth: dependencies.oauth,
       profiles: dependencies.profiles,
+      imagePicker: dependencies.imagePicker,
+      images: dependencies.images,
       demo: dependencies.demo,
       onApplyAfterSale: (order) => applyAfterSale(context, order),
       onOpenAfterSale: (afterSaleId) => afterSaleDetail(context, afterSaleId),

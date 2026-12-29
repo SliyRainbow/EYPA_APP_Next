@@ -1,14 +1,17 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/paging/paged_list_view_model.dart';
 import '../../design_system/app_theme.dart';
+import '../../design_system/components/media_image.dart';
 import '../../design_system/components/paged_list.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../domain/models/commerce.dart';
 import '../../domain/repositories/commerce_repository.dart';
 import '../../domain/repositories/profile_repository.dart';
+import '../../platform/images/image_picker_service.dart';
 import '../../platform/oauth/oauth_launcher.dart';
 import 'order_detail_view_model.dart';
 
@@ -231,6 +234,8 @@ class OrderDetailScreen extends StatefulWidget {
     this.onOpenAfterSale,
     this.oauth,
     this.profiles,
+    this.imagePicker,
+    this.images,
     this.demo = false,
   });
 
@@ -241,6 +246,8 @@ class OrderDetailScreen extends StatefulWidget {
   final Future<void> Function(int afterSaleId)? onOpenAfterSale;
   final OAuthLauncher? oauth;
   final ProfileRepository? profiles;
+  final ImagePickerService? imagePicker;
+  final MediaImageCache? images;
   final bool demo;
 
   @override
@@ -313,6 +320,24 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
 
   Future<void> _syncPayment({bool automatic = false}) async {
     _showSnack(await model.syncPayment(automatic: automatic));
+  }
+
+  Future<void> _openEvaluationSheet(ShopOrderLine line) async {
+    final submitted = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (_) => _OrderEvaluationSheet(
+        line: line,
+        model: model,
+        imagePicker: widget.imagePicker,
+        images: widget.images,
+      ),
+    );
+    if (submitted == true) {
+      _showSnack('评价已提交');
+    }
   }
 
   @override
@@ -409,15 +434,47 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
                             const Divider(height: 18),
                             for (final line in order.lines)
                               Padding(
-                                padding: const EdgeInsets.only(bottom: 10),
-                                child: Row(
+                                padding: const EdgeInsets.only(bottom: 12),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Expanded(
-                                      child: Text(
-                                        '${line.productTitle}\n${line.skuName}',
-                                      ),
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            '${line.productTitle}\n${line.skuName}',
+                                          ),
+                                        ),
+                                        Text('×${line.quantity}'),
+                                      ],
                                     ),
-                                    Text('×${line.quantity}'),
+                                    if (model.evaluationForLine(line.id)
+                                        case final evaluation?) ...[
+                                      const SizedBox(height: 8),
+                                      _OrderLineEvaluationSummary(
+                                        evaluation: evaluation,
+                                        images: widget.images,
+                                      ),
+                                    ] else if (model.canEvaluateLine(line)) ...[
+                                      const SizedBox(height: 8),
+                                      Align(
+                                        alignment: Alignment.centerRight,
+                                        child: OutlinedButton.icon(
+                                          key: ValueKey(
+                                            'order-line-evaluate-${line.id}',
+                                          ),
+                                          onPressed: actionDisabled
+                                              ? null
+                                              : () =>
+                                                    _openEvaluationSheet(line),
+                                          icon: const Icon(
+                                            Icons.rate_review_outlined,
+                                            size: 18,
+                                          ),
+                                          label: const Text('评价'),
+                                        ),
+                                      ),
+                                    ],
                                   ],
                                 ),
                               ),
@@ -1054,6 +1111,545 @@ class _OrderAfterSaleCard extends StatelessWidget {
               ],
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _OrderLineEvaluationSummary extends StatelessWidget {
+  const _OrderLineEvaluationSummary({required this.evaluation, this.images});
+
+  final MyOrderEvaluation evaluation;
+  final MediaImageCache? images;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Container(
+      key: ValueKey('order-line-evaluation-${evaluation.orderLineId}'),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var star = 1; star <= 5; star++)
+                    Icon(
+                      star <= evaluation.score
+                          ? Icons.star_rounded
+                          : Icons.star_outline_rounded,
+                      size: 16,
+                      color: star <= evaluation.score
+                          ? Colors.amber.shade700
+                          : scheme.outlineVariant,
+                    ),
+                ],
+              ),
+              Text(
+                evaluation.systemDefault ? '系统默认好评' : '已评价',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurface,
+                ),
+              ),
+              if (evaluation.createdAt.isNotEmpty)
+                Text(
+                  evaluation.createdAt,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              if (evaluation.anonymous)
+                Text(
+                  '· 匿名',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+            ],
+          ),
+          if (evaluation.content.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(evaluation.content, style: theme.textTheme.bodyMedium),
+          ],
+          if (evaluation.imageUrls.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final url in evaluation.imageUrls)
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: SizedBox(
+                      width: 56,
+                      height: 56,
+                      child: images != null
+                          ? MediaImage(
+                              source: url,
+                              cache: images!,
+                              fit: BoxFit.cover,
+                              decodeWidth: 160,
+                            )
+                          : ColoredBox(
+                              color: scheme.surfaceContainerHighest,
+                              child: Icon(
+                                Icons.image_outlined,
+                                color: scheme.onSurfaceVariant,
+                                size: 20,
+                              ),
+                            ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+          if (evaluation.hidden) ...[
+            const SizedBox(height: 6),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Icon(
+                    Icons.visibility_off_outlined,
+                    size: 15,
+                    color: scheme.error,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    evaluation.hiddenReason.isNotEmpty
+                        ? '该评价已被平台隐藏（原因：${evaluation.hiddenReason}）'
+                        : '该评价已被平台隐藏',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.error,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          if (evaluation.replyContent.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text.rich(
+              TextSpan(
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+                children: [
+                  TextSpan(
+                    text: '商家回复：',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                  TextSpan(text: evaluation.replyContent),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _OrderEvaluationSheet extends StatefulWidget {
+  const _OrderEvaluationSheet({
+    required this.line,
+    required this.model,
+    this.imagePicker,
+    this.images,
+  });
+
+  final ShopOrderLine line;
+  final OrderDetailViewModel model;
+  final ImagePickerService? imagePicker;
+  final MediaImageCache? images;
+
+  @override
+  State<_OrderEvaluationSheet> createState() => _OrderEvaluationSheetState();
+}
+
+class _OrderEvaluationSheetState extends State<_OrderEvaluationSheet> {
+  static const _scoreLabels = ['', '非常差', '较差', '一般', '满意', '非常满意'];
+
+  final TextEditingController _contentController = TextEditingController();
+  final List<({String url, Uint8List? previewBytes})> _photos = [];
+  int _score = 0;
+  bool _anonymous = false;
+  bool _uploading = false;
+  bool _submitting = false;
+  String? _error;
+
+  bool get _canSubmit => _score >= 1 && !_submitting && !_uploading;
+
+  @override
+  void dispose() {
+    _contentController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickAndUploadImage() async {
+    final picker = widget.imagePicker;
+    if (picker == null || _uploading || _submitting) return;
+    if (_photos.length >= MyOrderEvaluation.maxImages) return;
+    setState(() {
+      _uploading = true;
+      _error = null;
+    });
+    try {
+      final picked = await picker.pickEvidenceImage();
+      if (!mounted || picked == null) return;
+      final url = await widget.model.repository.uploadEvaluationImage(picked);
+      if (!mounted) return;
+      if (!_photos.any((p) => p.url == url) &&
+          _photos.length < MyOrderEvaluation.maxImages) {
+        setState(() {
+          _photos.add((url: url, previewBytes: picked.bytes));
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = '$e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _uploading = false);
+      }
+    }
+  }
+
+  void _removePhoto(int index) {
+    if (_submitting || _uploading) return;
+    setState(() => _photos.removeAt(index));
+  }
+
+  Future<void> _submit() async {
+    if (!_canSubmit) return;
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    final result = await widget.model.submitEvaluation(
+      lineId: widget.line.id,
+      score: _score,
+      content: _contentController.text,
+      imageUrls: [for (final p in _photos) p.url],
+      anonymous: _anonymous,
+    );
+    if (!mounted) return;
+    if (result.evaluation != null) {
+      Navigator.of(context).pop(true);
+      return;
+    }
+    setState(() {
+      _submitting = false;
+      _error = result.error ?? '提交评价失败，请稍后重试';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final viewInsets = MediaQuery.viewInsetsOf(context);
+    return Padding(
+      padding: EdgeInsets.only(bottom: viewInsets.bottom),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '评价商品',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    widget.line.productTitle,
+                    style: theme.textTheme.titleSmall,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (widget.line.skuName.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      widget.line.skuName,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Text('评分', style: theme.textTheme.titleSmall),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Row(
+                    children: [
+                      for (var star = 1; star <= 5; star++)
+                        IconButton(
+                          key: ValueKey('evaluation-star-$star'),
+                          tooltip: '$star 星',
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                            width: 38,
+                            height: 38,
+                          ),
+                          onPressed: _submitting
+                              ? null
+                              : () => setState(() => _score = star),
+                          icon: Icon(
+                            star <= _score
+                                ? Icons.star_rounded
+                                : Icons.star_border_rounded,
+                            size: 30,
+                            color: star <= _score
+                                ? Colors.amber.shade700
+                                : scheme.outline,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                Text(
+                  _score == 0 ? '请选择评分' : _scoreLabels[_score],
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const ValueKey('evaluation-content-field'),
+              controller: _contentController,
+              enabled: !_submitting,
+              maxLines: 4,
+              maxLength: MyOrderEvaluation.maxContentLength,
+              decoration: InputDecoration(
+                labelText: '评价内容（选填）',
+                hintText: '分享你的使用体验，帮助其他小伙伴参考',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+            if (widget.imagePicker != null) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Text('晒图（选填）', style: theme.textTheme.titleSmall),
+                  const Spacer(),
+                  Text(
+                    '${_photos.length}/${MyOrderEvaluation.maxImages}',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  for (var i = 0; i < _photos.length; i++)
+                    SizedBox(
+                      width: 76,
+                      height: 76,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Positioned.fill(
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(10),
+                              child:
+                                  _photos[i].previewBytes != null &&
+                                      _photos[i].previewBytes!.isNotEmpty
+                                  ? Image.memory(
+                                      _photos[i].previewBytes!,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, _, _) => ColoredBox(
+                                        color: scheme.surfaceContainerHighest,
+                                        child: Icon(
+                                          Icons.image_outlined,
+                                          color: scheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    )
+                                  : widget.images != null
+                                  ? MediaImage(
+                                      source: _photos[i].url,
+                                      cache: widget.images!,
+                                      fit: BoxFit.cover,
+                                      decodeWidth: 200,
+                                    )
+                                  : ColoredBox(
+                                      color: scheme.surfaceContainerHighest,
+                                      child: Icon(
+                                        Icons.image_outlined,
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                            ),
+                          ),
+                          if (!_submitting && !_uploading)
+                            Positioned(
+                              top: -6,
+                              right: -6,
+                              child: Material(
+                                color: scheme.errorContainer,
+                                shape: const CircleBorder(),
+                                child: InkWell(
+                                  customBorder: const CircleBorder(),
+                                  onTap: () => _removePhoto(i),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(4),
+                                    child: Icon(
+                                      Icons.close,
+                                      size: 14,
+                                      color: scheme.onErrorContainer,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  if (_photos.length < MyOrderEvaluation.maxImages)
+                    InkWell(
+                      key: const ValueKey('evaluation-add-photo'),
+                      onTap: (_uploading || _submitting)
+                          ? null
+                          : _pickAndUploadImage,
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        width: 76,
+                        height: 76,
+                        decoration: BoxDecoration(
+                          color: scheme.surfaceContainerHighest.withValues(
+                            alpha: 0.6,
+                          ),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: scheme.outlineVariant),
+                        ),
+                        child: _uploading
+                            ? const Center(
+                                child: SizedBox(
+                                  width: 22,
+                                  height: 22,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.5,
+                                  ),
+                                ),
+                              )
+                            : Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.add_photo_alternate_outlined,
+                                    color: scheme.primary,
+                                    size: 22,
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '添加图片',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: scheme.primary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 8),
+            SwitchListTile.adaptive(
+              key: const ValueKey('evaluation-anonymous-switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('匿名评价'),
+              subtitle: const Text('公开评价时不显示你的昵称与头像'),
+              value: _anonymous,
+              onChanged: _submitting
+                  ? null
+                  : (v) => setState(() => _anonymous = v),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                _error!,
+                style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '评价提交后不可修改',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _submitting
+                      ? null
+                      : () => Navigator.of(context).pop(false),
+                  child: const Text('取消'),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  key: const ValueKey('evaluation-submit-button'),
+                  onPressed: _canSubmit ? _submit : null,
+                  child: _submitting
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text('提交评价'),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );
