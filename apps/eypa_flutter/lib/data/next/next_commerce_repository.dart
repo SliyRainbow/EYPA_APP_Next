@@ -802,6 +802,101 @@ class NextCommerceRepository implements CommerceRepository {
     return _decodeOrder(jsonObject(raw['order'] ?? raw));
   }
 
+  List<int> _decodeOrderIds(Object? raw, List<ShopOrder> fallbackOrders) {
+    if (raw is List) {
+      final ids = <int>[];
+      for (final entry in raw) {
+        final parsed = identifier(entry);
+        if (parsed > 0) ids.add(parsed);
+      }
+      if (ids.isNotEmpty) return List.unmodifiable(ids);
+    }
+    return List.unmodifiable(
+      fallbackOrders.map((order) => order.id).where((id) => id > 0),
+    );
+  }
+
+  @override
+  Future<PaymentGroupLaunchResult> payOrdersBatch(
+    List<int> orderIds, {
+    required OnlinePaymentChannel channel,
+    String? returnTarget,
+  }) async {
+    final normalizedIds = <int>[];
+    final seen = <int>{};
+    for (final id in orderIds) {
+      if (id <= 0) {
+        throw const ApiException('待支付订单编号无效');
+      }
+      if (seen.add(id)) {
+        normalizedIds.add(id);
+      }
+    }
+    if (normalizedIds.isEmpty) {
+      throw const ApiException('请选择至少一笔待支付订单');
+    }
+    final target = returnTarget?.trim() ?? '';
+    final raw = jsonObject(
+      await client.request(
+        'POST',
+        '/api/v1/commerce/orders/pay-batch',
+        requireLogin: true,
+        body: {
+          'orderIds': normalizedIds,
+          'method': 'CASH',
+          'channel': channel.wireValue,
+          if (target.isNotEmpty) 'returnTarget': target,
+        },
+      ),
+    );
+    final groupId = identifier(raw['groupId']);
+    if (groupId <= 0) {
+      throw const ApiException('合并支付单号缺失，请稍后核对订单状态');
+    }
+    final orders = objects(
+      raw['orders'] ?? const [],
+    ).map(_decodeOrder).toList(growable: false);
+    final launchRaw = raw['launchUrl'];
+    final launchUrl = launchRaw is String && launchRaw.trim().isNotEmpty
+        ? launchRaw.trim()
+        : null;
+    return PaymentGroupLaunchResult(
+      groupId: groupId,
+      outTradeNo: '${raw['outTradeNo'] ?? ''}'.trim(),
+      totalAmount: _moneyOrZero(raw['totalAmount']),
+      orderIds: _decodeOrderIds(raw['orderIds'], orders),
+      orders: orders,
+      launchUrl: launchUrl,
+    );
+  }
+
+  @override
+  Future<PaymentGroupSyncResult> syncPaymentGroup(int groupId) async {
+    if (groupId <= 0) {
+      throw const ApiException('合并支付单号无效');
+    }
+    final raw = jsonObject(
+      await client.request(
+        'POST',
+        '/api/v1/commerce/payment-groups/$groupId/sync',
+        requireLogin: true,
+      ),
+    );
+    final resolvedGroupId = identifier(raw['groupId']);
+    final orders = objects(
+      raw['orders'] ?? const [],
+    ).map(_decodeOrder).toList(growable: false);
+    return PaymentGroupSyncResult(
+      groupId: resolvedGroupId > 0 ? resolvedGroupId : groupId,
+      outTradeNo: '${raw['outTradeNo'] ?? ''}'.trim(),
+      status: decodePaymentGroupStatus('${raw['status'] ?? ''}'),
+      totalAmount: _moneyOrZero(raw['totalAmount']),
+      paidAt: '${raw['paidAt'] ?? ''}'.trim(),
+      orderIds: _decodeOrderIds(raw['orderIds'], orders),
+      orders: orders,
+    );
+  }
+
   @override
   Future<WalletRechargeInitiation> initiateWalletRecharge({
     required String amount,

@@ -53,6 +53,12 @@ abstract interface class CommerceRepository {
     String? returnTarget,
   });
   Future<ShopOrder> syncOrderPayment(int orderId);
+  Future<PaymentGroupLaunchResult> payOrdersBatch(
+    List<int> orderIds, {
+    required OnlinePaymentChannel channel,
+    String? returnTarget,
+  });
+  Future<PaymentGroupSyncResult> syncPaymentGroup(int groupId);
   Future<WalletRechargeInitiation> initiateWalletRecharge({
     required String amount,
     required OnlinePaymentChannel channel,

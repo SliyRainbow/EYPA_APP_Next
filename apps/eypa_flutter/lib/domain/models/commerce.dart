@@ -782,6 +782,63 @@ class CashOrderPayment {
   final String? launchUrl;
 }
 
+enum PaymentGroupStatus {
+  created('待支付'),
+  paid('已支付'),
+  cancelled('已失效'),
+  unapplied('待退款处理'),
+  unknown('未知状态');
+
+  const PaymentGroupStatus(this.label);
+  final String label;
+
+  bool get isPaid => this == PaymentGroupStatus.paid;
+  bool get isTerminal =>
+      this == PaymentGroupStatus.paid ||
+      this == PaymentGroupStatus.cancelled ||
+      this == PaymentGroupStatus.unapplied;
+}
+
+class PaymentGroupLaunchResult {
+  PaymentGroupLaunchResult({
+    required this.groupId,
+    required this.outTradeNo,
+    required this.totalAmount,
+    Iterable<int> orderIds = const [],
+    Iterable<ShopOrder> orders = const [],
+    this.launchUrl,
+  }) : orderIds = List.unmodifiable(orderIds),
+       orders = List.unmodifiable(orders);
+
+  final int groupId;
+  final String outTradeNo;
+  final String totalAmount;
+  final List<int> orderIds;
+  final List<ShopOrder> orders;
+  final String? launchUrl;
+}
+
+class PaymentGroupSyncResult {
+  PaymentGroupSyncResult({
+    required this.groupId,
+    required this.outTradeNo,
+    required this.status,
+    required this.totalAmount,
+    this.paidAt = '',
+    Iterable<int> orderIds = const [],
+    Iterable<ShopOrder> orders = const [],
+  }) : orderIds = List.unmodifiable(orderIds),
+       orders = List.unmodifiable(orders);
+
+  final int groupId;
+  final String outTradeNo;
+  final PaymentGroupStatus status;
+  final String totalAmount;
+  final String paidAt;
+  final List<int> orderIds;
+  final List<ShopOrder> orders;
+}
+
 enum WalletRechargeStatus {
   pending('待支付'),
   paid('已到账'),

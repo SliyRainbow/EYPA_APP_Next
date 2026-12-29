@@ -179,4 +179,149 @@ void main() {
       );
     },
   );
+
+  test(
+    'NextCommerceRepository initiates batch CASH payment group and syncs grouped orders',
+    () async {
+      final fixture = NextFixture((request) {
+        if (request.method == 'POST' &&
+            request.url.path == '/api/v1/commerce/orders/pay-batch') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          expect(body, {
+            'orderIds': [101, 102],
+            'method': 'CASH',
+            'channel': 'WECHAT',
+            'returnTarget': 'eypa://payment/return',
+          });
+          return {
+            'groupId': '77',
+            'outTradeNo': 'PG2612290001',
+            'totalAmount': 107.9,
+            'orderIds': ['101', '102'],
+            'orders': [
+              {
+                'id': '101',
+                'orderNo': 'ORD-101',
+                'merchantId': '1',
+                'merchantName': '甲店铺',
+                'status': 'PENDING_PAYMENT',
+                'totalAmount': '39.90',
+                'lines': const [],
+              },
+              {
+                'id': '102',
+                'orderNo': 'ORD-102',
+                'merchantId': '2',
+                'merchantName': '乙店铺',
+                'status': 'PENDING_PAYMENT',
+                'totalAmount': '68.00',
+                'lines': const [],
+              },
+            ],
+            'payment': {
+              'action': 'https://pay.example.com/submit',
+              'method': 'POST',
+              'fields': {'out_trade_no': 'PG2612290001'},
+            },
+            'launchUrl':
+                'https://eqmemory.cn/api/v1/commerce/payments/launch/group_77',
+          };
+        }
+        if (request.method == 'POST' &&
+            request.url.path == '/api/v1/commerce/payment-groups/77/sync') {
+          return {
+            'groupId': 77,
+            'outTradeNo': 'PG2612290001',
+            'status': 'PAID',
+            'totalAmount': '107.90',
+            'paidAt': '2026-12-29T12:00:00Z',
+            'orderIds': [101, 102],
+            'orders': [
+              {
+                'id': '101',
+                'orderNo': 'ORD-101',
+                'merchantId': '1',
+                'merchantName': '甲店铺',
+                'status': 'PAID',
+                'totalAmount': '39.90',
+                'lines': const [],
+              },
+              {
+                'id': '102',
+                'orderNo': 'ORD-102',
+                'merchantId': '2',
+                'merchantName': '乙店铺',
+                'status': 'PAID',
+                'totalAmount': '68.00',
+                'lines': const [],
+              },
+            ],
+          };
+        }
+        throw StateError('Unexpected request ${request.method} ${request.url}');
+      });
+      addTearDown(fixture.dispose);
+      await fixture.session.authorize();
+
+      final repo = NextCommerceRepository(fixture.client);
+      final launch = await repo.payOrdersBatch(
+        const [101, 102, 101],
+        channel: OnlinePaymentChannel.wechat,
+        returnTarget: 'eypa://payment/return',
+      );
+      expect(launch.groupId, 77);
+      expect(launch.outTradeNo, 'PG2612290001');
+      expect(launch.totalAmount, '107.90');
+      expect(launch.orderIds, [101, 102]);
+      expect(launch.orders.map((o) => o.id), [101, 102]);
+      expect(
+        launch.launchUrl,
+        'https://eqmemory.cn/api/v1/commerce/payments/launch/group_77',
+      );
+
+      final synced = await repo.syncPaymentGroup(77);
+      expect(synced.groupId, 77);
+      expect(synced.outTradeNo, 'PG2612290001');
+      expect(synced.status, PaymentGroupStatus.paid);
+      expect(synced.status.isPaid, isTrue);
+      expect(synced.status.isTerminal, isTrue);
+      expect(synced.totalAmount, '107.90');
+      expect(synced.paidAt, '2026-12-29T12:00:00Z');
+      expect(synced.orderIds, [101, 102]);
+      expect(synced.orders.map((o) => o.status), [
+        OrderStatus.paid,
+        OrderStatus.paid,
+      ]);
+    },
+  );
+
+  test(
+    'NextCommerceRepository validates payOrdersBatch inputs and missing groupId',
+    () async {
+      final fixture = NextFixture((request) => {'outTradeNo': 'PG-NO-ID'});
+      addTearDown(fixture.dispose);
+      await fixture.session.authorize();
+
+      final repo = NextCommerceRepository(fixture.client);
+      await expectLater(
+        repo.payOrdersBatch(const [], channel: OnlinePaymentChannel.alipay),
+        throwsA(isA<ApiException>()),
+      );
+      await expectLater(
+        repo.payOrdersBatch(const [
+          101,
+          0,
+        ], channel: OnlinePaymentChannel.alipay),
+        throwsA(isA<ApiException>()),
+      );
+      await expectLater(
+        repo.payOrdersBatch(const [
+          101,
+          102,
+        ], channel: OnlinePaymentChannel.alipay),
+        throwsA(isA<ApiException>()),
+      );
+      await expectLater(repo.syncPaymentGroup(0), throwsA(isA<ApiException>()));
+    },
+  );
 }

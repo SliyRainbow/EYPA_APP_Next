@@ -21,18 +21,32 @@ class _OnlinePaymentCommerce extends DemoCommerceRepository {
     OnlinePaymentChannel.wechat,
   ];
   String? orderLaunchUrl;
+  String? batchLaunchUrl =
+      'https://eqmemory.cn/api/v1/commerce/payments/launch/group_ticket';
   String? rechargeLaunchUrl =
       'https://eqmemory.cn/api/v1/commerce/payments/launch/recharge_ticket';
   OrderStatus orderStatus = OrderStatus.pendingPayment;
   OrderStatus statusAfterOrderSync = OrderStatus.paid;
+  PaymentGroupStatus groupStatusAfterSync = PaymentGroupStatus.paid;
   WalletRechargeStatus statusAfterRechargeSync = WalletRechargeStatus.paid;
 
   final initiatedOrderPays =
       <({int orderId, OnlinePaymentChannel channel, String? returnTarget})>[];
   final syncedOrderIds = <int>[];
+  final initiatedBatchPays =
+      <
+        ({
+          List<int> orderIds,
+          OnlinePaymentChannel channel,
+          String? returnTarget,
+        })
+      >[];
+  final syncedGroupIds = <int>[];
   final initiatedRecharges =
       <({String amount, OnlinePaymentChannel channel, String? returnTarget})>[];
   final syncedPayNos = <String>[];
+  final Map<int, List<int>> _groupOrders = {};
+  int _nextGroupId = 500;
 
   ShopOrder _buildOrder(int id, OrderStatus status) => ShopOrder(
     id: id,
@@ -86,6 +100,50 @@ class _OnlinePaymentCommerce extends DemoCommerceRepository {
     syncedOrderIds.add(orderId);
     orderStatus = statusAfterOrderSync;
     return _buildOrder(orderId, orderStatus);
+  }
+
+  @override
+  Future<PaymentGroupLaunchResult> payOrdersBatch(
+    List<int> orderIds, {
+    required OnlinePaymentChannel channel,
+    String? returnTarget,
+  }) async {
+    final ids = List<int>.unmodifiable(orderIds);
+    initiatedBatchPays.add((
+      orderIds: ids,
+      channel: channel,
+      returnTarget: returnTarget,
+    ));
+    final groupId = _nextGroupId++;
+    _groupOrders[groupId] = ids;
+    return PaymentGroupLaunchResult(
+      groupId: groupId,
+      outTradeNo: 'PG-$groupId',
+      totalAmount: '107.90',
+      orderIds: ids,
+      orders: [
+        for (final id in ids) _buildOrder(id, OrderStatus.pendingPayment),
+      ],
+      launchUrl: batchLaunchUrl,
+    );
+  }
+
+  @override
+  Future<PaymentGroupSyncResult> syncPaymentGroup(int groupId) async {
+    syncedGroupIds.add(groupId);
+    final ids = _groupOrders[groupId] ?? const <int>[];
+    final nextOrderStatus = groupStatusAfterSync.isPaid
+        ? OrderStatus.paid
+        : OrderStatus.pendingPayment;
+    return PaymentGroupSyncResult(
+      groupId: groupId,
+      outTradeNo: 'PG-$groupId',
+      status: groupStatusAfterSync,
+      totalAmount: '107.90',
+      paidAt: groupStatusAfterSync.isPaid ? '2026-12-29T12:00:00Z' : '',
+      orderIds: ids,
+      orders: [for (final id in ids) _buildOrder(id, nextOrderStatus)],
+    );
   }
 
   @override
@@ -317,6 +375,186 @@ void main() {
 
       expect(commerce.syncedOrderIds, [88]);
       expect(find.text('待发货'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'CheckoutResultsScreen launches single batch cash handoff for multiple pending orders and syncs all on deep-link return',
+    (tester) async {
+      final commerce = _OnlinePaymentCommerce();
+      final oauth = FakeOAuthLauncher(
+        redirectUri: Uri.parse('eypa-dev://oauth/callback'),
+      );
+      final deps = testDependencies(commerce: commerce);
+      addTearDown(deps.dispose);
+      addTearDown(oauth.dispose);
+      await deps.session.authorize();
+      final openedOrderIds = <int>[];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CheckoutResultsScreen(
+            receipts: const [
+              CheckoutReceipt(
+                id: 101,
+                orderNo: 'ORD-101',
+                merchantId: 1,
+                status: OrderStatus.pendingPayment,
+                totalAmount: '39.90',
+                cashPayable: true,
+              ),
+              CheckoutReceipt(
+                id: 102,
+                orderNo: 'ORD-102',
+                merchantId: 2,
+                status: OrderStatus.pendingPayment,
+                totalAmount: '68.00',
+                cashPayable: true,
+              ),
+              CheckoutReceipt(
+                id: 103,
+                orderNo: 'ORD-103',
+                merchantId: 3,
+                status: OrderStatus.pendingPayment,
+                totalAmount: '0.00',
+                totalPoints: 200,
+                cashPayable: false,
+                pointsPayable: true,
+              ),
+            ],
+            session: deps.session,
+            generation: deps.session.generation,
+            onOpen: openedOrderIds.add,
+            repository: commerce,
+            oauth: oauth,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Single combined CTA for the 2 cash-payable orders, excluding the Points-only order
+      expect(find.text('共 2 笔待支付现金订单，合计 ¥107.90'), findsOneWidget);
+      expect(find.text('合并在线支付（¥107.90）'), findsOneWidget);
+      expect(find.text('使用支付宝支付'), findsNothing);
+
+      // Individual order cards remain tappable
+      await tester.tap(find.text('订单号：ORD-102'));
+      await tester.pumpAndSettle();
+      expect(openedOrderIds, [102]);
+
+      // Select WeChat and trigger combined batch payment
+      await tester.tap(find.text('微信支付'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('合并在线支付（¥107.90）'));
+      await tester.pumpAndSettle();
+
+      expect(commerce.initiatedOrderPays, isEmpty);
+      expect(commerce.initiatedBatchPays, hasLength(1));
+      expect(commerce.initiatedBatchPays.single.orderIds, [101, 102]);
+      expect(
+        commerce.initiatedBatchPays.single.channel,
+        OnlinePaymentChannel.wechat,
+      );
+      expect(
+        commerce.initiatedBatchPays.single.returnTarget,
+        'eypa-dev://payment/return',
+      );
+      expect(oauth.openedUrls, [
+        Uri.parse(
+          'https://eqmemory.cn/api/v1/commerce/payments/launch/group_ticket',
+        ),
+      ]);
+      expect(find.text('我已完成支付 / 刷新状态'), findsOneWidget);
+
+      // Deep-link return with groupId refreshes both grouped orders in place
+      oauth.emitPaymentCallback(
+        Uri.parse('eypa-dev://payment/return?groupId=500'),
+      );
+      await tester.pumpAndSettle();
+
+      expect(commerce.syncedGroupIds, [500]);
+      expect(find.text('待发货'), findsNWidgets(2));
+      expect(
+        find.text(OrderStatus.pendingPayment.label),
+        findsOneWidget,
+      ); // Points-only order untouched
+      expect(find.text('合并在线支付（¥107.90）'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'CheckoutResultsScreen batch payment rejects non-HTTPS launchUrl and supports resume + manual group sync',
+    (tester) async {
+      final commerce = _OnlinePaymentCommerce()
+        ..batchLaunchUrl = 'http://insecure.example.com/group';
+      final oauth = FakeOAuthLauncher();
+      final deps = testDependencies(commerce: commerce);
+      addTearDown(deps.dispose);
+      addTearDown(oauth.dispose);
+      await deps.session.authorize();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CheckoutResultsScreen(
+            receipts: const [
+              CheckoutReceipt(
+                id: 201,
+                orderNo: 'ORD-201',
+                merchantId: 1,
+                status: OrderStatus.pendingPayment,
+                totalAmount: '20.00',
+                cashPayable: true,
+              ),
+              CheckoutReceipt(
+                id: 202,
+                orderNo: 'ORD-202',
+                merchantId: 2,
+                status: OrderStatus.pendingPayment,
+                totalAmount: '30.00',
+                cashPayable: true,
+              ),
+            ],
+            session: deps.session,
+            generation: deps.session.generation,
+            onOpen: (_) {},
+            repository: commerce,
+            oauth: oauth,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('合并在线支付（¥50.00）'));
+      await tester.pumpAndSettle();
+      expect(oauth.openedUrls, isEmpty);
+      expect(find.textContaining('在线支付链接无效'), findsOneWidget);
+
+      // Fix launchUrl, keep group CREATED on resume, then settle on manual tap
+      commerce.batchLaunchUrl =
+          'https://eqmemory.cn/api/v1/commerce/payments/launch/group_valid';
+      commerce.groupStatusAfterSync = PaymentGroupStatus.created;
+      ScaffoldMessenger.of(
+        tester.element(find.byType(CheckoutResultsScreen)),
+      ).clearSnackBars();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('合并在线支付（¥50.00）'));
+      await tester.pumpAndSettle();
+      expect(oauth.openedUrls, hasLength(1));
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(commerce.syncedGroupIds, [501]);
+      expect(find.text(OrderStatus.pendingPayment.label), findsNWidgets(2));
+
+      commerce.groupStatusAfterSync = PaymentGroupStatus.paid;
+      ScaffoldMessenger.of(
+        tester.element(find.byType(CheckoutResultsScreen)),
+      ).clearSnackBars();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('我已完成支付 / 刷新状态'));
+      await tester.pumpAndSettle();
+      expect(commerce.syncedGroupIds, [501, 501]);
+      expect(find.text('待发货'), findsNWidgets(2));
     },
   );
 
