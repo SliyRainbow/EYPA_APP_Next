@@ -1,5 +1,6 @@
 import '../models/collection_folder.dart';
 import '../models/content_section.dart';
+import '../models/following_feed.dart';
 import '../models/page_slice.dart';
 import '../models/recommendation_preferences.dart';
 import '../models/resource.dart';
@@ -9,7 +10,11 @@ abstract interface class ResourceRepository {
   /// A new seed starts a fresh recommendation order.
   Future<PageSlice<Resource>> recommendations(int page, {required int seed});
   Future<PageSlice<Resource>> latestFeed(int page);
-  Future<PageSlice<Resource>> followingFeed(int page);
+  Future<FollowingFeedPage> followingFeed(
+    int page, {
+    FollowingFeedSource source = FollowingFeedSource.all,
+  });
+  Future<List<SuggestedCreator>> suggestedCreators({int size = 8});
   Future<PageSlice<Resource>> page(int page, {String? query, int? category});
   Future<PageSlice<Resource>> categoryFeed(
     int page, {

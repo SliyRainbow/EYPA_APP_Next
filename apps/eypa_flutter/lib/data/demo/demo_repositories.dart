@@ -3,6 +3,7 @@ import 'package:eypa/domain/models/active_session.dart';
 import 'package:eypa/domain/models/collection_folder.dart';
 import 'package:eypa/domain/models/resource.dart';
 import 'package:eypa/domain/models/content_section.dart';
+import 'package:eypa/domain/models/following_feed.dart';
 import 'package:eypa/domain/models/community_post.dart';
 import 'package:eypa/domain/models/comment.dart';
 import 'package:eypa/domain/models/commerce.dart';
@@ -302,9 +303,74 @@ class DemoResourceRepository implements ResourceRepository {
   @override
   Future<PageSlice<Resource>> latestFeed(int page) => this.page(page);
 
+  static final List<FollowingFeedItem> _demoFollowingItems = [
+    FollowingContentItem(
+      content: resources[0],
+      publishedAt: resources[0].date,
+      liked: true,
+    ),
+    FollowingForumTopicItem(
+      topic: const CommunityPost(
+        id: 201,
+        title: '秋季新番分镜与声音设计交流贴',
+        author: 'EYPA 演示编辑部',
+        authorId: 1001,
+        avatar: '',
+        body: '欢迎大家一起分享本季印象最深的画面调度和配乐片段。',
+        plate: '创作交流',
+        boardSlug: 'creative',
+        date: '2026-04-02 18:30',
+        replies: 18,
+        views: 420,
+        favorites: 12,
+        tags: ['分镜', '交流'],
+      ),
+      publishedAt: '2026-04-02 18:30',
+      excerpt: '欢迎大家一起分享本季印象最深的画面调度和配乐片段。',
+    ),
+    FollowingContentItem(content: resources[1], publishedAt: resources[1].date),
+  ];
+
+  static const List<SuggestedCreator> _demoSuggestedCreators = [
+    SuggestedCreator(
+      id: 1001,
+      displayName: 'EYPA 演示编辑部',
+      bio: '持续分享动画、音乐与独立游戏创作笔记',
+      level: 5,
+      works: 18,
+      likes: 640,
+    ),
+    SuggestedCreator(
+      id: 1002,
+      displayName: '声景工坊',
+      bio: '合成器原声与环境音效制作',
+      level: 4,
+      works: 9,
+      likes: 310,
+    ),
+  ];
+
   @override
-  Future<PageSlice<Resource>> followingFeed(int page) async =>
-      PageSlice(page == 1 ? resources.take(3) : const [], false);
+  Future<FollowingFeedPage> followingFeed(
+    int page, {
+    FollowingFeedSource source = FollowingFeedSource.all,
+  }) async {
+    if (page > 1) {
+      return FollowingFeedPage(const [], false, followingAnyone: true);
+    }
+    final filtered = _demoFollowingItems.where((item) {
+      return switch (source) {
+        FollowingFeedSource.all => true,
+        FollowingFeedSource.content => item is FollowingContentItem,
+        FollowingFeedSource.forumTopic => item is FollowingForumTopicItem,
+      };
+    });
+    return FollowingFeedPage(filtered, false, followingAnyone: true);
+  }
+
+  @override
+  Future<List<SuggestedCreator>> suggestedCreators({int size = 8}) async =>
+      _demoSuggestedCreators.take(size.clamp(1, 24)).toList(growable: false);
 
   @override
   Future<PageSlice<Resource>> page(

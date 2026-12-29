@@ -5,6 +5,7 @@ import 'package:eypa/core/media/media_gateway.dart';
 import 'package:eypa/core/network/api_client.dart';
 import 'package:eypa/data/next/next_resource_repository.dart';
 import 'package:eypa/domain/models/content_section.dart';
+import 'package:eypa/domain/models/following_feed.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import '../support/next_fixture.dart';
@@ -398,6 +399,208 @@ void main() {
           score: 12.5,
         ),
       ]);
+    },
+  );
+
+  test(
+    'followingFeed serializes source filter (ALL omits source, CONTENT and FORUM_TOPIC pass source) and preserves independent cursors',
+    () async {
+      final fixture = NextFixture((request) {
+        expect(request.url.path, '/api/v1/feed/following');
+        final source = request.url.queryParameters['source'];
+        return {
+          'items': const [],
+          'nextCursor': 'cursor-${source ?? 'ALL'}',
+          'hasMore': true,
+          'followingAnyone': true,
+        };
+      });
+      addTearDown(fixture.dispose);
+      await fixture.session.login('tester', 'password');
+      final repository = NextResourceRepository(fixture.client);
+
+      final allPage1 = await repository.followingFeed(1);
+      expect(
+        fixture.requests.last.url.queryParameters.containsKey('source'),
+        isFalse,
+      );
+      expect(allPage1.hasMore, isTrue);
+      expect(allPage1.nextCursor, 'cursor-ALL');
+      expect(allPage1.followingAnyone, isTrue);
+
+      final contentPage1 = await repository.followingFeed(
+        1,
+        source: FollowingFeedSource.content,
+      );
+      expect(fixture.requests.last.url.queryParameters['source'], 'CONTENT');
+      expect(contentPage1.nextCursor, 'cursor-CONTENT');
+
+      final topicPage1 = await repository.followingFeed(
+        1,
+        source: FollowingFeedSource.forumTopic,
+      );
+      expect(
+        fixture.requests.last.url.queryParameters['source'],
+        'FORUM_TOPIC',
+      );
+      expect(topicPage1.nextCursor, 'cursor-FORUM_TOPIC');
+
+      await repository.followingFeed(2, source: FollowingFeedSource.all);
+      expect(fixture.requests.last.url.queryParameters['cursor'], 'cursor-ALL');
+      expect(
+        fixture.requests.last.url.queryParameters.containsKey('source'),
+        isFalse,
+      );
+
+      await repository.followingFeed(2, source: FollowingFeedSource.forumTopic);
+      expect(
+        fixture.requests.last.url.queryParameters['cursor'],
+        'cursor-FORUM_TOPIC',
+      );
+      expect(
+        fixture.requests.last.url.queryParameters['source'],
+        'FORUM_TOPIC',
+      );
+    },
+  );
+
+  test(
+    'followingFeed decodes mixed content and forum topic items and preserves followingAnyone metadata',
+    () async {
+      var callCount = 0;
+      final fixture = NextFixture((request) {
+        callCount++;
+        if (callCount == 1) {
+          return {
+            'items': [
+              {
+                'kind': 'CONTENT',
+                'publishedAt': '2026-04-02T10:00:00Z',
+                'content': nextCard(101, type: 'VIDEO'),
+                'topic': null,
+                'liked': true,
+                'favorited': false,
+              },
+              {
+                'kind': 'FORUM_TOPIC',
+                'publishedAt': '2026-04-02T09:30:00Z',
+                'content': null,
+                'topic': {
+                  'id': '305',
+                  'boardSlug': 'creative',
+                  'boardName': '创作交流',
+                  'type': 'QUESTION',
+                  'solved': true,
+                  'title': '分镜草图如何配合配乐节奏？',
+                  'excerpt': '分享一下最近剪辑时的节拍对齐方法。',
+                  'images': ['https://img.example/1.png', ''],
+                  'previewWithheld': false,
+                  'coverImage': 'https://img.example/cover.png',
+                  'viewAccess': 'PUBLIC',
+                  'author': {
+                    'id': '88',
+                    'displayName': '星野创作者',
+                    'avatarUrl': 'https://img.example/avatar.png',
+                  },
+                  'labels': [
+                    {'id': '1', 'kind': 'TOPIC', 'name': '幕后花絮'},
+                    {'id': '2', 'kind': 'TAG', 'name': '分镜'},
+                  ],
+                  'viewCount': 512,
+                  'replyCount': 24,
+                  'favoriteCount': 19,
+                  'publishedAt': '2026-04-02T09:30:00Z',
+                },
+                'liked': false,
+                'favorited': true,
+              },
+              {'kind': 'UNKNOWN', 'publishedAt': '2026-04-02T08:00:00Z'},
+            ],
+            'nextCursor': 'next-1',
+            'hasMore': true,
+            'followingAnyone': true,
+          };
+        }
+        return {
+          'items': const [],
+          'nextCursor': null,
+          'hasMore': false,
+          'followingAnyone': false,
+        };
+      });
+      addTearDown(fixture.dispose);
+      await fixture.session.login('tester', 'password');
+      final repository = NextResourceRepository(fixture.client);
+
+      final page = await repository.followingFeed(1);
+      expect(page.followingAnyone, isTrue);
+      expect(page.hasMore, isTrue);
+      expect(page.nextCursor, 'next-1');
+      expect(page.items, hasLength(2));
+
+      final first = page.items[0] as FollowingContentItem;
+      expect(first.content.id, 101);
+      expect(first.liked, isTrue);
+      expect(first.content.isLiked, isTrue);
+
+      final second = page.items[1] as FollowingForumTopicItem;
+      expect(second.topic.id, 305);
+      expect(second.topic.title, '分镜草图如何配合配乐节奏？');
+      expect(second.topic.plate, '创作交流');
+      expect(second.topic.boardSlug, 'creative');
+      expect(second.topic.author, '星野创作者');
+      expect(second.topic.authorId, 88);
+      expect(second.topic.isQuestion, isTrue);
+      expect(second.topic.solved, isTrue);
+      expect(second.topic.topicSubject, '幕后花絮');
+      expect(second.topic.tags, ['分镜']);
+      expect(second.topic.views, 512);
+      expect(second.topic.replies, 24);
+      expect(second.topic.favorites, 19);
+      expect(second.favorited, isTrue);
+      expect(second.excerpt, '分享一下最近剪辑时的节拍对齐方法。');
+      expect(second.images, ['https://img.example/1.png']);
+      expect(second.previewWithheld, isFalse);
+
+      final empty = await repository.followingFeed(1);
+      expect(empty.items, isEmpty);
+      expect(empty.hasMore, isFalse);
+      expect(empty.followingAnyone, isFalse);
+    },
+  );
+
+  test(
+    'suggestedCreators calls /api/v1/feed/following/suggestions with clamped size and decodes creators',
+    () async {
+      final fixture = NextFixture((request) {
+        expect(request.url.path, '/api/v1/feed/following/suggestions');
+        return [
+          {
+            'id': '42',
+            'displayName': '星海画师',
+            'avatarUrl': 'https://img.example/42.png',
+            'bio': '原创插画与漫画连载',
+            'level': 6,
+            'works': 28,
+            'likes': 1420,
+          },
+          {'id': '0', 'displayName': '无效账号'},
+        ];
+      });
+      addTearDown(fixture.dispose);
+      await fixture.session.login('tester', 'password');
+      final repository = NextResourceRepository(fixture.client);
+
+      final creators = await repository.suggestedCreators(size: 50);
+      expect(fixture.requests.last.url.queryParameters['size'], '24');
+      expect(creators, hasLength(1));
+      expect(creators.single.id, 42);
+      expect(creators.single.displayName, '星海画师');
+      expect(creators.single.bio, '原创插画与漫画连载');
+      expect(creators.single.level, 6);
+      expect(creators.single.works, 28);
+      expect(creators.single.likes, 1420);
+      expect(creators.single.following, isFalse);
     },
   );
 }

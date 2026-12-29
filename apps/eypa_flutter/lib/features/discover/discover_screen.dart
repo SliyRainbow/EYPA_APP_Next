@@ -9,6 +9,7 @@ import '../../domain/models/resource.dart';
 import '../../domain/models/user_profile.dart';
 import '../resources/resource_feed.dart';
 import 'discover_view_model.dart';
+import 'following_feed_view.dart';
 import 'interest_onboarding_sheet.dart';
 import 'recommendation_feedback_sheet.dart';
 
@@ -1203,6 +1204,32 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                   return _buildUserResults();
                 }
                 final activeCat = widget.model.category;
+                if (!_searching &&
+                    activeCat == null &&
+                    widget.model.query == null &&
+                    widget.model.homeMode == HomeFeedMode.following) {
+                  return FollowingFeedView(
+                    model: widget.model,
+                    images: widget.images,
+                    header: _buildHomeFeedBar(context),
+                    onOpenResource: (resource) {
+                      _searchFocus.unfocus();
+                      widget.openResource(resource);
+                    },
+                    onOpenTopic: widget.openTopic == null
+                        ? null
+                        : (post) {
+                            _searchFocus.unfocus();
+                            widget.openTopic!(post);
+                          },
+                    onOpenUser: widget.openUser == null
+                        ? null
+                        : (userId) {
+                            _searchFocus.unfocus();
+                            widget.openUser!(userId);
+                          },
+                  );
+                }
                 final skeletonKind =
                     activeCat != null &&
                         activeCat >= 0 &&
