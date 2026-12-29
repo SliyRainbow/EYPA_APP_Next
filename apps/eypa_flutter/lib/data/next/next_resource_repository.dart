@@ -16,6 +16,8 @@ class NextResourceRepository
     implements ResourceRepository, ResourceReactionRepository {
   NextResourceRepository(this.client, {this.media});
 
+  static final RegExp _danmakuColorPattern = RegExp(r'^#[0-9A-F]{6}$');
+
   final NextClient client;
   final MediaAccessCoordinator? media;
   final _cursor = NextCursorPager<Resource>();
@@ -551,7 +553,7 @@ class NextResourceRepository
             : (double.tryParse('$rawTime') ?? 0.0);
         if (!timeSec.isFinite) continue;
         final rawColor = '${entry['color'] ?? ''}'.trim().toUpperCase();
-        final color = RegExp(r'^#[0-9A-F]{6}$').hasMatch(rawColor)
+        final color = _danmakuColorPattern.hasMatch(rawColor)
             ? rawColor
             : '#FFFFFF';
         final rawMode = number(entry['mode']);

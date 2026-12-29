@@ -54,6 +54,8 @@ class _NextVideoEpisodeRoomSession implements VideoEpisodeRoomSession {
     }
   }
 
+  static final RegExp _danmakuColorPattern = RegExp(r'^#[0-9A-F]{6}$');
+
   final NextClient client;
   final int episodeId;
   final String deviceId;
@@ -261,7 +263,7 @@ class _NextVideoEpisodeRoomSession implements VideoEpisodeRoomSession {
               : (double.tryParse('$rawTime') ?? 0.0);
           if (!sec.isFinite) return;
           final rawColor = '${payload['color'] ?? ''}'.trim().toUpperCase();
-          final color = RegExp(r'^#[0-9A-F]{6}$').hasMatch(rawColor)
+          final color = _danmakuColorPattern.hasMatch(rawColor)
               ? rawColor
               : '#FFFFFF';
           final rawMode = number(payload['mode']);
