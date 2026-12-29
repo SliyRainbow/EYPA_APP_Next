@@ -4,6 +4,7 @@ import 'package:eypa/core/media/media_access_coordinator.dart';
 import 'package:eypa/core/media/media_gateway.dart';
 import 'package:eypa/core/network/api_client.dart';
 import 'package:eypa/data/next/next_resource_repository.dart';
+import 'package:eypa/domain/models/content_section.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import '../support/next_fixture.dart';
@@ -258,6 +259,94 @@ void main() {
       expect(image, [137, 80, 78, 71]);
       expect(transport.requests, hasLength(3));
       expect(transport.closeCalls, 0);
+    },
+  );
+
+  test(
+    'searchAll serializes sort, publishedWithin, tags, and excludeTags with validation bounds',
+    () async {
+      final fixture = NextFixture(
+        (request) => numbered([nextCard(1, type: 'VIDEO')]),
+      );
+      addTearDown(fixture.dispose);
+      final repository = NextResourceRepository(fixture.client);
+
+      await repository.searchAll(
+        2,
+        query: '  pony  ',
+        category: 0,
+        sort: SearchSort.popular,
+        publishedWithin: SearchPublishedWithin.month,
+        tags: [
+          ' 动画 ',
+          '同人短片',
+          '动画',
+          'x' * 61,
+          ...List.generate(12, (i) => 'tag$i'),
+        ],
+        excludeTags: [
+          '剧透',
+          'NSFW',
+          'y' * 61,
+          ...List.generate(12, (i) => 'ex$i'),
+        ],
+      );
+
+      final params = fixture.requests.single.url.queryParameters;
+      expect(fixture.requests.single.url.path, '/api/v1/search/result');
+      expect(params['keyword'], 'pony');
+      expect(params['type'], 'VIDEO');
+      expect(params['page'], '2');
+      expect(params['size'], '20');
+      expect(params['sort'], 'POPULAR');
+      expect(params['publishedWithin'], 'MONTH');
+      final sentTags = params['tags']!.split(',');
+      expect(sentTags, hasLength(10));
+      expect(sentTags.take(3), ['动画', '同人短片', 'tag0']);
+      final sentExcludeTags = params['excludeTags']!.split(',');
+      expect(sentExcludeTags, hasLength(10));
+      expect(sentExcludeTags.take(3), ['剧透', 'NSFW', 'ex0']);
+    },
+  );
+
+  test(
+    'searchAll omits optional filter params when unset and supports every sort/time wire value',
+    () async {
+      final fixture = NextFixture(
+        (request) => numbered([nextCard(1, type: 'LITERATURE')]),
+      );
+      addTearDown(fixture.dispose);
+      final repository = NextResourceRepository(fixture.client);
+
+      await repository.searchAll(1, query: 'story', category: 4, tag: 'legacy');
+      final legacyParams = fixture.requests.last.url.queryParameters;
+      expect(legacyParams['type'], 'LITERATURE');
+      expect(legacyParams['tag'], 'legacy');
+      expect(legacyParams.containsKey('sort'), isFalse);
+      expect(legacyParams.containsKey('publishedWithin'), isFalse);
+      expect(legacyParams.containsKey('tags'), isFalse);
+      expect(legacyParams.containsKey('excludeTags'), isFalse);
+
+      for (final sort in SearchSort.values) {
+        for (final window in SearchPublishedWithin.values) {
+          await repository.searchAll(
+            1,
+            query: 'story',
+            sort: sort,
+            publishedWithin: window,
+          );
+        }
+      }
+      final sortValues = fixture.requests
+          .skip(1)
+          .map((r) => r.url.queryParameters['sort'])
+          .toSet();
+      final timeValues = fixture.requests
+          .skip(1)
+          .map((r) => r.url.queryParameters['publishedWithin'])
+          .toSet();
+      expect(sortValues, {'RELEVANCE', 'NEWEST', 'POPULAR'});
+      expect(timeValues, {'ALL', 'DAY', 'WEEK', 'MONTH', 'YEAR'});
     },
   );
 }

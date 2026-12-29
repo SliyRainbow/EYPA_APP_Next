@@ -7,9 +7,13 @@ import 'package:eypa/platform/oauth/oauth_launcher.dart';
 class AccountFixture extends DemoAccountRepository {
   String nextUsername = 'first';
   final openedPages = <AccountWebPage>[];
+  final requestedAuthModes = <AuthMode>[];
 
   @override
-  Future<AuthenticatedUser> authorize() async {
+  Future<AuthenticatedUser> authorize({
+    AuthMode authMode = AuthMode.login,
+  }) async {
+    requestedAuthModes.add(authMode);
     final username = nextUsername;
     return AuthenticatedUser(
       UserProfile(username == 'second' ? 2 : 1, username, '', '', ''),

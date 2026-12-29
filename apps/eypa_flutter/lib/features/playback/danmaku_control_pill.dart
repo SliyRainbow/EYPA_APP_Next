@@ -12,6 +12,7 @@ class DanmakuControlPill extends StatefulWidget {
     required this.enabled,
     this.onToggle,
     this.onCompose,
+    this.onSettings,
     this.placeholder = '点我发弹幕',
     this.toggleLeading = false,
     this.tone = DanmakuControlTone.surface,
@@ -19,11 +20,13 @@ class DanmakuControlPill extends StatefulWidget {
     this.composeMaxWidth = 160,
     this.composeKey,
     this.toggleKey,
+    this.settingsKey,
   });
 
   final bool enabled;
   final VoidCallback? onToggle;
   final VoidCallback? onCompose;
+  final VoidCallback? onSettings;
   final String placeholder;
 
   /// When `true` (e.g. left-aligned fullscreen bar), the toggle sits on the
@@ -36,6 +39,7 @@ class DanmakuControlPill extends StatefulWidget {
   final double composeMaxWidth;
   final Key? composeKey;
   final Key? toggleKey;
+  final Key? settingsKey;
 
   @override
   State<DanmakuControlPill> createState() => _DanmakuControlPillState();
@@ -105,13 +109,16 @@ class _DanmakuControlPillState extends State<DanmakuControlPill>
     return LayoutBuilder(
       builder: (context, constraints) {
         final hasToggle = widget.onToggle != null;
+        final hasSettings = widget.onSettings != null;
         final toggleWidth = hasToggle
             ? (constraints.maxWidth.isFinite
                   ? math.min(baseToggleWidth, constraints.maxWidth)
                   : baseToggleWidth)
             : 0.0;
+        const baseSettingsWidth = 32.0;
+        final settingsReserved = hasSettings ? (baseSettingsWidth + 1.0) : 0.0;
         final boundedMax = constraints.maxWidth.isFinite
-            ? (constraints.maxWidth - toggleWidth - 2).clamp(
+            ? (constraints.maxWidth - toggleWidth - settingsReserved - 2).clamp(
                 0.0,
                 widget.composeMaxWidth,
               )
@@ -155,6 +162,27 @@ class _DanmakuControlPillState extends State<DanmakuControlPill>
               )
             : const SizedBox.shrink();
 
+        final settingsButton = hasSettings
+            ? Tooltip(
+                message: '弹幕设置',
+                child: InkWell(
+                  key: widget.settingsKey,
+                  onTap: widget.onSettings,
+                  child: SizedBox(
+                    width: baseSettingsWidth,
+                    height: height,
+                    child: Center(
+                      child: Icon(
+                        Icons.tune_rounded,
+                        size: isOverlay ? 16.5 : 16,
+                        color: textColor,
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            : null;
+
         return AnimatedContainer(
           duration: const Duration(milliseconds: 220),
           curve: Curves.easeOutCubic,
@@ -176,8 +204,50 @@ class _DanmakuControlPillState extends State<DanmakuControlPill>
                       widget.onCompose != null &&
                       maxBoxWidth >= 44 &&
                       factor > 0.001;
+                  final showSettings = settingsButton != null && factor > 0.001;
+                  final showCollapsible = showCompose || showSettings;
 
-                  final composeSegment = showCompose
+                  final composeBox = showCompose
+                      ? ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minWidth: minBoxWidth,
+                            maxWidth: maxBoxWidth,
+                          ),
+                          child: InkWell(
+                            key: widget.composeKey,
+                            onTap: widget.onCompose,
+                            child: Container(
+                              height: height,
+                              alignment: Alignment.centerLeft,
+                              padding: EdgeInsets.fromLTRB(
+                                widget.toggleLeading ? 11 : 12,
+                                0,
+                                widget.toggleLeading ? 13 : 10,
+                                0,
+                              ),
+                              child: Text(
+                                widget.placeholder,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  height: 1.1,
+                                  color: textColor,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ),
+                        )
+                      : null;
+
+                  final divider = Container(
+                    width: 1,
+                    height: 14,
+                    color: dividerColor,
+                  );
+
+                  final collapsibleSegment = showCollapsible
                       ? IgnorePointer(
                           ignoring: !widget.enabled,
                           child: ClipRect(
@@ -190,51 +260,21 @@ class _DanmakuControlPillState extends State<DanmakuControlPill>
                                 opacity: _opacity.value,
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    if (widget.toggleLeading && hasToggle)
-                                      Container(
-                                        width: 1,
-                                        height: 14,
-                                        color: dividerColor,
-                                      ),
-                                    ConstrainedBox(
-                                      constraints: BoxConstraints(
-                                        minWidth: minBoxWidth,
-                                        maxWidth: maxBoxWidth,
-                                      ),
-                                      child: InkWell(
-                                        key: widget.composeKey,
-                                        onTap: widget.onCompose,
-                                        child: Container(
-                                          height: height,
-                                          alignment: Alignment.centerLeft,
-                                          padding: EdgeInsets.fromLTRB(
-                                            widget.toggleLeading ? 11 : 12,
-                                            0,
-                                            widget.toggleLeading ? 13 : 10,
-                                            0,
-                                          ),
-                                          child: Text(
-                                            widget.placeholder,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              height: 1.1,
-                                              color: textColor,
-                                              fontWeight: FontWeight.w500,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    if (!widget.toggleLeading && hasToggle)
-                                      Container(
-                                        width: 1,
-                                        height: 14,
-                                        color: dividerColor,
-                                      ),
-                                  ],
+                                  children: widget.toggleLeading
+                                      ? [
+                                          if (hasToggle) divider,
+                                          if (showSettings) settingsButton,
+                                          if (showSettings && showCompose)
+                                            divider,
+                                          ?composeBox,
+                                        ]
+                                      : [
+                                          ?composeBox,
+                                          if (showCompose && showSettings)
+                                            divider,
+                                          if (showSettings) settingsButton,
+                                          if (hasToggle) divider,
+                                        ],
                                 ),
                               ),
                             ),
@@ -245,8 +285,8 @@ class _DanmakuControlPillState extends State<DanmakuControlPill>
                   return Row(
                     mainAxisSize: MainAxisSize.min,
                     children: widget.toggleLeading
-                        ? [toggleSegment, composeSegment]
-                        : [composeSegment, toggleSegment],
+                        ? [toggleSegment, collapsibleSegment]
+                        : [collapsibleSegment, toggleSegment],
                   );
                 },
               ),

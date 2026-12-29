@@ -20,6 +20,10 @@ abstract interface class ResourceRepository {
     required String query,
     int? category,
     String? tag,
+    SearchSort? sort,
+    SearchPublishedWithin? publishedWithin,
+    List<String> tags = const [],
+    List<String> excludeTags = const [],
   });
   Future<List<TaxonomyTerm>> taxonomyTerms({ResourceKind? kind});
   Future<List<String>> searchSuggestions(String query);

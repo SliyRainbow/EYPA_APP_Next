@@ -35,7 +35,9 @@ class DemoApiClient extends ApiClient {
 
 class DemoAccountRepository implements AccountRepository {
   @override
-  Future<AuthenticatedUser> authorize() async => _offline();
+  Future<AuthenticatedUser> authorize({
+    AuthMode authMode = AuthMode.login,
+  }) async => _offline();
   @override
   Future<UserProfile> restore(String credential) async => _offline();
   @override
@@ -315,7 +317,40 @@ class DemoResourceRepository implements ResourceRepository {
     required String query,
     int? category,
     String? tag,
-  }) => this.page(page, query: query, category: category);
+    SearchSort? sort,
+    SearchPublishedWithin? publishedWithin,
+    List<String> tags = const [],
+    List<String> excludeTags = const [],
+  }) async {
+    if (page > 1) return PageSlice(const [], false);
+    final trimmedQuery = query.trim().toLowerCase();
+    final included = SearchFilter.normalizeTags([
+      if (tag != null && tag.trim().isNotEmpty) tag,
+      ...tags,
+    ]).map((item) => item.toLowerCase()).toList(growable: false);
+    final excluded = SearchFilter.normalizeTags(
+      excludeTags,
+    ).map((item) => item.toLowerCase()).toSet();
+    final filtered = resources
+        .where((v) {
+          if (category != null && v.kind.index != category) return false;
+          if (trimmedQuery.isNotEmpty &&
+              !v.title.toLowerCase().contains(trimmedQuery)) {
+            return false;
+          }
+          final resourceTags = v.tags.map((t) => t.toLowerCase()).toSet();
+          if (included.any((t) => !resourceTags.contains(t))) return false;
+          if (excluded.any(resourceTags.contains)) return false;
+          return true;
+        })
+        .toList(growable: true);
+    if (sort == SearchSort.popular) {
+      filtered.sort((a, b) => b.likes.compareTo(a.likes));
+    } else if (sort == SearchSort.newest) {
+      filtered.sort((a, b) => b.id.compareTo(a.id));
+    }
+    return PageSlice(filtered, false);
+  }
 
   @override
   Future<Resource> detail(int id) async =>

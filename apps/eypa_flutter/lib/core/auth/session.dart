@@ -65,7 +65,8 @@ class Session extends ChangeNotifier {
     }
   }
 
-  Future<void> authorize() => _authenticate(accounts.authorize);
+  Future<void> authorize({AuthMode authMode = AuthMode.login}) =>
+      _authenticate(() => accounts.authorize(authMode: authMode));
 
   Future<void> openWebPage(AccountWebPage page) => accounts.openWebPage(page);
 

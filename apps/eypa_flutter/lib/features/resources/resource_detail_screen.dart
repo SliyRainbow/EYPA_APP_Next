@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../app/app_settings.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/clipboard_utils.dart';
 import '../../design_system/app_system_ui.dart';
@@ -22,6 +23,7 @@ import '../literature/literature_chapter_tile.dart';
 import '../playback/background_music.dart';
 import '../playback/danmaku_control_pill.dart';
 import '../playback/danmaku_overlay.dart';
+import '../playback/danmaku_settings_sheet.dart';
 import '../playback/episode_picker.dart';
 import '../playback/player_panel.dart';
 import 'collection_picker_sheet.dart';
@@ -52,6 +54,7 @@ class ResourceDetailScreen extends StatefulWidget {
     required this.onOpenResource,
     this.onOpenChapter,
     this.backgroundMusic,
+    this.settings,
     this.mediaSession = const NoopMediaSessionService(),
     this.demo = false,
   });
@@ -60,6 +63,7 @@ class ResourceDetailScreen extends StatefulWidget {
   final ShareService sharing;
   final MediaSessionService mediaSession;
   final BackgroundMusic? backgroundMusic;
+  final AppSettings? settings;
   final CommentsViewModel comments;
   final MediaImageCache images;
   final PlaybackAdapter player;
@@ -78,8 +82,11 @@ class ResourceDetailScreen extends StatefulWidget {
 class _ResourceDetailScreenState extends State<ResourceDetailScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs;
+  late final AppSettings _localSettings = AppSettings();
   final _playerKey = GlobalKey();
   final Object _sessionOwner = Object();
+
+  AppSettings get _settings => widget.settings ?? _localSettings;
   bool _expanded = false, _commentsVisited = false, _sessionAttached = false;
   int _tabIndex = 0;
   MediaSessionMetadata? _lastSentMeta;
@@ -306,6 +313,7 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
       widget.mediaSession.detachOwner(_sessionOwner);
     }
     _tabs.dispose();
+    _localSettings.dispose();
     widget.comments.dispose();
     if (!retained) widget.player.dispose();
     widget.model.dispose();
@@ -435,6 +443,23 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
       onSend: widget.model.sendDanmaku,
     );
     _showActionError();
+  }
+
+  Future<void> _openDanmakuSettings() async {
+    await showDanmakuSettingsSheet(
+      context,
+      listenable: _settings,
+      settingsBuilder: () => _settings.danmakuSettings,
+      onChanged: _settings.setDanmakuSettings,
+    );
+  }
+
+  String _resumeKeyFor(Resource resource, int episodeIndex) {
+    if (episodeIndex >= 0 && episodeIndex < resource.episodes.length) {
+      final ep = resource.episodes[episodeIndex];
+      if (ep.id > 0) return 'ep:${ep.id}';
+    }
+    return 'r:${resource.id}:$episodeIndex';
   }
 
   String _date(String value) =>
@@ -625,10 +650,12 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
   void _selectEpisode() {
     showEpisodePickerSheet(
       context,
-      listenable: widget.model,
+      listenable: Listenable.merge([widget.model, _settings]),
       episodesBuilder: () => widget.model.resource.episodes,
       activeIndexBuilder: () => widget.model.episode,
       onSelect: widget.model.selectEpisode,
+      autoPlayNextBuilder: () => _settings.autoPlayNextEpisode,
+      onToggleAutoPlayNext: _settings.setAutoPlayNextEpisode,
       isMusic: widget.model.resource.kind == ResourceKind.music,
     );
   }
@@ -846,10 +873,30 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
                         episodes: resource.episodes,
                         activeEpisodeIndex: model.episode,
                         onSelectEpisode: model.selectEpisode,
+                        autoPlayNext: _settings.autoPlayNextEpisode,
+                        onToggleAutoPlayNext: _settings.setAutoPlayNextEpisode,
                         danmakuItems: model.danmakuItems,
                         danmakuEnabled: model.danmakuEnabled,
+                        danmakuSettings: _settings.danmakuSettings,
                         onToggleDanmaku: model.toggleDanmakuEnabled,
                         onComposeDanmaku: _openDanmakuComposer,
+                        onOpenDanmakuSettings: _openDanmakuSettings,
+                        resumeKey: _resumeKeyFor(resource, model.episode),
+                        resolveResumePosition: (duration) =>
+                            _settings.resumePositionFor(
+                              _resumeKeyFor(resource, model.episode),
+                              duration: duration,
+                            ),
+                        onSaveResumePosition: (position, duration) =>
+                            _settings.saveResumePosition(
+                              _resumeKeyFor(resource, model.episode),
+                              position,
+                              duration: duration,
+                            ),
+                        onClearResumePosition: () =>
+                            _settings.clearResumePosition(
+                              _resumeKeyFor(resource, model.episode),
+                            ),
                         watchingCount: model.watchingCount,
                         showTopBar: true,
                         onReport: model.isOwnAuthor ? null : _reportResource,
@@ -917,14 +964,16 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
                       key: const ValueKey('video-danmaku-pill'),
                       composeKey: const ValueKey('video-danmaku-compose'),
                       toggleKey: const ValueKey('video-danmaku-toggle'),
+                      settingsKey: const ValueKey('video-danmaku-settings'),
                       enabled: model.danmakuEnabled,
                       onToggle: model.toggleDanmakuEnabled,
                       onCompose: _openDanmakuComposer,
+                      onSettings: _openDanmakuSettings,
                       placeholder: '点我发弹幕',
                       toggleLeading: false,
                       tone: DanmakuControlTone.surface,
-                      composeMinWidth: 102,
-                      composeMaxWidth: 146,
+                      composeMinWidth: 92,
+                      composeMaxWidth: 136,
                     ),
                   ),
               ],
@@ -1238,7 +1287,7 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.model,
+    listenable: Listenable.merge([widget.model, _settings]),
     builder: (context, _) {
       final model = widget.model, resource = model.resource;
       final isVideo = resource.kind == ResourceKind.video;
