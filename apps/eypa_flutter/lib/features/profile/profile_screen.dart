@@ -32,6 +32,7 @@ class ProfileScreen extends StatefulWidget {
     this.onPass,
     this.onDecorations,
     this.onOrders,
+    this.onAddresses,
     this.onPrivacy,
     this.onModeration,
     this.onWallet,
@@ -48,6 +49,7 @@ class ProfileScreen extends StatefulWidget {
       onPass,
       onDecorations,
       onOrders,
+      onAddresses,
       onPrivacy,
       onModeration;
   final ValueChanged<WalletRecordType>? onWallet;
@@ -751,6 +753,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
           containerColor: unifiedContainer,
           iconColor: unifiedIconColor,
           onTap: widget.onOrders!,
+        ),
+      if (widget.onAddresses != null)
+        _QuickGridItem(
+          icon: Icons.location_on_outlined,
+          label: '收货地址',
+          containerColor: unifiedContainer,
+          iconColor: unifiedIconColor,
+          onTap: widget.onAddresses!,
         ),
       if (widget.onPrivacy != null)
         _QuickGridItem(

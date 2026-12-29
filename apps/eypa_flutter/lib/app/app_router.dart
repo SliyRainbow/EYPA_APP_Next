@@ -25,6 +25,7 @@ import '../features/growth/growth_screen.dart';
 import '../features/history/history_screen.dart';
 import '../features/literature/literature_reader_screen.dart';
 import '../features/literature/literature_reader_view_model.dart';
+import '../features/mall/address_book_screen.dart';
 import '../features/mall/after_sale_apply_screen.dart';
 import '../features/mall/after_sale_detail_screen.dart';
 import '../features/mall/after_sales_screen.dart';
@@ -278,6 +279,7 @@ class AppRouter {
     onPass: userId == null ? () => accessPass(context) : null,
     onDecorations: userId == null ? () => decorations(context) : null,
     onOrders: userId == null ? () => orders(context) : null,
+    onAddresses: userId == null ? () => addresses(context) : null,
     onPrivacy: userId == null ? () => privacy(context) : null,
     onModeration: userId == null ? () => moderation(context) : null,
     onWallet: userId == null ? (tab) => wallet(context, initialTab: tab) : null,
@@ -600,6 +602,16 @@ class AppRouter {
     ),
   );
 
+  Future<void> addresses(BuildContext context) => _push(
+    context,
+    AddressBookScreen(
+      repository: dependencies.commerce,
+      session: dependencies.session,
+      demo: dependencies.demo,
+      onLogin: () => login(context),
+    ),
+  );
+
   Future<void> cart(BuildContext context) => _push(
     context,
     CartScreen(
@@ -610,6 +622,7 @@ class AppRouter {
       onLogin: () => login(context),
       onCheckoutCart: (cartItemIds) =>
           checkout(context, cartItemIds: cartItemIds),
+      onOpenProduct: (summary) => product(context, summary),
     ),
   );
 
@@ -628,6 +641,7 @@ class AppRouter {
           items: items,
           cartItemIds: cartItemIds,
           onReviewOrders: () => orders(routeContext),
+          onManageAddresses: () => addresses(routeContext),
           onOrderCreated: (rows) => Navigator.of(routeContext).pop(rows),
         ),
       ),

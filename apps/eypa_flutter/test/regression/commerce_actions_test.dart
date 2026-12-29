@@ -126,8 +126,27 @@ void main() {
       );
       await tester.tap(find.text(label));
       await tester.pumpAndSettle();
-      expect(repository.actions, action == 'refresh' ? isEmpty : ['9-$action']);
-      if (action != 'refresh') expect(find.text(label), findsNothing);
+      if (action == 'refresh') {
+        expect(repository.actions, isEmpty);
+      } else {
+        expect(find.byType(AlertDialog), findsOneWidget);
+        expect(repository.actions, isEmpty);
+        final confirmButtonLabel = switch (action) {
+          'cancel' => '确认取消',
+          'balance' || 'points' => '确认支付',
+          'confirm' => '确认收货',
+          _ => label,
+        };
+        await tester.tap(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.widgetWithText(FilledButton, confirmButtonLabel),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(repository.actions, ['9-$action']);
+        expect(find.text(label), findsNothing);
+      }
       await d.session.logout();
       await tester.pumpAndSettle();
       expect(find.textContaining('test-9'), findsNothing);
