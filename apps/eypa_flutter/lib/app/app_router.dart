@@ -320,6 +320,9 @@ class AppRouter {
     WalletScreen(
       repository: dependencies.userCenter,
       session: dependencies.session,
+      commerce: dependencies.commerce,
+      profiles: dependencies.profiles,
+      oauth: dependencies.oauth,
       initialTab: initialTab,
       demo: dependencies.demo,
       onLogin: () => login(context),
@@ -530,6 +533,10 @@ class AppRouter {
           session: session,
           generation: owner,
           onOpen: (id) => orderDetail(context, id),
+          repository: dependencies.commerce,
+          oauth: dependencies.oauth,
+          profiles: dependencies.profiles,
+          demo: dependencies.demo,
         ),
       );
     }
@@ -553,6 +560,9 @@ class AppRouter {
       repository: dependencies.commerce,
       orderId: orderId,
       session: dependencies.session,
+      oauth: dependencies.oauth,
+      profiles: dependencies.profiles,
+      demo: dependencies.demo,
     ),
   );
 

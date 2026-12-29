@@ -45,6 +45,19 @@ abstract interface class CommerceRepository {
   Future<PageSlice<ShopOrder>> orders(int page, {OrderStatus? status});
   Future<ShopOrder> orderDetail(int orderId);
   Future<ShopOrder> payOrderWithWallet(int orderId, {required bool usePoints});
+  Future<List<OnlinePaymentChannel>> paymentChannels();
+  Future<CashOrderPayment> payOrderOnline(
+    int orderId, {
+    required OnlinePaymentChannel channel,
+    String? returnTarget,
+  });
+  Future<ShopOrder> syncOrderPayment(int orderId);
+  Future<WalletRechargeInitiation> initiateWalletRecharge({
+    required String amount,
+    required OnlinePaymentChannel channel,
+    String? returnTarget,
+  });
+  Future<WalletRechargeResult> syncWalletRecharge(String payNo);
   Future<ShopOrder> cancelOrder(int orderId);
   Future<ShopOrder> confirmReceipt(int orderId);
   void clear();
