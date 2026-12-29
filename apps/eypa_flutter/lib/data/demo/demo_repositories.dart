@@ -14,6 +14,7 @@ import 'package:eypa/domain/models/moderation.dart';
 import 'package:eypa/domain/models/user_center.dart';
 import 'package:eypa/domain/models/user_profile.dart';
 import 'package:eypa/domain/models/page_slice.dart';
+import 'package:eypa/domain/models/recommendation_preferences.dart';
 import 'package:eypa/domain/repositories/resource_repository.dart';
 import 'package:eypa/domain/repositories/community_repository.dart';
 import 'package:eypa/domain/repositories/comment_repository.dart';
@@ -55,13 +56,33 @@ class DemoAccountRepository implements AccountRepository {
 }
 
 class DemoResourceRepository implements ResourceRepository {
-  DemoResourceRepository({bool seedDemoCollections = false}) {
+  DemoResourceRepository({
+    bool seedDemoCollections = false,
+    bool initialOnboardingPending = false,
+    RecommendationPrivacySettings initialRecommendationPrivacy =
+        const RecommendationPrivacySettings(),
+  }) : _onboardingPending = initialOnboardingPending,
+       _recommendationPrivacy = initialRecommendationPrivacy {
     _resetCollections(seeded: seedDemoCollections);
   }
 
   late List<CollectionFolder> _folders;
   late Map<int, Set<int>> _folderItems;
   int _nextFolderId = 100;
+  bool _onboardingPending;
+  RecommendationPrivacySettings _recommendationPrivacy;
+  final List<RecommendationTagRef> _demoInterestCatalog = const [
+    RecommendationTagRef(id: 101, name: '动画'),
+    RecommendationTagRef(id: 102, name: '插画'),
+    RecommendationTagRef(id: 103, name: '音乐'),
+    RecommendationTagRef(id: 104, name: '游戏'),
+    RecommendationTagRef(id: 105, name: '文学'),
+    RecommendationTagRef(id: 106, name: '同人短片'),
+  ];
+  final Set<int> _declaredInterestIds = {101};
+  final List<DismissedRecommendationArticle> _dismissedArticles = [];
+  final List<MutedRecommendationAuthor> _mutedAuthors = [];
+  final List<MutedRecommendationTag> _mutedTags = [];
 
   void _resetCollections({required bool seeded}) {
     if (seeded) {
@@ -629,6 +650,182 @@ class DemoResourceRepository implements ResourceRepository {
   ];
   @override
   Future<int> fetchEpisodeWatching(int episodeId) async => 1;
+
+  InterestOverview _buildDemoOverview() {
+    final mutedIds = _mutedTags.map((item) => item.id).toSet();
+    final activeDeclaredIds = _declaredInterestIds
+        .where((id) => !mutedIds.contains(id))
+        .toSet();
+    final options = _demoInterestCatalog
+        .map(
+          (tag) => InterestOption(
+            tagId: tag.id,
+            name: tag.name,
+            selected: activeDeclaredIds.contains(tag.id),
+          ),
+        )
+        .toList(growable: false);
+    final declared = _demoInterestCatalog
+        .where((tag) => activeDeclaredIds.contains(tag.id))
+        .toList(growable: false);
+    return InterestOverview(
+      options: options,
+      declared: declared,
+      onboardingPending:
+          _onboardingPending &&
+          options.isNotEmpty &&
+          _recommendationPrivacy.personalizedEnabled,
+    );
+  }
+
+  @override
+  Future<InterestOverview> interestOverview() async => _buildDemoOverview();
+
+  @override
+  Future<InterestOverview> declareInterests(List<int> tagIds) async {
+    _declaredInterestIds
+      ..clear()
+      ..addAll(tagIds);
+    _mutedTags.removeWhere((tag) => tagIds.contains(tag.id));
+    _onboardingPending = false;
+    return _buildDemoOverview();
+  }
+
+  @override
+  Future<void> skipInterestOnboarding() async {
+    _onboardingPending = false;
+  }
+
+  @override
+  Future<void> removeDeclaredInterest(int tagId) async {
+    _declaredInterestIds.remove(tagId);
+  }
+
+  @override
+  Future<RecommendationPrivacySettings> recommendationPrivacy() async =>
+      _recommendationPrivacy;
+
+  @override
+  Future<RecommendationPrivacySettings> updateRecommendationPrivacy(
+    RecommendationPrivacySettings settings,
+  ) async {
+    _recommendationPrivacy = settings;
+    return _recommendationPrivacy;
+  }
+
+  @override
+  Future<RecommendationFeedbackTargets> recommendationFeedbackTargets(
+    int articleId,
+  ) async {
+    final match = resources.where((item) => item.id == articleId).firstOrNull;
+    final tags = <RecommendationTagRef>[];
+    if (match != null) {
+      for (var i = 0; i < match.tags.length && tags.length < 3; i++) {
+        final name = match.tags[i];
+        final catalogMatch = _demoInterestCatalog
+            .where((tag) => tag.name == name)
+            .firstOrNull;
+        tags.add(catalogMatch ?? RecommendationTagRef(id: 500 + i, name: name));
+      }
+    }
+    return RecommendationFeedbackTargets(
+      articleId: articleId,
+      author: match == null
+          ? null
+          : RecommendationFeedbackAuthor(
+              id: match.authorId,
+              displayName: match.author,
+            ),
+      tags: tags,
+    );
+  }
+
+  @override
+  Future<void> dismissRecommendationArticle(int articleId) async {
+    if (_dismissedArticles.any((item) => item.content.id == articleId)) return;
+    final match = resources.where((item) => item.id == articleId).firstOrNull;
+    if (match != null) {
+      _dismissedArticles.insert(
+        0,
+        DismissedRecommendationArticle(
+          dismissedAt: '2026-12-29 12:00',
+          content: match,
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<void> restoreRecommendationArticle(int articleId) async {
+    _dismissedArticles.removeWhere((item) => item.content.id == articleId);
+  }
+
+  @override
+  Future<int> restoreAllRecommendationArticles() async {
+    final count = _dismissedArticles.length;
+    _dismissedArticles.clear();
+    return count;
+  }
+
+  @override
+  Future<PageSlice<DismissedRecommendationArticle>>
+  dismissedRecommendationArticles(int page, {int size = 20}) async {
+    if (page > 1) return PageSlice(const [], false);
+    return PageSlice(List.unmodifiable(_dismissedArticles), false);
+  }
+
+  @override
+  Future<void> muteRecommendationAuthor(int authorId) async {
+    if (_mutedAuthors.any((item) => item.id == authorId)) return;
+    final match = resources
+        .where((item) => item.authorId == authorId)
+        .firstOrNull;
+    _mutedAuthors.insert(
+      0,
+      MutedRecommendationAuthor(
+        id: authorId,
+        displayName: match?.author ?? '创作者 #$authorId',
+        avatarUrl: match?.avatar ?? '',
+        mutedAt: '2026-12-29 12:00',
+      ),
+    );
+  }
+
+  @override
+  Future<void> unmuteRecommendationAuthor(int authorId) async {
+    _mutedAuthors.removeWhere((item) => item.id == authorId);
+  }
+
+  @override
+  Future<List<MutedRecommendationAuthor>> mutedRecommendationAuthors() async =>
+      List.unmodifiable(_mutedAuthors);
+
+  @override
+  Future<void> muteRecommendationTag(int tagId) async {
+    if (_mutedTags.any((item) => item.id == tagId)) return;
+    final match = _demoInterestCatalog
+        .where((tag) => tag.id == tagId)
+        .firstOrNull;
+    _declaredInterestIds.remove(tagId);
+    _mutedTags.insert(
+      0,
+      MutedRecommendationTag(
+        id: tagId,
+        name: match?.name ?? '标签 #$tagId',
+        mutedAt: '2026-12-29 12:00',
+      ),
+    );
+  }
+
+  @override
+  Future<void> unmuteRecommendationTag(int tagId) async {
+    _mutedTags.removeWhere((item) => item.id == tagId);
+  }
+
+  @override
+  Future<List<MutedRecommendationTag>> mutedRecommendationTags() async =>
+      List.unmodifiable(_mutedTags);
+
   @override
   void clear() {}
 }

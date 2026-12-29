@@ -9,6 +9,8 @@ import '../../domain/models/resource.dart';
 import '../../domain/models/user_profile.dart';
 import '../resources/resource_feed.dart';
 import 'discover_view_model.dart';
+import 'interest_onboarding_sheet.dart';
+import 'recommendation_feedback_sheet.dart';
 
 class DiscoverScreen extends StatefulWidget {
   const DiscoverScreen({
@@ -46,6 +48,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   late final CurvedAnimation _searchCurve;
   late final AnimationController _spinController;
   bool _searching = false;
+  bool _onboardingSheetOpen = false;
   int? _browseCategory;
   int _searchScope = _scopeAllWorks;
   Timer? _debounce;
@@ -67,7 +70,208 @@ class _DiscoverScreenState extends State<DiscoverScreen>
       vsync: this,
       duration: const Duration(milliseconds: 450),
     );
-    widget.model.initialize();
+    widget.model.addListener(_onModelChanged);
+    widget.model.initialize().then((_) => _maybeShowInterestOnboarding());
+  }
+
+  @override
+  void didUpdateWidget(covariant DiscoverScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.model != widget.model) {
+      oldWidget.model.removeListener(_onModelChanged);
+      widget.model.addListener(_onModelChanged);
+    }
+    if (!oldWidget.active && widget.active) {
+      unawaited(_maybeShowInterestOnboarding());
+    }
+  }
+
+  void _onModelChanged() {
+    if (!mounted || !widget.active || _searching) return;
+    if (widget.model.isLoggedIn && widget.model.isRecommendedHomeFeed) {
+      unawaited(_maybeShowInterestOnboarding());
+    }
+  }
+
+  Future<void> _maybeShowInterestOnboarding() async {
+    if (!mounted ||
+        !widget.active ||
+        _searching ||
+        _onboardingSheetOpen ||
+        !widget.model.isLoggedIn ||
+        !widget.model.isRecommendedHomeFeed) {
+      return;
+    }
+    final overview = await widget.model.checkInterestOnboarding();
+    if (!mounted ||
+        overview == null ||
+        !widget.active ||
+        _searching ||
+        _onboardingSheetOpen) {
+      return;
+    }
+    _onboardingSheetOpen = true;
+    try {
+      await showModalBottomSheet<bool>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        showDragHandle: true,
+        builder: (_) => InterestOnboardingSheet(
+          overview: overview,
+          onSave: (tagIds) async {
+            await widget.model.saveOnboardingInterests(tagIds);
+          },
+          onSkip: widget.model.skipInterestOnboarding,
+        ),
+      );
+    } finally {
+      _onboardingSheetOpen = false;
+    }
+  }
+
+  Future<void> _openFeedbackMenu(Resource resource) async {
+    if (!widget.model.isLoggedIn) return;
+    _searchFocus.unfocus();
+    final action = await showModalBottomSheet<RecommendationFeedbackAction>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (_) => RecommendationFeedbackSheet(
+        resource: resource,
+        loadTargets: widget.model.loadFeedbackTargets,
+        currentUserId: widget.model.currentUserId,
+      ),
+    );
+    if (!mounted || action == null) return;
+    await _handleFeedbackAction(resource, action);
+  }
+
+  Future<void> _handleFeedbackAction(
+    Resource source,
+    RecommendationFeedbackAction action,
+  ) async {
+    final owner = widget.model.session?.generation ?? -1;
+    final messenger = ScaffoldMessenger.of(context);
+    switch (action) {
+      case DismissArticleAction(:final resource):
+        final snapshot = widget.model.removeArticleLocally(resource.id);
+        _showUndoSnackBar(
+          messenger,
+          message: '已隐藏该内容并减少同类推荐',
+          onUndo: () async {
+            if (owner != (widget.model.session?.generation ?? -1)) return;
+            try {
+              await widget.model.restoreRecommendationArticle(
+                resource.id,
+                snapshot,
+              );
+            } catch (exception) {
+              if (!mounted ||
+                  owner != (widget.model.session?.generation ?? -1)) {
+                return;
+              }
+              messenger.showSnackBar(
+                SnackBar(content: Text(exception.toString())),
+              );
+            }
+          },
+        );
+        try {
+          await widget.model.dismissRecommendationArticle(resource.id);
+        } catch (exception) {
+          if (!mounted || owner != (widget.model.session?.generation ?? -1)) {
+            return;
+          }
+          widget.model.restoreItems(snapshot);
+          messenger
+            ..hideCurrentSnackBar()
+            ..showSnackBar(SnackBar(content: Text(exception.toString())));
+        }
+      case MuteAuthorAction(:final authorId, :final authorName):
+        final snapshot = widget.model.removeAuthorLocally(authorId);
+        _showUndoSnackBar(
+          messenger,
+          message: '已减少推荐作者「$authorName」的作品',
+          onUndo: () async {
+            if (owner != (widget.model.session?.generation ?? -1)) return;
+            try {
+              await widget.model.unmuteRecommendationAuthor(authorId, snapshot);
+            } catch (exception) {
+              if (!mounted ||
+                  owner != (widget.model.session?.generation ?? -1)) {
+                return;
+              }
+              messenger.showSnackBar(
+                SnackBar(content: Text(exception.toString())),
+              );
+            }
+          },
+        );
+        try {
+          await widget.model.muteRecommendationAuthor(authorId);
+        } catch (exception) {
+          if (!mounted || owner != (widget.model.session?.generation ?? -1)) {
+            return;
+          }
+          widget.model.restoreItems(snapshot);
+          messenger
+            ..hideCurrentSnackBar()
+            ..showSnackBar(SnackBar(content: Text(exception.toString())));
+        }
+      case MuteTagAction(:final tag):
+        final snapshot = widget.model.removeTagLocally(source.id, tag.name);
+        _showUndoSnackBar(
+          messenger,
+          message: '已减少推荐「${tag.name}」相关内容',
+          onUndo: () async {
+            if (owner != (widget.model.session?.generation ?? -1)) return;
+            try {
+              await widget.model.unmuteRecommendationTag(tag.id, snapshot);
+            } catch (exception) {
+              if (!mounted ||
+                  owner != (widget.model.session?.generation ?? -1)) {
+                return;
+              }
+              messenger.showSnackBar(
+                SnackBar(content: Text(exception.toString())),
+              );
+            }
+          },
+        );
+        try {
+          await widget.model.muteRecommendationTag(tag.id);
+        } catch (exception) {
+          if (!mounted || owner != (widget.model.session?.generation ?? -1)) {
+            return;
+          }
+          widget.model.restoreItems(snapshot);
+          messenger
+            ..hideCurrentSnackBar()
+            ..showSnackBar(SnackBar(content: Text(exception.toString())));
+        }
+    }
+  }
+
+  void _showUndoSnackBar(
+    ScaffoldMessengerState messenger, {
+    required String message,
+    required Future<void> Function() onUndo,
+  }) {
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          action: SnackBarAction(
+            label: '撤销',
+            onPressed: () {
+              unawaited(onUndo());
+            },
+          ),
+        ),
+      );
   }
 
   void _searchChanged(String value) {
@@ -212,6 +416,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
 
   @override
   void dispose() {
+    widget.model.removeListener(_onModelChanged);
     _debounce?.cancel();
     _spinController.dispose();
     _searchCurve.dispose();
@@ -1022,6 +1227,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                     _searchFocus.unfocus();
                     widget.openResource(resource);
                   },
+                  onFeedbackMenu: showReasonSlot ? _openFeedbackMenu : null,
                   onRefresh: widget.model.reload,
                   emptyMessage: !widget.model.hasActiveSearch
                       ? (widget.model.homeMode == HomeFeedMode.following

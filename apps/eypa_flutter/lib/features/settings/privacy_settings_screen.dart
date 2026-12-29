@@ -9,6 +9,7 @@ import '../../domain/models/content_section.dart';
 import '../../domain/models/user_profile.dart';
 import '../../domain/repositories/profile_repository.dart';
 import '../../domain/repositories/resource_repository.dart';
+import 'feed_preferences_screen.dart';
 
 class PrivacySettingsScreen extends StatefulWidget {
   const PrivacySettingsScreen({
@@ -316,6 +317,29 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                                     ),
                             ),
                           ],
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                      Text('推荐与兴趣偏好', style: theme.textTheme.titleLarge),
+                      const SizedBox(height: 12),
+                      _card(
+                        scheme,
+                        child: ListTile(
+                          key: const ValueKey('privacy-feed-preferences-entry'),
+                          leading: const Icon(Icons.tune_outlined),
+                          title: const Text('兴趣与推荐偏好'),
+                          subtitle: const Text('管理兴趣标签与不想看的作品、作者和标签'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => Navigator.of(context).push<void>(
+                            MaterialPageRoute(
+                              builder: (_) => FeedPreferencesScreen(
+                                resources: widget.resources,
+                                session: widget.session,
+                                images: widget.images,
+                                onLogin: widget.onLogin,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
                       const SizedBox(height: 24),
