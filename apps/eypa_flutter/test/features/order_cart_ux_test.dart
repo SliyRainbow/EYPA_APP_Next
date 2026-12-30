@@ -2,12 +2,16 @@ import 'dart:async';
 
 import 'package:eypa/data/demo/demo_repositories.dart';
 import 'package:eypa/design_system/app_theme.dart';
+import 'package:eypa/design_system/components/media_image.dart';
 import 'package:eypa/domain/models/commerce.dart';
+import 'package:eypa/domain/models/page_slice.dart';
 import 'package:eypa/domain/models/user_profile.dart';
 import 'package:eypa/features/mall/cart_checkout_screen.dart';
 import 'package:eypa/features/mall/cart_view_model.dart';
 import 'package:eypa/features/mall/orders_screen.dart';
+import 'package:eypa/platform/oauth/oauth_launcher.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/ui_dependencies.dart';
@@ -80,6 +84,50 @@ class _TestOrderCommerce extends DemoCommerceRepository {
     status = OrderStatus.fulfilled;
     return _order(orderId, status);
   }
+}
+
+class _FakeOAuthLauncher implements OAuthLauncher {
+  final openedUrls = <Uri>[];
+  Object? openError;
+
+  @override
+  Future<Uri> callbackUri() async => Uri.parse('eypa://oauth/callback');
+
+  @override
+  Future<Uri> paymentReturnUri() async => Uri.parse('eypa://payment/return');
+
+  @override
+  Future<void> openBrowser(Uri url) async {
+    if (openError != null) throw openError!;
+    openedUrls.add(url);
+  }
+
+  @override
+  Stream<Uri> get callbacks => const Stream<Uri>.empty();
+
+  @override
+  Stream<Uri> get paymentCallbacks => const Stream<Uri>.empty();
+
+  @override
+  void dispose() {}
+}
+
+class _TrackingNavOrderCommerce extends DemoCommerceRepository {
+  _TrackingNavOrderCommerce({this.detailOrder, this.ordersByStatus = const {}});
+
+  final ShopOrder? detailOrder;
+  final Map<OrderStatus?, List<ShopOrder>> ordersByStatus;
+  final queriedStatuses = <OrderStatus?>[];
+
+  @override
+  Future<PageSlice<ShopOrder>> orders(int page, {OrderStatus? status}) async {
+    queriedStatuses.add(status);
+    if (page > 1) return PageSlice(const [], false);
+    return PageSlice(ordersByStatus[status] ?? const [], false);
+  }
+
+  @override
+  Future<ShopOrder> orderDetail(int orderId) async => detailOrder!;
 }
 
 class _TestCartCommerce extends DemoCommerceRepository {
@@ -447,6 +495,325 @@ void main() {
       await tester.pumpAndSettle();
       expect(commerce.removedIds.last, [2]);
       expect(find.text('绝版挂件'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'OrdersScreen exposes 已取消 and 已退款 filters and queries repository with closed statuses',
+    (tester) async {
+      final cancelledOrder = ShopOrder(
+        id: 301,
+        orderNo: 'ORD-301',
+        merchantId: 1,
+        merchantName: '已取消店铺',
+        status: OrderStatus.cancelled,
+        totalAmount: '25.00',
+        lines: const [
+          ShopOrderLine(id: 1, productTitle: '取消商品', skuName: '默认款'),
+        ],
+      );
+      final refundedOrder = ShopOrder(
+        id: 302,
+        orderNo: 'ORD-302',
+        merchantId: 2,
+        merchantName: '已退款店铺',
+        status: OrderStatus.refunded,
+        totalAmount: '45.00',
+        lines: const [
+          ShopOrderLine(id: 2, productTitle: '退款商品', skuName: '标准款'),
+        ],
+      );
+      final commerce = _TrackingNavOrderCommerce(
+        ordersByStatus: {
+          null: [cancelledOrder, refundedOrder],
+          OrderStatus.cancelled: [cancelledOrder],
+          OrderStatus.refunded: [refundedOrder],
+        },
+      );
+      final deps = testDependencies(commerce: commerce);
+      addTearDown(deps.dispose);
+      await deps.session.authorize();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: OrdersScreen(
+            repository: commerce,
+            session: deps.session,
+            images: deps.images,
+            onLogin: () {},
+            onOpenOrder: (_) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final cancelledChip = find.widgetWithText(ChoiceChip, '已取消');
+      final refundedChip = find.widgetWithText(ChoiceChip, '已退款');
+      expect(cancelledChip, findsOneWidget);
+      expect(refundedChip, findsOneWidget);
+
+      await tester.ensureVisible(cancelledChip);
+      await tester.tap(cancelledChip);
+      await tester.pumpAndSettle();
+      expect(commerce.queriedStatuses, contains(OrderStatus.cancelled));
+      expect(find.text('已取消店铺'), findsOneWidget);
+      expect(find.text('已退款店铺'), findsNothing);
+
+      await tester.ensureVisible(refundedChip);
+      await tester.tap(refundedChip);
+      await tester.pumpAndSettle();
+      expect(commerce.queriedStatuses, contains(OrderStatus.refunded));
+      expect(find.text('已退款店铺'), findsOneWidget);
+      expect(find.text('已取消店铺'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'OrderDetailScreen copies tracking number, launches kuaidi100 lookup, handles browser errors, and hides lookup without oauth',
+    (tester) async {
+      String? copiedText;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+            if (call.method == 'Clipboard.setData') {
+              copiedText = (call.arguments as Map)['text'] as String?;
+            }
+            return null;
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+
+      final shippedOrder = ShopOrder(
+        id: 401,
+        orderNo: 'ORD-401',
+        merchantId: 12,
+        merchantName: 'EYPA 周边工坊',
+        status: OrderStatus.shipped,
+        totalAmount: '68.00',
+        shipment: const ShopOrderShipment(
+          receiverName: '测试收件人',
+          receiverPhone: '13800138000',
+          province: '上海市',
+          city: '上海市',
+          district: '徐汇区',
+          detail: '漕河泾路 1 号',
+          carrier: '顺丰速运',
+          trackingNo: '  SF1234567890  ',
+        ),
+        lines: const [
+          ShopOrderLine(
+            id: 1,
+            productId: 99,
+            productTitle: '星空挂件',
+            skuName: '标准款',
+            unitPriceAmount: '68.00',
+          ),
+        ],
+      );
+      final commerce = _TrackingNavOrderCommerce(detailOrder: shippedOrder);
+      final oauth = _FakeOAuthLauncher();
+      final deps = testDependencies(commerce: commerce);
+      addTearDown(deps.dispose);
+      await deps.session.authorize();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: OrderDetailScreen(
+            repository: commerce,
+            orderId: 401,
+            session: deps.session,
+            oauth: oauth,
+            images: deps.images,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('物流：顺丰速运 SF1234567890'), findsOneWidget);
+      expect(find.byKey(const ValueKey('order-tracking-copy')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('order-tracking-lookup')),
+        findsOneWidget,
+      );
+
+      // Copy trimmed tracking number and confirm SnackBar feedback.
+      await tester.tap(find.byKey(const ValueKey('order-tracking-copy')));
+      await tester.pumpAndSettle();
+      expect(copiedText, 'SF1234567890');
+      expect(find.text('已复制快递单号'), findsOneWidget);
+
+      // Launch external kuaidi100 lookup URL via OAuthLauncher.
+      await tester.tap(find.byKey(const ValueKey('order-tracking-lookup')));
+      await tester.pumpAndSettle();
+      expect(oauth.openedUrls, hasLength(1));
+      expect(
+        oauth.openedUrls.single,
+        Uri.https('www.kuaidi100.com', '/chaxun', {'nu': 'SF1234567890'}),
+      );
+
+      // Browser launch failure shows a user-facing SnackBar.
+      ScaffoldMessenger.of(
+        tester.element(find.byType(OrderDetailScreen)),
+      ).clearSnackBars();
+      await tester.pumpAndSettle();
+      oauth.openError = StateError('无法启动外部浏览器');
+      await tester.tap(find.byKey(const ValueKey('order-tracking-lookup')));
+      await tester.pumpAndSettle();
+      expect(find.text('无法打开物流查询页面，请稍后重试'), findsOneWidget);
+
+      // Lookup button is hidden when oauth is null.
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: OrderDetailScreen(
+            key: const ValueKey('order-401-no-oauth'),
+            repository: commerce,
+            orderId: 401,
+            session: deps.session,
+            images: deps.images,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('order-tracking-copy')), findsOneWidget);
+      expect(find.byKey(const ValueKey('order-tracking-lookup')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'OrderDetailScreen renders thumbnails with fallback and wires merchant and product navigation callbacks',
+    (tester) async {
+      final order = ShopOrder(
+        id: 501,
+        orderNo: 'ORD-501',
+        merchantId: 42,
+        merchantName: '暮光官方店',
+        status: OrderStatus.paid,
+        totalAmount: '88.00',
+        lines: const [
+          ShopOrderLine(
+            id: 11,
+            productId: 77,
+            productTitle: '限定立牌',
+            skuName: '特典版',
+            imageUrl: 'asset:assets/logo/eypa_logo.png',
+            unitPriceAmount: '58.00',
+            unitPricePoints: 580,
+            quantity: 1,
+          ),
+          ShopOrderLine(
+            id: 12,
+            productId: null,
+            productTitle: '绝版赠品',
+            skuName: '随机',
+            imageUrl: '',
+            unitPriceAmount: '30.00',
+            quantity: 2,
+          ),
+        ],
+      );
+      final commerce = _TrackingNavOrderCommerce(detailOrder: order);
+      final deps = testDependencies(commerce: commerce);
+      addTearDown(deps.dispose);
+      await deps.session.authorize();
+
+      StorefrontProduct? openedProduct;
+      int? openedMerchantId;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: OrderDetailScreen(
+            repository: commerce,
+            orderId: 501,
+            session: deps.session,
+            images: deps.images,
+            onOpenProduct: (p) => openedProduct = p,
+            onOpenShop: (id) => openedMerchantId = id,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // One MediaImage rendered for line with imageUrl; fallback icon for empty imageUrl.
+      expect(find.byType(MediaImage), findsOneWidget);
+      expect(find.byIcon(Icons.inventory_2_outlined), findsOneWidget);
+
+      // Tappable merchant header shows chevron and triggers onOpenShop.
+      expect(
+        find.byKey(const ValueKey('order-merchant-header')),
+        findsOneWidget,
+      );
+      expect(find.byIcon(Icons.chevron_right), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('order-merchant-header')));
+      await tester.pumpAndSettle();
+      expect(openedMerchantId, 42);
+
+      // Tappable order line with productId > 0 triggers onOpenProduct.
+      await tester.tap(find.byKey(const ValueKey('order-line-11')));
+      await tester.pumpAndSettle();
+      expect(openedProduct, isNotNull);
+      expect(openedProduct!.id, 77);
+      expect(openedProduct!.title, '限定立牌');
+      expect(openedProduct!.coverUrl, 'asset:assets/logo/eypa_logo.png');
+      expect(openedProduct!.merchantId, 42);
+      expect(openedProduct!.merchantName, '暮光官方店');
+      expect(openedProduct!.minPriceAmount, '58.00');
+      expect(openedProduct!.minPricePoints, 580);
+
+      // Order line without productId is non-tappable.
+      openedProduct = null;
+      await tester.tap(find.byKey(const ValueKey('order-line-12')));
+      await tester.pumpAndSettle();
+      expect(openedProduct, isNull);
+
+      // Non-positive merchantId and null images fall back cleanly.
+      final nonNavOrder = ShopOrder(
+        id: 502,
+        orderNo: 'ORD-502',
+        merchantId: 0,
+        merchantName: '未知商家',
+        status: OrderStatus.paid,
+        lines: const [
+          ShopOrderLine(
+            id: 21,
+            productId: 0,
+            productTitle: '历史商品',
+            skuName: '默认',
+            imageUrl: 'asset:assets/logo/eypa_logo.png',
+          ),
+        ],
+      );
+      final nonNavCommerce = _TrackingNavOrderCommerce(
+        detailOrder: nonNavOrder,
+      );
+      openedMerchantId = null;
+      openedProduct = null;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: OrderDetailScreen(
+            key: const ValueKey('order-502'),
+            repository: nonNavCommerce,
+            orderId: 502,
+            session: deps.session,
+            onOpenProduct: (p) => openedProduct = p,
+            onOpenShop: (id) => openedMerchantId = id,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('order-merchant-header')), findsNothing);
+      expect(find.byIcon(Icons.chevron_right), findsNothing);
+      expect(find.byType(MediaImage), findsNothing);
+      expect(find.byIcon(Icons.inventory_2_outlined), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('order-line-21')));
+      await tester.pumpAndSettle();
+      expect(openedProduct, isNull);
     },
   );
 }
