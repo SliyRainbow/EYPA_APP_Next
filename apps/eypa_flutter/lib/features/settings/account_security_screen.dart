@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
 import '../../design_system/app_theme.dart';
+import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../domain/models/active_session.dart';
 import '../../domain/repositories/account_repository.dart';
@@ -164,7 +165,22 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
             ],
           ),
           body: showInitialLoader
-              ? const Center(child: CircularProgressIndicator())
+              ? Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 720),
+                    child: ShimmerSweep(
+                      child: ListView(
+                        physics: const NeverScrollableScrollPhysics(),
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+                        children: const [
+                          DetailSectionSkeleton(lineCount: 2, radius: 18),
+                          SizedBox(height: 20),
+                          SettingsGroupSkeleton(rowCount: 3),
+                        ],
+                      ),
+                    ),
+                  ),
+                )
               : showBlockingError
               ? StatePanel(
                   message: _model.error!,

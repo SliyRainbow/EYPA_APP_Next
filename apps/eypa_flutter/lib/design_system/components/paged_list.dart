@@ -70,20 +70,19 @@ class _PagedListState<T> extends State<PagedList<T>> {
     builder: (context, _) {
       final model = widget.model;
       if (model.items.isEmpty && model.loading) {
-        if (widget.skeletonBuilder != null) {
-          return ShimmerSweep(
-            child: ListView.separated(
-              physics: const NeverScrollableScrollPhysics(),
-              padding: widget.padding,
-              itemCount: widget.skeletonCount,
-              separatorBuilder:
-                  widget.separatorBuilder ??
-                  (_, index) => const SizedBox(height: 16),
-              itemBuilder: (context, _) => widget.skeletonBuilder!(context),
-            ),
-          );
-        }
-        return const Center(child: CircularProgressIndicator());
+        final skeletonBuilder =
+            widget.skeletonBuilder ?? (_) => const AvatarRowSkeleton();
+        return ShimmerSweep(
+          child: ListView.separated(
+            physics: const NeverScrollableScrollPhysics(),
+            padding: widget.padding,
+            itemCount: widget.skeletonCount,
+            separatorBuilder:
+                widget.separatorBuilder ??
+                (_, index) => const SizedBox(height: 16),
+            itemBuilder: (context, _) => skeletonBuilder(context),
+          ),
+        );
       }
       if (model.items.isEmpty && model.error != null) {
         return StatePanel(message: model.error!, action: model.refresh);

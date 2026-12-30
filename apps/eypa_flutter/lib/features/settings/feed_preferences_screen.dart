@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../design_system/app_theme.dart';
+import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../design_system/components/user_avatar.dart';
 import '../../domain/models/page_slice.dart';
@@ -750,7 +751,22 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen> {
           ),
         ),
         body: _loading
-            ? const Center(child: CircularProgressIndicator())
+            ? Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 720),
+                  child: ShimmerSweep(
+                    child: ListView(
+                      physics: const NeverScrollableScrollPhysics(),
+                      padding: const EdgeInsets.all(20),
+                      children: const [
+                        DetailSectionSkeleton(lineCount: 3, radius: 18),
+                        SizedBox(height: 20),
+                        SettingsGroupSkeleton(rowCount: 4),
+                      ],
+                    ),
+                  ),
+                ),
+              )
             : _error != null
             ? StatePanel(message: _error!, action: _load)
             : TabBarView(

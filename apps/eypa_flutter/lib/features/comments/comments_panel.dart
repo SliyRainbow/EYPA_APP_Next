@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../design_system/components/content_report_dialog.dart';
 import '../../design_system/components/paged_list.dart';
+import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/smiley_rich_text.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../design_system/components/user_avatar.dart';
@@ -696,6 +697,13 @@ class _CommentsPanelState extends State<CommentsPanel> {
                 color: scheme.outlineVariant.withValues(alpha: 0.3),
               ),
               emptyMessage: '还没有评论，来聊聊吧',
+              skeletonCount: 5,
+              skeletonBuilder: (_) => const AvatarRowSkeleton(
+                card: false,
+                avatarSize: 32,
+                lines: 3,
+                padding: EdgeInsets.symmetric(vertical: 12),
+              ),
               itemBuilder: (_, comment) => _comment(comment),
             ),
           ),

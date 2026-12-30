@@ -8,6 +8,7 @@ import '../../core/utils/formatters.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/paged_list.dart';
+import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../domain/models/commerce.dart';
 import '../../domain/repositories/commerce_repository.dart';
@@ -149,6 +150,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   key: ValueKey(_statusFilter),
                   model: _listModel,
                   emptyMessage: '暂时没有相关订单',
+                  skeletonBuilder: (_) => const OrderCardSkeleton(),
                   itemBuilder: (_, order) => Card(
                     shape: AppTheme.cardShapeOf(scheme, radius: 16),
                     child: InkWell(
@@ -531,7 +533,24 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
     return Scaffold(
       appBar: AppBar(title: const Text('订单详情')),
       body: model.loading
-          ? const Center(child: CircularProgressIndicator())
+          ? Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 760),
+                child: ShimmerSweep(
+                  child: ListView(
+                    physics: const NeverScrollableScrollPhysics(),
+                    padding: const EdgeInsets.all(20),
+                    children: const [
+                      DetailSectionSkeleton(lineCount: 2),
+                      SizedBox(height: 14),
+                      DetailSectionSkeleton(lineCount: 2),
+                      SizedBox(height: 14),
+                      DetailSectionSkeleton(lineCount: 4, showDivider: true),
+                    ],
+                  ),
+                ),
+              ),
+            )
           : model.error != null || order == null
           ? StatePanel(
               message: model.error ?? '无法加载订单详情',

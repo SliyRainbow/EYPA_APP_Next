@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../design_system/components/paged_list.dart';
+import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/user_avatar.dart';
 import '../../domain/models/community_post.dart';
 import '../../domain/models/content_section.dart';
@@ -1014,6 +1015,8 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   Widget _buildTopicResults() => PagedList<CommunityPost>(
     model: widget.model.topicResults,
     emptyMessage: '没有找到相关社区帖子',
+    skeletonCount: 5,
+    skeletonBuilder: (_) => const AvatarRowSkeleton(avatarSize: 40, lines: 2),
     itemBuilder: (context, post) => Card(
       child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -1041,6 +1044,14 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   Widget _buildUserResults() => PagedList<UserProfile>(
     model: widget.model.userResults,
     emptyMessage: '没有找到相关社区用户',
+    skeletonCount: 5,
+    skeletonBuilder: (_) => const AvatarRowSkeleton(
+      avatarSize: 40,
+      lines: 2,
+      showTrailingPill: true,
+      trailingWidth: 36,
+      trailingHeight: 18,
+    ),
     itemBuilder: (context, user) => Card(
       child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),

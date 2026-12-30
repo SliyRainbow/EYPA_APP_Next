@@ -4,6 +4,7 @@ import '../../core/auth/session.dart';
 import '../../core/utils/formatters.dart';
 import '../../domain/models/purchase_rejected.dart';
 import '../../design_system/app_theme.dart';
+import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../domain/models/user_center.dart';
 import '../../domain/repositories/profile_repository.dart';
@@ -150,7 +151,31 @@ class _AccessPassScreenState extends State<AccessPassScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('内容通行证')),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 760),
+                child: ShimmerSweep(
+                  child: ListView(
+                    physics: const NeverScrollableScrollPhysics(),
+                    padding: const EdgeInsets.all(20),
+                    children: const [
+                      AvatarRowSkeleton(
+                        avatarSize: 48,
+                        lines: 2,
+                        radius: 20,
+                        padding: EdgeInsets.all(18),
+                      ),
+                      SizedBox(height: 24),
+                      SkeletonBlock(width: 96, height: 18, radius: 6),
+                      SizedBox(height: 12),
+                      DetailSectionSkeleton(lineCount: 2, radius: 18),
+                      SizedBox(height: 12),
+                      DetailSectionSkeleton(lineCount: 2, radius: 18),
+                    ],
+                  ),
+                ),
+              ),
+            )
           : _error != null
           ? StatePanel(message: _error!, action: _load)
           : Center(

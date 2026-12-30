@@ -5,6 +5,7 @@ import '../../core/auth/session_view_model.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/media_image.dart';
+import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../domain/models/commerce.dart';
 import '../../domain/repositories/commerce_repository.dart';
@@ -306,7 +307,24 @@ class _AfterSaleDetailScreenState extends State<AfterSaleDetailScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('售后详情')),
       body: _model.loading
-          ? const Center(child: CircularProgressIndicator())
+          ? Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 760),
+                child: ShimmerSweep(
+                  child: ListView(
+                    physics: const NeverScrollableScrollPhysics(),
+                    padding: const EdgeInsets.all(20),
+                    children: const [
+                      DetailSectionSkeleton(lineCount: 2),
+                      SizedBox(height: 14),
+                      DetailSectionSkeleton(lineCount: 3, showDivider: true),
+                      SizedBox(height: 14),
+                      DetailSectionSkeleton(lineCount: 4, showDivider: true),
+                    ],
+                  ),
+                ),
+              ),
+            )
           : _model.error != null || detail == null || claim == null
           ? StatePanel(
               message: _model.error ?? '无法加载售后详情',

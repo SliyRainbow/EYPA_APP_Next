@@ -4,6 +4,7 @@ import '../../core/media/media_image_cache.dart';
 import '../../core/utils/formatters.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/media_image.dart';
+import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../domain/models/commerce.dart';
 import '../../domain/repositories/commerce_repository.dart';
@@ -164,7 +165,16 @@ class _CartScreenState extends State<CartScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('购物车')),
       body: model.loading
-          ? const Center(child: CircularProgressIndicator())
+          ? ShimmerSweep(
+              child: ListView.separated(
+                physics: const NeverScrollableScrollPhysics(),
+                padding: const EdgeInsets.all(16),
+                itemCount: 4,
+                separatorBuilder: (_, _) => const SizedBox(height: 12),
+                itemBuilder: (_, _) =>
+                    const ProductCardSkeleton(showLeadingCheckbox: true),
+              ),
+            )
           : model.error != null
           ? StatePanel(message: model.error!, action: model.load)
           : model.items.isEmpty
@@ -562,7 +572,21 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         ],
       ),
       body: model.loading
-          ? const Center(child: CircularProgressIndicator())
+          ? ShimmerSweep(
+              child: ListView(
+                physics: const NeverScrollableScrollPhysics(),
+                padding: const EdgeInsets.all(20),
+                children: const [
+                  DetailSectionSkeleton(lineCount: 2, radius: 16),
+                  SizedBox(height: 20),
+                  DetailSectionSkeleton(
+                    lineCount: 3,
+                    showDivider: true,
+                    radius: 16,
+                  ),
+                ],
+              ),
+            )
           : model.error != null && model.quotes.isEmpty
           ? StatePanel(
               message: model.error!,

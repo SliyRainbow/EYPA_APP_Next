@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../design_system/components/paged_list.dart';
+import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/user_avatar.dart';
 import '../../domain/models/user_profile.dart';
 import '../../domain/repositories/profile_repository.dart';
@@ -40,6 +41,9 @@ class _RelationsScreenState extends State<RelationsScreen> {
         child: PagedList<UserProfile>(
           model: widget.model.users,
           emptyMessage: '暂无用户',
+          skeletonCount: 6,
+          skeletonBuilder: (_) =>
+              const AvatarRowSkeleton(avatarSize: 40, lines: 2),
           itemBuilder: (context, user) => Card(
             child: ListTile(
               leading: UserAvatar(source: user.avatar, images: widget.images),

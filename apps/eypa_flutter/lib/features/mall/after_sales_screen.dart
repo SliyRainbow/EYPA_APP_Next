@@ -3,6 +3,7 @@ import '../../core/auth/session.dart';
 import '../../core/paging/paged_list_view_model.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/paged_list.dart';
+import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../domain/models/commerce.dart';
 import '../../domain/repositories/commerce_repository.dart';
@@ -95,6 +96,7 @@ class _AfterSalesScreenState extends State<AfterSalesScreen> {
           child: PagedList<AfterSaleClaim>(
             model: _listModel,
             emptyMessage: '暂时没有售后记录',
+            skeletonBuilder: (_) => const OrderCardSkeleton(showChipRow: true),
             itemBuilder: (_, claim) {
               final statusColor = _statusColor(claim.status, scheme);
               return Card(
