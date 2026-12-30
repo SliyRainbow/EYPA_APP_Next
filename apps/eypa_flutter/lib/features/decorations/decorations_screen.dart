@@ -5,6 +5,7 @@ import '../../core/media/media_image_cache.dart';
 import '../../core/utils/color_utils.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/media_image.dart';
+import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../domain/models/user_center.dart';
 import '../../domain/repositories/profile_repository.dart';
@@ -302,7 +303,18 @@ class _DecorationsScreenState extends State<DecorationsScreen> {
             ),
             Expanded(
               child: _loading
-                  ? const Center(child: CircularProgressIndicator())
+                  ? ShimmerSweep(
+                      child: ListView.separated(
+                        physics: const NeverScrollableScrollPhysics(),
+                        padding: const EdgeInsets.all(16),
+                        itemCount: 4,
+                        separatorBuilder: (_, _) => const SizedBox(height: 12),
+                        itemBuilder: (_, _) => const ProductCardSkeleton(
+                          showTrailingPill: true,
+                          radius: 18,
+                        ),
+                      ),
+                    )
                   : _error != null
                   ? StatePanel(message: _error!, action: _load)
                   : TabBarView(

@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/brand_emblem_badge.dart';
+import '../../design_system/components/shimmer_skeleton.dart';
 
 class _PackageLicenseGroup {
   _PackageLicenseGroup(this.name);
@@ -237,12 +238,83 @@ class _OpenSourceLicensesScreenState extends State<OpenSourceLicensesScreen> {
                     ),
                   ),
                   if (_loading)
-                    const SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: Center(
-                        child: SizedBox.square(
-                          dimension: 24,
-                          child: CircularProgressIndicator(strokeWidth: 2.2),
+                    SliverPadding(
+                      padding: EdgeInsets.fromLTRB(sidePad, 0, sidePad, 28),
+                      sliver: const SliverToBoxAdapter(
+                        child: ShimmerSweep(
+                          child: Column(
+                            children: [
+                              AvatarRowSkeleton(
+                                avatarSize: 32,
+                                avatarRadius: 9,
+                                lines: 1,
+                                showTrailingPill: true,
+                                trailingWidth: 44,
+                                trailingHeight: 16,
+                                radius: 14,
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 12,
+                                ),
+                              ),
+                              SizedBox(height: 6),
+                              AvatarRowSkeleton(
+                                avatarSize: 32,
+                                avatarRadius: 9,
+                                lines: 1,
+                                showTrailingPill: true,
+                                trailingWidth: 44,
+                                trailingHeight: 16,
+                                radius: 14,
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 12,
+                                ),
+                              ),
+                              SizedBox(height: 6),
+                              AvatarRowSkeleton(
+                                avatarSize: 32,
+                                avatarRadius: 9,
+                                lines: 1,
+                                showTrailingPill: true,
+                                trailingWidth: 44,
+                                trailingHeight: 16,
+                                radius: 14,
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 12,
+                                ),
+                              ),
+                              SizedBox(height: 6),
+                              AvatarRowSkeleton(
+                                avatarSize: 32,
+                                avatarRadius: 9,
+                                lines: 1,
+                                showTrailingPill: true,
+                                trailingWidth: 44,
+                                trailingHeight: 16,
+                                radius: 14,
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 12,
+                                ),
+                              ),
+                              SizedBox(height: 6),
+                              AvatarRowSkeleton(
+                                avatarSize: 32,
+                                avatarRadius: 9,
+                                lines: 1,
+                                showTrailingPill: true,
+                                trailingWidth: 44,
+                                trailingHeight: 16,
+                                radius: 14,
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 12,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     )

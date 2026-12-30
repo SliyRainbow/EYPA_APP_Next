@@ -474,6 +474,7 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
                 child: PagedList<StorefrontProduct>(
                   model: widget.model.products,
                   emptyMessage: '还没有收藏的商品',
+                  skeletonBuilder: (_) => const ProductCardSkeleton(),
                   itemBuilder: (context, product) => Card(
                     child: InkWell(
                       onTap: () => widget.openProduct?.call(product),

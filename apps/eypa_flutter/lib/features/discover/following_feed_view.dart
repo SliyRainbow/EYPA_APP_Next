@@ -4,6 +4,7 @@ import '../../core/media/media_image_cache.dart';
 import '../../core/utils/formatters.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/media_image.dart';
+import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../design_system/components/user_avatar.dart';
 import '../../domain/models/community_post.dart';
@@ -176,8 +177,36 @@ class _FollowingFeedViewState extends State<FollowingFeedView> {
         ),
         if (loadingSuggestions && creators.isEmpty)
           const Padding(
-            padding: EdgeInsets.symmetric(vertical: 24),
-            child: Center(child: CircularProgressIndicator()),
+            padding: EdgeInsets.symmetric(vertical: 8),
+            child: ShimmerSweep(
+              child: Column(
+                children: [
+                  AvatarRowSkeleton(
+                    avatarSize: 44,
+                    lines: 2,
+                    showTrailingPill: true,
+                    trailingWidth: 68,
+                    trailingHeight: 30,
+                  ),
+                  SizedBox(height: 10),
+                  AvatarRowSkeleton(
+                    avatarSize: 44,
+                    lines: 2,
+                    showTrailingPill: true,
+                    trailingWidth: 68,
+                    trailingHeight: 30,
+                  ),
+                  SizedBox(height: 10),
+                  AvatarRowSkeleton(
+                    avatarSize: 44,
+                    lines: 2,
+                    showTrailingPill: true,
+                    trailingWidth: 68,
+                    trailingHeight: 30,
+                  ),
+                ],
+              ),
+            ),
           )
         else if (suggestionsError != null && creators.isEmpty)
           StatePanel(
@@ -275,9 +304,21 @@ class _FollowingFeedViewState extends State<FollowingFeedView> {
                       child: LinearProgressIndicator(minHeight: 2),
                     ),
                   if (showInitialLoading)
-                    const SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: Center(child: CircularProgressIndicator()),
+                    SliverPadding(
+                      padding: EdgeInsets.fromLTRB(side, 8, side, 16),
+                      sliver: const SliverToBoxAdapter(
+                        child: ShimmerSweep(
+                          child: Column(
+                            children: [
+                              ResourceCardSkeleton(index: 0),
+                              SizedBox(height: 12),
+                              ForumPostSkeleton(),
+                              SizedBox(height: 12),
+                              ResourceCardSkeleton(index: 1),
+                            ],
+                          ),
+                        ),
+                      ),
                     )
                   else if (feed.items.isEmpty && feed.error != null)
                     SliverFillRemaining(

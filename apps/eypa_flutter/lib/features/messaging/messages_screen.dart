@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../design_system/components/paged_list.dart';
+import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../domain/models/message_summary.dart';
 import 'message_list_tile.dart';
@@ -66,6 +67,15 @@ class _MessagesScreenState extends State<MessagesScreen>
       color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: .4),
     ),
     emptyMessage: private ? '还没有私信' : '暂无这类通知',
+    skeletonCount: 6,
+    skeletonBuilder: (_) => const AvatarRowSkeleton(
+      card: false,
+      avatarSize: 48,
+      showTrailingPill: true,
+      trailingWidth: 42,
+      trailingHeight: 11,
+      padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+    ),
     itemBuilder: (context, message) => MessageListTile(
       message: message,
       images: widget.images,

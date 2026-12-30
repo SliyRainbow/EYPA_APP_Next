@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/auth/session.dart';
 import '../../design_system/app_theme.dart';
+import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../domain/models/commerce.dart';
 import '../../domain/repositories/commerce_repository.dart';
@@ -144,7 +145,21 @@ class _AddressBookScreenState extends State<AddressBookScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('收货地址')),
       body: model.loading
-          ? const Center(child: CircularProgressIndicator())
+          ? Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 760),
+                child: ShimmerSweep(
+                  child: ListView.separated(
+                    physics: const NeverScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+                    itemCount: 3,
+                    separatorBuilder: (_, _) => const SizedBox(height: 12),
+                    itemBuilder: (_, _) =>
+                        const OrderCardSkeleton(bodyLines: 2),
+                  ),
+                ),
+              ),
+            )
           : model.error != null
           ? StatePanel(message: model.error!, action: model.load)
           : model.addresses.isEmpty

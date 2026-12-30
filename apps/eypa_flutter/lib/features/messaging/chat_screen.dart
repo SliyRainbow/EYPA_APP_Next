@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
+import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../design_system/components/user_avatar.dart';
 import '../../domain/models/message_content.dart';
@@ -250,6 +251,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                               icon: Icons.error_outline_rounded,
                               action: retryAction,
                             );
+                          }
+                          if (list.items.isEmpty && list.loading) {
+                            return const ChatThreadSkeleton();
                           }
                           return ListView.separated(
                             controller: _scroll,

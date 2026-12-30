@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
 import '../../design_system/app_theme.dart';
+import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../domain/models/moderation.dart';
 import '../../domain/repositories/profile_repository.dart';
@@ -141,7 +142,15 @@ class _ModerationScreenState extends State<ModerationScreen>
 
     Widget content;
     if (_model.reportsLoading && !_model.reportsLoaded) {
-      content = const Center(child: CircularProgressIndicator());
+      content = ShimmerSweep(
+        child: ListView.separated(
+          physics: const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 24),
+          itemCount: 4,
+          separatorBuilder: (_, _) => const SizedBox(height: 10),
+          itemBuilder: (_, _) => const OrderCardSkeleton(bodyLines: 2),
+        ),
+      );
     } else if (_model.reportsError != null && _model.reports.isEmpty) {
       content = StatePanel(
         message: _model.reportsError!,
@@ -235,7 +244,15 @@ class _ModerationScreenState extends State<ModerationScreen>
   Widget _buildSanctionsTab(ColorScheme scheme) {
     Widget content;
     if (_model.sanctionsLoading && !_model.sanctionsLoaded) {
-      content = const Center(child: CircularProgressIndicator());
+      content = ShimmerSweep(
+        child: ListView.separated(
+          physics: const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+          itemCount: 4,
+          separatorBuilder: (_, _) => const SizedBox(height: 10),
+          itemBuilder: (_, _) => const OrderCardSkeleton(bodyLines: 2),
+        ),
+      );
     } else if (_model.sanctionsError != null && _model.sanctions.isEmpty) {
       content = StatePanel(
         message: _model.sanctionsError!,
