@@ -103,6 +103,10 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
     _tabs = TabController(length: 2, vsync: this)..addListener(_tabChanged);
     widget.model.addListener(_syncMediaSession);
     widget.player.addListener(_syncMediaSession);
+    widget.comments.setArticleAuthorId(
+      widget.model.resource.authorId,
+      notify: false,
+    );
     widget.model.load();
     _syncMediaSession();
   }
@@ -126,6 +130,13 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
       _commentsVisited = false;
       _lastSentMeta = null;
       widget.model.load();
+    }
+    if (oldWidget.model != widget.model ||
+        oldWidget.comments != widget.comments) {
+      widget.comments.setArticleAuthorId(
+        widget.model.resource.authorId,
+        notify: false,
+      );
     }
     _syncMediaSession();
   }
@@ -181,6 +192,7 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
     if (!mounted) return;
     final model = widget.model;
     final resource = model.resource;
+    widget.comments.setArticleAuthorId(resource.authorId);
     final isVideo = resource.kind == ResourceKind.video;
     final isMusic = resource.kind == ResourceKind.music;
     if (isVideo && !model.loading && widget.player.initialized) {

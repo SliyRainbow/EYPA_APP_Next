@@ -22,6 +22,7 @@ class Comment {
     this.pending = false,
     this.floorNo,
     this.replyTo = '',
+    this.editedAt = '',
     this.remainingReplies = 0,
     Iterable<MessagePart> parts = const [],
     Iterable<Comment> children = const [],
@@ -30,7 +31,7 @@ class Comment {
 
   final int id, authorId, parentId, likes, remainingReplies;
   final int? floorNo, authorLevel;
-  final String author, avatar, text, date, rawText, replyTo;
+  final String author, avatar, text, date, rawText, replyTo, editedAt;
   final bool isLiked, isSticky, isHighlighted, isAccepted, pending, authorGuest;
   final List<MessagePart> parts;
   final List<Comment> children;
