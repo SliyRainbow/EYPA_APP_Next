@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import '../../app/app_settings.dart';
 import '../../domain/models/resource.dart';
 import '../../platform/playback/media_session_service.dart';
 import '../../platform/playback/playback_adapter.dart';
@@ -19,7 +20,9 @@ class BackgroundMusic extends ChangeNotifier {
   PlaybackAdapter? _player;
   Resource? _resource;
   List<Episode> _tracks = const [];
-  int _index = 0, _revision = 0;
+  int _index = 0, _revision = 0, _completedRevision = -1;
+  MusicRepeatMode _repeatMode = MusicRepeatMode.off;
+  bool _autoPlayNext = false;
   MediaSessionMetadata? _metadata;
   String? _error;
   (bool, bool, int)? _lastState;
@@ -27,6 +30,7 @@ class BackgroundMusic extends ChangeNotifier {
   final _clock = Stopwatch();
   bool _closed = false;
   bool _queued = false;
+  bool _selecting = false;
 
   bool get active => _player != null;
   Resource? get resource => _resource;
@@ -35,6 +39,8 @@ class BackgroundMusic extends ChangeNotifier {
   String get album => _metadata?.album ?? '';
   String get cover => _resource?.cover ?? '';
   int get trackIndex => _index;
+  MusicRepeatMode get repeatMode => _repeatMode;
+  bool get autoPlayNext => _autoPlayNext;
   bool get playing => _player?.playing ?? false;
   bool get hasPrevious => _index > 0;
   bool get hasNext => _index + 1 < _tracks.length;
@@ -85,6 +91,8 @@ class BackgroundMusic extends ChangeNotifier {
     List<Episode> queue,
     int index, {
     Resource? resource,
+    MusicRepeatMode repeatMode = MusicRepeatMode.off,
+    bool autoPlayNext = false,
   }) {
     if (_closed ||
         metadata.isVideo ||
@@ -98,9 +106,17 @@ class BackgroundMusic extends ChangeNotifier {
     _resource = resource;
     _tracks = List.unmodifiable(queue);
     _index = index;
+    _repeatMode = repeatMode;
+    _autoPlayNext = autoPlayNext;
+    _completedRevision = -1;
+    _selecting = false;
     _player = player;
     _metadata = metadata;
     _error = null;
+    final shouldLoop = repeatMode == MusicRepeatMode.one;
+    if (player.looping != shouldLoop) {
+      unawaited(player.setLooping(shouldLoop));
+    }
     _service.attachOwner(
       this,
       MediaSessionCommandHandler(
@@ -135,6 +151,10 @@ class BackgroundMusic extends ChangeNotifier {
         ? _tracks[episodeIndex].url
         : player.currentSource;
     _revision++;
+    _completedRevision = -1;
+    _selecting = false;
+    _repeatMode = MusicRepeatMode.off;
+    _autoPlayNext = false;
     _player = null;
     _resource = null;
     _metadata = null;
@@ -183,6 +203,8 @@ class BackgroundMusic extends ChangeNotifier {
     final track = _tracks[index];
     if (track.url.isEmpty) return;
     final token = ++_revision;
+    _completedRevision = -1;
+    _selecting = true;
     _index = index;
     _error = null;
     final metadata = MediaSessionMetadata(
@@ -200,14 +222,89 @@ class BackgroundMusic extends ChangeNotifier {
     _lastState = null;
     unawaited(_service.updateMetadata(this, metadata));
     _changed();
-    await player.open(track.url);
-    if (_closed || token != _revision || !identical(_player, player)) return;
-    if (player.error != null) {
-      _error = player.error;
-      _changed();
-      return;
+    try {
+      await player.open(track.url);
+      if (_closed || token != _revision || !identical(_player, player)) return;
+      if (player.error != null) {
+        _error = player.error;
+        _changed();
+        return;
+      }
+      final resolvedDurationMs = player.duration.inMilliseconds;
+      if (resolvedDurationMs > 0 && metadata.durationMs <= 0) {
+        final updated = MediaSessionMetadata(
+          assetId: metadata.assetId,
+          title: metadata.title,
+          artist: metadata.artist,
+          album: metadata.album,
+          durationMs: resolvedDurationMs,
+          artworkBytes: metadata.artworkBytes,
+          canSkipPrevious: metadata.canSkipPrevious,
+          canSkipNext: metadata.canSkipNext,
+        );
+        _metadata = updated;
+        unawaited(_service.updateMetadata(this, updated));
+        _changed();
+      }
+      if (player.initialized) await player.play();
+    } finally {
+      if (token == _revision) _selecting = false;
     }
-    if (player.initialized) await player.play();
+  }
+
+  Future<void> _restartCurrentTrack(PlaybackAdapter player) async {
+    final token = _revision;
+    await player.seek(Duration.zero);
+    if (_closed || token != _revision || !identical(_player, player)) return;
+    if (player.initialized && player.error == null) {
+      await player.play();
+    }
+  }
+
+  bool _checkTrackCompletion(PlaybackAdapter player) {
+    if (_selecting) return false;
+    final dur = player.duration;
+    final pos = player.position;
+    final atEnd =
+        player.initialized &&
+        player.error == null &&
+        !player.looping &&
+        dur >= const Duration(seconds: 1) &&
+        pos >= dur - const Duration(milliseconds: 350) &&
+        (!player.playing || pos >= dur);
+
+    if (!atEnd) {
+      if (dur > const Duration(seconds: 2) &&
+          pos < dur - const Duration(seconds: 2)) {
+        _completedRevision = -1;
+      }
+      return false;
+    }
+
+    if (_completedRevision == _revision) return false;
+
+    switch (_repeatMode) {
+      case MusicRepeatMode.one:
+        return false;
+      case MusicRepeatMode.all:
+        if (_tracks.isEmpty) return false;
+        _completedRevision = _revision;
+        if (_index + 1 < _tracks.length) {
+          unawaited(_select(_index + 1));
+          return true;
+        }
+        if (_tracks.length > 1) {
+          unawaited(_select(0));
+          return true;
+        }
+        unawaited(_restartCurrentTrack(player));
+        return true;
+      case MusicRepeatMode.off:
+        if (!_autoPlayNext || _index + 1 >= _tracks.length) return false;
+        _completedRevision = _revision;
+        unawaited(_select(_index + 1));
+        return true;
+    }
   }
 
   void _sync() {
@@ -226,6 +323,7 @@ class BackgroundMusic extends ChangeNotifier {
       _error = null;
       _changed();
     }
+    if (_checkTrackCompletion(player)) return;
     final pos = player.position.inMilliseconds;
     final state = (
       player.playing,
@@ -262,6 +360,10 @@ class BackgroundMusic extends ChangeNotifier {
     final player = _player;
     if (player == null) return;
     _revision++;
+    _completedRevision = -1;
+    _selecting = false;
+    _repeatMode = MusicRepeatMode.off;
+    _autoPlayNext = false;
     _player = null;
     _resource = null;
     _metadata = null;
