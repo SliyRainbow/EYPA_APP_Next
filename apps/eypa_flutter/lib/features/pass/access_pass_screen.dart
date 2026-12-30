@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
+import '../../core/utils/formatters.dart';
 import '../../domain/models/purchase_rejected.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/state_panel.dart';
@@ -15,6 +16,7 @@ class AccessPassScreen extends StatefulWidget {
     required this.profiles,
     required this.session,
     required this.onLogin,
+    this.onOpenGrowth,
     this.demo = false,
   });
 
@@ -22,6 +24,7 @@ class AccessPassScreen extends StatefulWidget {
   final ProfileRepository profiles;
   final Session session;
   final VoidCallback onLogin;
+  final VoidCallback? onOpenGrowth;
   final bool demo;
 
   @override
@@ -53,7 +56,10 @@ class _AccessPassScreenState extends State<AccessPassScreen> {
   }
 
   void _onSessionChanged() {
-    if (_generation == widget.session.generation) return;
+    if (_generation == widget.session.generation) {
+      if (mounted) setState(() {});
+      return;
+    }
     _generation = widget.session.generation;
     setState(() {
       _overview = null;
@@ -99,6 +105,7 @@ class _AccessPassScreenState extends State<AccessPassScreen> {
       widget.onLogin();
       return;
     }
+    final owner = widget.session.generation;
     final purchased = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -108,6 +115,7 @@ class _AccessPassScreenState extends State<AccessPassScreen> {
         plan: plan,
         repository: widget.repository,
         session: widget.session,
+        onOpenGrowth: widget.onOpenGrowth,
       ),
     );
     if (!mounted || purchased != true) return;
@@ -116,7 +124,10 @@ class _AccessPassScreenState extends State<AccessPassScreen> {
     ).showSnackBar(SnackBar(content: Text('已成功办理「${plan.name}」')));
     unawaited(_load());
     try {
-      await widget.profiles.getMyProfile();
+      final refreshed = await widget.profiles.getMyProfile();
+      if (mounted && owner == widget.session.generation) {
+        widget.session.syncProfile(refreshed);
+      }
     } catch (_) {}
   }
 
@@ -150,6 +161,8 @@ class _AccessPassScreenState extends State<AccessPassScreen> {
                   child: ListView(
                     padding: const EdgeInsets.all(20),
                     children: [
+                      _buildPointsBalanceHeader(theme, scheme),
+                      const SizedBox(height: 14),
                       _buildCurrentPassBanner(theme, scheme, overview?.pass),
                       const SizedBox(height: 24),
                       Text('可选套餐', style: theme.textTheme.titleLarge),
@@ -167,6 +180,70 @@ class _AccessPassScreenState extends State<AccessPassScreen> {
                 ),
               ),
             ),
+    );
+  }
+
+  Widget _buildPointsBalanceHeader(ThemeData theme, ColorScheme scheme) {
+    final rawPoints = (widget.session.profile?.points ?? '').trim();
+    final pointsText = rawPoints.isEmpty ? '0' : rawPoints;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: AppTheme.cardShadowOf(scheme),
+      ),
+      child: Card(
+        shape: AppTheme.cardShapeOf(scheme, radius: 20),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: scheme.secondaryContainer,
+                  shape: BoxShape.circle,
+                ),
+                child: SizedBox.square(
+                  dimension: 44,
+                  child: Icon(
+                    Icons.stars_rounded,
+                    color: scheme.onSecondaryContainer,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '当前可用积分',
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '$pointsText 积分',
+                      key: const ValueKey('pass-points-balance'),
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        color: scheme.primary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (widget.onOpenGrowth != null)
+                FilledButton.tonalIcon(
+                  key: const ValueKey('pass-earn-points-cta'),
+                  onPressed: widget.onOpenGrowth,
+                  icon: const Icon(Icons.event_available_outlined, size: 18),
+                  label: const Text('去签到赚积分'),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -221,7 +298,7 @@ class _AccessPassScreenState extends State<AccessPassScreen> {
                     const SizedBox(height: 4),
                     Text(
                       pass == null
-                          ? '支持积分或余额开通'
+                          ? '仅支持积分兑换开通，积分可通过每日签到与任务获取'
                           : (pass.isPermanent
                                 ? '永久有效 · ${pass.rating.label}'
                                 : '有效期至 ${pass.expiresAt}'),
@@ -244,10 +321,9 @@ class _AccessPassScreenState extends State<AccessPassScreen> {
     ColorScheme scheme,
     AccessPassPlan plan,
   ) {
-    final priceParts = <String>[
-      if (plan.pricePoints != null) '${plan.pricePoints} 积分',
-      if (plan.priceAmount != null) '¥${plan.priceAmount}',
-    ];
+    final priceText = plan.pricePoints != null
+        ? '${plan.pricePoints} 积分'
+        : '暂未定价';
     final durationLabel = plan.durationDays == null
         ? '永久有效'
         : '${plan.durationDays} 天';
@@ -315,7 +391,7 @@ class _AccessPassScreenState extends State<AccessPassScreen> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
-                    priceParts.isEmpty ? '暂未定价' : priceParts.join('  或  '),
+                    priceText,
                     style: theme.textTheme.titleSmall?.copyWith(
                       color: scheme.primary,
                       fontWeight: FontWeight.w700,
@@ -348,11 +424,13 @@ class _PassPurchaseSheet extends StatefulWidget {
     required this.plan,
     required this.repository,
     required this.session,
+    this.onOpenGrowth,
   });
 
   final AccessPassPlan plan;
   final UserCenterRepository repository;
   final Session session;
+  final VoidCallback? onOpenGrowth;
 
   @override
   State<_PassPurchaseSheet> createState() => _PassPurchaseSheetState();
@@ -360,7 +438,6 @@ class _PassPurchaseSheet extends StatefulWidget {
 
 class _PassPurchaseSheetState extends State<_PassPurchaseSheet> {
   late final int _owner;
-  late WalletPaymentMethod _method;
   bool _ageAttested = false;
   bool _acceptShorter = false;
   bool _submitting = false;
@@ -371,17 +448,24 @@ class _PassPurchaseSheetState extends State<_PassPurchaseSheet> {
   void initState() {
     super.initState();
     _owner = widget.session.generation;
-    _method = widget.plan.pricePoints != null
-        ? WalletPaymentMethod.points
-        : WalletPaymentMethod.balance;
   }
 
-  String _confirmedPrice() => _method == WalletPaymentMethod.points
-      ? '${widget.plan.pricePoints ?? 0}'
-      : (widget.plan.priceAmount ?? '0.00');
+  int? get _currentPoints => parsePointsBalance(widget.session.profile?.points);
+
+  int get _pointsShortfall {
+    final requiredPoints = widget.plan.pricePoints;
+    final availablePoints = _currentPoints;
+    if (requiredPoints == null || availablePoints == null) return 0;
+    final diff = requiredPoints - availablePoints;
+    return diff > 0 ? diff : 0;
+  }
+
+  bool get _insufficientPoints => _pointsShortfall > 0;
+
+  String _confirmedPrice() => '${widget.plan.pricePoints ?? 0}';
 
   bool get _canSubmit {
-    if (_submitting) return false;
+    if (_submitting || _insufficientPoints) return false;
     if (widget.plan.ageAttestationRequired && !_ageAttested) return false;
     if (widget.plan.shortensCurrent && !_acceptShorter) return false;
     return true;
@@ -401,7 +485,7 @@ class _PassPurchaseSheetState extends State<_PassPurchaseSheet> {
     try {
       await widget.repository.purchasePass(
         planId: widget.plan.id,
-        method: _method,
+        method: WalletPaymentMethod.points,
         confirmedPrice: _confirmedPrice(),
         acceptShorterPass: _acceptShorter,
         ageAttested: _ageAttested,
@@ -425,10 +509,8 @@ class _PassPurchaseSheetState extends State<_PassPurchaseSheet> {
     final plan = widget.plan;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final methods = <WalletPaymentMethod>[
-      if (plan.pricePoints != null) WalletPaymentMethod.points,
-      if (plan.priceAmount != null) WalletPaymentMethod.balance,
-    ];
+    final availablePoints = _currentPoints;
+    final shortfall = _pointsShortfall;
     return Padding(
       padding: EdgeInsets.fromLTRB(
         20,
@@ -442,33 +524,71 @@ class _PassPurchaseSheetState extends State<_PassPurchaseSheet> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              '确认${plan.change?.label ?? '购买'} · ${plan.name}',
+              '确认${plan.change?.label ?? '兑换'} · ${plan.name}',
               style: theme.textTheme.titleLarge,
             ),
             const SizedBox(height: 14),
-            if (methods.length > 1)
-              SegmentedButton<WalletPaymentMethod>(
-                segments: [
-                  for (final m in methods)
-                    ButtonSegment(
-                      value: m,
-                      label: Text(
-                        m == WalletPaymentMethod.points
-                            ? '${plan.pricePoints} 积分'
-                            : '¥${plan.priceAmount}',
+            Text(
+              '应付：${plan.pricePoints != null ? '${plan.pricePoints} 积分' : '暂未定价'}',
+              style: theme.textTheme.titleMedium?.copyWith(
+                color: scheme.primary,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            if (availablePoints != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                '当前可用积分：$availablePoints 积分',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+            if (shortfall > 0) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: scheme.errorContainer.withValues(alpha: 0.55),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '积分不足，还差 $shortfall 积分',
+                      key: const ValueKey('pass-points-shortfall'),
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        color: scheme.onErrorContainer,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                ],
-                selected: {_method},
-                onSelectionChanged: _submitting || _uncertain || _uncertain
-                    ? null
-                    : (s) => setState(() => _method = s.first),
-              )
-            else
-              Text(
-                '应付：${_method == WalletPaymentMethod.points ? '${plan.pricePoints} 积分' : '¥${plan.priceAmount}'}',
-                style: theme.textTheme.titleMedium,
+                    const SizedBox(height: 4),
+                    Text(
+                      '通行证仅支持积分兑换，可通过每日签到与任务赚取积分。',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onErrorContainer,
+                      ),
+                    ),
+                    if (widget.onOpenGrowth != null) ...[
+                      const SizedBox(height: 10),
+                      FilledButton.tonalIcon(
+                        key: const ValueKey('pass-sheet-earn-points-cta'),
+                        onPressed: () {
+                          Navigator.pop(context, false);
+                          widget.onOpenGrowth!();
+                        },
+                        icon: const Icon(
+                          Icons.event_available_outlined,
+                          size: 18,
+                        ),
+                        label: const Text('去签到赚积分'),
+                      ),
+                    ],
+                  ],
+                ),
               ),
+            ],
             if (plan.resultingExpiresAt != null) ...[
               const SizedBox(height: 12),
               Text(

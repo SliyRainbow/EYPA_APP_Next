@@ -24,6 +24,7 @@ class ProductDetailScreen extends StatefulWidget {
     required this.onLogin,
     required this.onOpenCart,
     required this.onBuyNow,
+    this.onBuyNowWithDisplay,
     this.createPlayer,
     this.onGallery,
     this.onContactSeller,
@@ -38,6 +39,12 @@ class ProductDetailScreen extends StatefulWidget {
   final VoidCallback onLogin;
   final FutureOr<void> Function() onOpenCart;
   final void Function(ProductSku sku, int quantity) onBuyNow;
+  final void Function(
+    ProductSku sku,
+    int quantity,
+    CheckoutItemDisplay displayItem,
+  )?
+  onBuyNowWithDisplay;
   final PlaybackAdapter Function()? createPlayer;
   final void Function(List<String> sources, int initialIndex)? onGallery;
   final void Function(int userId, String name, String avatar)? onContactSeller;
@@ -193,6 +200,28 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
       widget.onLogin();
       return;
     }
+    final onBuyNowWithDisplay = widget.onBuyNowWithDisplay;
+    if (onBuyNowWithDisplay != null) {
+      final product = model.product;
+      onBuyNowWithDisplay(
+        sku,
+        qty,
+        CheckoutItemDisplay(
+          merchantId: product.merchantId,
+          merchantName: product.merchantName,
+          skuId: sku.id,
+          productTitle: product.title,
+          skuName: sku.displayName,
+          coverImageUrl: sku.imageUrl.isNotEmpty
+              ? sku.imageUrl
+              : product.coverUrl,
+          quantity: qty,
+          unitPriceAmount: sku.priceAmount,
+          unitPricePoints: sku.pricePoints,
+        ),
+      );
+      return;
+    }
     widget.onBuyNow(sku, qty);
   }
 
@@ -237,6 +266,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                   onLogin: widget.onLogin,
                   onOpenCart: widget.onOpenCart,
                   onBuyNow: widget.onBuyNow,
+                  onBuyNowWithDisplay: widget.onBuyNowWithDisplay,
                   onGallery: widget.onGallery,
                   onContactSeller: widget.onContactSeller,
                   onOpenShop: widget.onOpenShop,
