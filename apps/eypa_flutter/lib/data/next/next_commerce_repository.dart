@@ -277,6 +277,14 @@ class NextCommerceRepository implements CommerceRepository {
     return StorefrontDiscovery(promotions: promotions, arrivals: arrivals);
   }
 
+  static String? _normalizeNonNegativePrice(String? raw) {
+    final trimmed = raw?.trim() ?? '';
+    if (trimmed.isEmpty) return null;
+    final parsed = double.tryParse(trimmed);
+    if (parsed == null || !parsed.isFinite || parsed < 0) return null;
+    return trimmed;
+  }
+
   @override
   Future<PageSlice<StorefrontProduct>> products(
     int page, {
@@ -284,11 +292,17 @@ class NextCommerceRepository implements CommerceRepository {
     String? merchantId,
     String? keyword,
     StorefrontSort sort = StorefrontSort.latest,
+    StorefrontCurrencyType? currencyType,
+    String? minPrice,
+    String? maxPrice,
+    bool inStockOnly = false,
   }) async {
     final trimmed = keyword?.trim() ?? '';
     final parsedMerchantId = merchantId == null
         ? null
         : int.tryParse(merchantId.trim());
+    final normalizedMinPrice = _normalizeNonNegativePrice(minPrice);
+    final normalizedMaxPrice = _normalizeNonNegativePrice(maxPrice);
     return numberedPage(
       await client.request(
         'GET',
@@ -301,6 +315,10 @@ class NextCommerceRepository implements CommerceRepository {
           if (parsedMerchantId != null && parsedMerchantId > 0)
             'merchantId': '$parsedMerchantId',
           if (trimmed.isNotEmpty) 'keyword': trimmed,
+          'currencyType': ?currencyType?.wireValue,
+          'minPrice': ?normalizedMinPrice,
+          'maxPrice': ?normalizedMaxPrice,
+          if (inStockOnly) 'inStockOnly': 'true',
         },
       ),
       _decodeProduct,
@@ -413,6 +431,8 @@ class NextCommerceRepository implements CommerceRepository {
       total: number(raw['total']),
       averageScore: avg != null && avg.isFinite ? avg : null,
       positive: number(raw['positive']),
+      neutral: number(raw['neutral']),
+      negative: number(raw['negative']),
       withImages: number(raw['withImages']),
     );
   }
@@ -459,12 +479,13 @@ class NextCommerceRepository implements CommerceRepository {
   @override
   Future<PageSlice<ProductEvaluationItem>> evaluations(
     int productId,
-    int page,
-  ) async => numberedPage(
+    int page, {
+    ProductEvaluationFilter filter = ProductEvaluationFilter.all,
+  }) async => numberedPage(
     await client.request(
       'GET',
       '/api/v1/commerce/storefront/products/$productId/evaluations',
-      query: {'page': '$page', 'size': '15'},
+      query: {'page': '$page', 'size': '15', 'filter': filter.apiValue},
     ),
     _decodeEvaluation,
   );
@@ -728,20 +749,30 @@ class NextCommerceRepository implements CommerceRepository {
   }
 
   @override
-  Future<PageSlice<ShopOrder>> orders(int page, {OrderStatus? status}) async =>
-      numberedPage(
-        await client.request(
-          'GET',
-          '/api/v1/commerce/orders',
-          requireLogin: true,
-          query: {
-            'page': '$page',
-            'size': '20',
-            if (status != null) 'status': status.wireValue,
-          },
-        ),
-        _decodeOrder,
-      );
+  Future<PageSlice<ShopOrder>> orders(
+    int page, {
+    OrderStatus? status,
+    String? keyword,
+  }) async {
+    final trimmed = keyword?.trim() ?? '';
+    final normalizedKeyword = trimmed.isEmpty
+        ? null
+        : (trimmed.length > 80 ? trimmed.substring(0, 80) : trimmed);
+    return numberedPage(
+      await client.request(
+        'GET',
+        '/api/v1/commerce/orders',
+        requireLogin: true,
+        query: {
+          'page': '$page',
+          'size': '20',
+          'status': ?status?.wireValue,
+          'keyword': ?normalizedKeyword,
+        },
+      ),
+      _decodeOrder,
+    );
+  }
 
   @override
   Future<ShopOrder> orderDetail(int orderId) async {

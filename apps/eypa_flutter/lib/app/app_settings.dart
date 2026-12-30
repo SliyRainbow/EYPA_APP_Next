@@ -21,6 +21,21 @@ enum ReaderPaperPreset {
   final String label;
 }
 
+enum MusicRepeatMode {
+  off('不循环'),
+  all('列表循环'),
+  one('单曲循环');
+
+  const MusicRepeatMode(this.label);
+  final String label;
+
+  MusicRepeatMode get next => switch (this) {
+    MusicRepeatMode.off => MusicRepeatMode.all,
+    MusicRepeatMode.all => MusicRepeatMode.one,
+    MusicRepeatMode.one => MusicRepeatMode.off,
+  };
+}
+
 class AppSettings extends ChangeNotifier {
   AppSettings({PreferencesStore? store}) : _store = store;
 
@@ -35,6 +50,7 @@ class AppSettings extends ChangeNotifier {
   bool _defaultDanmakuEnabled = true;
   bool _autoPlayVideo = false;
   bool _autoPlayNextEpisode = false;
+  MusicRepeatMode _musicRepeatMode = MusicRepeatMode.off;
   DanmakuSettings _danmakuSettings = const DanmakuSettings.defaults();
   PlaybackResumeHistory _resumeHistory = PlaybackResumeHistory();
   SearchHistory _searchHistory = SearchHistory();
@@ -48,6 +64,7 @@ class AppSettings extends ChangeNotifier {
   bool get defaultDanmakuEnabled => _defaultDanmakuEnabled;
   bool get autoPlayVideo => _autoPlayVideo;
   bool get autoPlayNextEpisode => _autoPlayNextEpisode;
+  MusicRepeatMode get musicRepeatMode => _musicRepeatMode;
   DanmakuSettings get danmakuSettings => _danmakuSettings;
   List<String> get recentSearches => _searchHistory.entries;
 
@@ -146,6 +163,16 @@ class AppSettings extends ChangeNotifier {
       if (autoPlayNext is bool && autoPlayNext != _autoPlayNextEpisode) {
         _autoPlayNextEpisode = autoPlayNext;
         changed = true;
+      }
+      final repeatName = decoded['musicRepeatMode'];
+      if (repeatName is String) {
+        final parsed = MusicRepeatMode.values
+            .where((item) => item.name == repeatName)
+            .firstOrNull;
+        if (parsed != null && parsed != _musicRepeatMode) {
+          _musicRepeatMode = parsed;
+          changed = true;
+        }
       }
       final rawDanmaku = decoded['danmakuSettings'];
       if (rawDanmaku is Map) {
@@ -337,6 +364,12 @@ class AppSettings extends ChangeNotifier {
     _notifyAndPersist();
   }
 
+  void setMusicRepeatMode(MusicRepeatMode value) {
+    if (_musicRepeatMode == value) return;
+    _musicRepeatMode = value;
+    _notifyAndPersist();
+  }
+
   void setDanmakuSettings(DanmakuSettings value) {
     if (_danmakuSettings == value) return;
     _danmakuSettings = value;
@@ -354,6 +387,7 @@ class AppSettings extends ChangeNotifier {
       'defaultDanmakuEnabled': _defaultDanmakuEnabled,
       'autoPlayVideo': _autoPlayVideo,
       'autoPlayNextEpisode': _autoPlayNextEpisode,
+      'musicRepeatMode': _musicRepeatMode.name,
       'danmakuSettings': _encodeDanmakuSettings(_danmakuSettings),
       if (!_searchHistory.isEmpty) 'recentSearches': _searchHistory.entries,
       if (!_resumeHistory.isEmpty) 'playbackResume': _resumeHistory.entries,

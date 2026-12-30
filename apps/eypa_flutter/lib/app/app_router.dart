@@ -109,9 +109,11 @@ class AppRouter {
           dependencies.session,
           profiles: dependencies.profiles,
           imagePicker: dependencies.imagePicker,
+          articleAuthorId: summary.authorId,
         ),
         onAuthor: (id) => profile(context, id),
-        onComments: (id) => comments(context, id),
+        onComments: (id) =>
+            comments(context, id, articleAuthorId: model.resource.authorId),
         onLogin: () => login(context),
         onGallery: (sources, index) => gallery(context, sources, index),
         onDownload: (file) => download(context, file),
@@ -193,6 +195,7 @@ class AppRouter {
     BuildContext context,
     int postId, {
     bool forum = false,
+    int articleAuthorId = 0,
     bool canAcceptReplies = false,
     Future<void> Function(int replyId)? onAcceptReply,
   }) {
@@ -203,6 +206,7 @@ class AppRouter {
       profiles: dependencies.profiles,
       imagePicker: dependencies.imagePicker,
       forum: forum,
+      articleAuthorId: articleAuthorId,
       canAcceptReplies: canAcceptReplies,
       onAcceptReply: onAcceptReply,
     );
@@ -454,6 +458,7 @@ class AppRouter {
       ),
       title: name,
       images: dependencies.images,
+      imagePicker: dependencies.imagePicker,
     ),
   );
 

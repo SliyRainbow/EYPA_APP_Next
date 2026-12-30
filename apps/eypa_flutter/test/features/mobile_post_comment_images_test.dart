@@ -297,6 +297,16 @@ void main() {
               'createdAt': '2026-01-01T00:02:00Z',
             };
           }
+          if (request.method == 'PATCH' && path.endsWith('/comments/301')) {
+            submittedBody = jsonDecode(request.body) as JsonMap;
+            return {
+              'id': '301',
+              'author': 'Alice',
+              'contentHtml': submittedBody!['content'],
+              'createdAt': '2026-01-01T00:00:00Z',
+              'editedAt': '2026-01-01T00:05:00Z',
+            };
+          }
           if (request.method == 'PUT' && path.endsWith('/reactions/like')) {
             return {'ok': true};
           }
@@ -330,6 +340,17 @@ void main() {
         );
         expect(created.text, '');
         expect(created.images, ['/api/v1/media/777/content']);
+
+        // Editing text of a comment with images preserves its existing images.
+        final edited = await repo.edit(301, '修订后的文字');
+        expect(
+          submittedBody?['content'],
+          '<p>修订后的文字</p>'
+          '<p><img src="/api/v1/media/501/content" alt="" loading="lazy" decoding="async"></p>',
+        );
+        expect(edited.text, '修订后的文字');
+        expect(edited.images, ['/api/v1/media/501/content']);
+        expect(edited.editedAt, isNotEmpty);
 
         // Like preserves images.
         await repo.toggleLike(301);

@@ -64,6 +64,10 @@ class _FlakyMallRepository extends DemoCommerceRepository {
     String? merchantId,
     String? keyword,
     StorefrontSort sort = StorefrontSort.latest,
+    StorefrontCurrencyType? currencyType,
+    String? minPrice,
+    String? maxPrice,
+    bool inStockOnly = false,
   }) async {
     if (failProducts) {
       throw const ApiException('商品加载失败');
@@ -74,6 +78,10 @@ class _FlakyMallRepository extends DemoCommerceRepository {
       merchantId: merchantId,
       keyword: keyword,
       sort: sort,
+      currencyType: currencyType,
+      minPrice: minPrice,
+      maxPrice: maxPrice,
+      inStockOnly: inStockOnly,
     );
   }
 }

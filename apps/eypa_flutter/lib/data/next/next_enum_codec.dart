@@ -14,6 +14,13 @@ extension NextStorefrontSort on StorefrontSort {
   };
 }
 
+extension NextStorefrontCurrencyType on StorefrontCurrencyType {
+  String get wireValue => switch (this) {
+    StorefrontCurrencyType.cash => 'CASH',
+    StorefrontCurrencyType.points => 'POINTS',
+  };
+}
+
 extension NextOrderStatus on OrderStatus {
   String get wireValue => switch (this) {
     OrderStatus.pendingPayment => 'PENDING_PAYMENT',

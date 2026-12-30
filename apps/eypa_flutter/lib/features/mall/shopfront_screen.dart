@@ -12,6 +12,7 @@ import '../../design_system/components/user_avatar.dart';
 import '../../domain/models/commerce.dart';
 import '../../domain/models/page_slice.dart';
 import '../../domain/repositories/commerce_repository.dart';
+import 'storefront_filter_sheet.dart';
 import 'storefront_product_card.dart';
 
 class ShopfrontViewModel extends PagedListViewModel<StorefrontProduct> {
@@ -50,6 +51,7 @@ class ShopfrontViewModel extends PagedListViewModel<StorefrontProduct> {
   CommerceRepository get repository => _query.repository;
   StorefrontSort get sort => _query.sort;
   String? get keyword => _query.keyword;
+  StorefrontFilter get filter => _query.filter;
   bool get isLoggedIn => session?.isLoggedIn ?? false;
 
   StorefrontShop? shop;
@@ -140,6 +142,15 @@ class ShopfrontViewModel extends PagedListViewModel<StorefrontProduct> {
     return refresh(discard: true);
   }
 
+  Future<void> applyFilter(StorefrontFilter next) {
+    if (_closed || _query.filter == next) return Future.value();
+    _query.filter = next;
+    notifyListeners();
+    return refresh(discard: true);
+  }
+
+  Future<void> resetFilters() => applyFilter(StorefrontFilter.empty);
+
   Future<ShopContactTarget?> contact() async {
     if (_closed || contacting || !isLoggedIn || demo || merchantId <= 0) {
       return null;
@@ -169,12 +180,17 @@ class _ShopfrontQuery {
   final int merchantId;
   String? keyword;
   StorefrontSort sort = StorefrontSort.latest;
+  StorefrontFilter filter = StorefrontFilter.empty;
 
   Future<PageSlice<StorefrontProduct>> fetch(int page) => repository.products(
     page,
     merchantId: '$merchantId',
     keyword: keyword,
     sort: sort,
+    currencyType: filter.currencyType,
+    minPrice: filter.minPrice,
+    maxPrice: filter.maxPrice,
+    inStockOnly: filter.inStockOnly,
   );
 }
 
@@ -246,6 +262,15 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
     _debounce?.cancel();
     _search.clear();
     unawaited(widget.model.applyKeyword(''));
+  }
+
+  Future<void> _openFilterSheet() async {
+    final result = await showStorefrontFilterSheet(
+      context,
+      initial: widget.model.filter,
+    );
+    if (!mounted || result == null) return;
+    unawaited(widget.model.applyFilter(result));
   }
 
   Future<void> _contactSeller() async {
@@ -447,9 +472,15 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
                         icon: Icons.storefront_outlined,
                         message: model.keyword != null
                             ? '未找到与“${model.keyword}”相关的店内商品'
+                            : model.filter.isNotEmpty
+                            ? '当前没有符合筛选条件的店内商品'
                             : '该店铺暂未上架商品',
-                        actionLabel: '清除搜索',
-                        action: model.keyword != null ? _clearKeyword : null,
+                        actionLabel: model.keyword != null ? '清除搜索' : '重置筛选',
+                        action: model.keyword != null
+                            ? _clearKeyword
+                            : (model.filter.isNotEmpty
+                                  ? model.resetFilters
+                                  : null),
                       ),
                     )
                   else ...[
@@ -816,7 +847,18 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
                 ],
               ),
             ),
+            StorefrontFilterButton(
+              key: const ValueKey('shopfront-filter-button'),
+              filter: model.filter,
+              onPressed: _openFilterSheet,
+            ),
           ],
+        ),
+        StorefrontActiveFilterBar(
+          filter: model.filter,
+          onChanged: model.applyFilter,
+          onReset: model.resetFilters,
+          padding: const EdgeInsets.only(top: 4),
         ),
       ],
     );

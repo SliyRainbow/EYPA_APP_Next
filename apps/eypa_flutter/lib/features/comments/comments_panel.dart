@@ -252,7 +252,7 @@ class _CommentsPanelState extends State<CommentsPanel> {
         const PopupMenuItem(value: 'edit', child: Text('编辑')),
       if (mine && model.canDelete)
         const PopupMenuItem(value: 'delete', child: Text('删除')),
-      if (mine && model.canPin && comment.parentId == 0)
+      if (model.canPinComment(comment))
         PopupMenuItem(
           value: 'sticky',
           child: Text(comment.isSticky ? '取消置顶' : '置顶'),
@@ -288,6 +288,9 @@ class _CommentsPanelState extends State<CommentsPanel> {
     final loadingMore = widget.model.loadingChildParents.contains(comment.id);
     final menuItems = _menuItems(comment);
     final totalReplies = comment.children.length + comment.remainingReplies;
+    final dateLabel = comment.editedAt.isNotEmpty
+        ? (comment.date.isNotEmpty ? '${comment.date} · 已编辑' : '已编辑')
+        : comment.date;
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
@@ -445,10 +448,10 @@ class _CommentsPanelState extends State<CommentsPanel> {
                     Expanded(
                       child: Row(
                         children: [
-                          if (comment.date.isNotEmpty) ...[
+                          if (dateLabel.isNotEmpty) ...[
                             Flexible(
                               child: Text(
-                                comment.date,
+                                dateLabel,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(

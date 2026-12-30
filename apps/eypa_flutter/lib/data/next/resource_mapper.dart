@@ -6,6 +6,7 @@ import 'next_literature_mapper.dart';
 import 'next_smilies.dart';
 
 const nextContentTypes = ['VIDEO', 'MUSIC', 'GALLERY', 'GAME', 'LITERATURE'];
+const _playableSubtitleFormats = {'VTT', 'SRT', 'ASS', 'SSA'};
 
 ResourceKind contentKind(dynamic value) {
   final index = nextContentTypes.indexOf('$value');
@@ -137,6 +138,64 @@ Resource decodeResource(
           }
         }
       }
+      final parsedSubtitles = <VideoSubtitleTrack>[];
+      final rawSubtitles =
+          kind == ResourceKind.video && item['subtitles'] is List
+          ? (objects(item['subtitles'])..sort(
+              (left, right) =>
+                  number(left['position']).compareTo(number(right['position'])),
+            ))
+          : const <JsonMap>[];
+      if (rawSubtitles.isNotEmpty) {
+        final playable = <VideoSubtitleTrack>[];
+        for (var idx = 0; idx < rawSubtitles.length; idx++) {
+          final sub = rawSubtitles[idx];
+          final subSource = mediaSource(sub['source']);
+          final format = '${sub['format'] ?? ''}'.trim().toUpperCase();
+          final languageTag = '${sub['languageTag'] ?? ''}'.trim();
+          final rawLabel = plainText(sub['label']).trim();
+          if (subSource.isNotEmpty &&
+              _playableSubtitleFormats.contains(format)) {
+            final parsedId = int.tryParse('${sub['id']}') ?? 0;
+            playable.add(
+              VideoSubtitleTrack(
+                id: parsedId > 0 ? parsedId : -(idx + 1),
+                languageTag: languageTag,
+                label: rawLabel.isNotEmpty
+                    ? rawLabel
+                    : (languageTag.isNotEmpty ? languageTag : '字幕'),
+                format: format,
+                source: subSource,
+                position: number(sub['position']),
+                isDefault: sub['defaultSubtitle'] == true,
+              ),
+            );
+          }
+        }
+        final defaultIndex = playable.indexWhere((track) => track.isDefault);
+        if (defaultIndex > 0) {
+          final preferred = playable.removeAt(defaultIndex);
+          playable.insert(0, preferred);
+        }
+        final seenLabels = <String, int>{};
+        for (final track in playable) {
+          final count = (seenLabels[track.label] ?? 0) + 1;
+          seenLabels[track.label] = count;
+          parsedSubtitles.add(
+            count > 1
+                ? VideoSubtitleTrack(
+                    id: track.id,
+                    languageTag: track.languageTag,
+                    label: '${track.label} $count',
+                    format: track.format,
+                    source: track.source,
+                    position: track.position,
+                    isDefault: track.isDefault,
+                  )
+                : track,
+          );
+        }
+      }
       episodes.add(
         Episode(
           title.isEmpty ? '第 ${episodes.length + 1} 集' : title,
@@ -146,6 +205,7 @@ Resource decodeResource(
           artist: plainText(item['artist']).trim(),
           trackNumber: number(item['trackNumber']),
           lyrics: parsedLyrics,
+          subtitles: parsedSubtitles,
         ),
       );
       attachment(
@@ -153,18 +213,16 @@ Resource decodeResource(
         title.isEmpty ? plainText(data['title']) : title,
         groupLabel: kind == ResourceKind.music ? '音频曲目' : '视频分集',
       );
-      if (kind == ResourceKind.video && item['subtitles'] is List) {
-        for (final sub in objects(item['subtitles'])) {
-          if (sub['source'] is Map) {
-            final subLabel = plainText(
-              sub['label'] ?? sub['languageTag'] ?? '字幕',
-            ).trim();
-            attachment(
-              jsonObject(sub['source']),
-              '${title.isEmpty ? plainText(data['title']) : title} · $subLabel',
-              groupLabel: '字幕文件',
-            );
-          }
+      for (final sub in rawSubtitles) {
+        if (sub['source'] is Map) {
+          final subLabel = plainText(
+            sub['label'] ?? sub['languageTag'] ?? '字幕',
+          ).trim();
+          attachment(
+            jsonObject(sub['source']),
+            '${title.isEmpty ? plainText(data['title']) : title} · $subLabel',
+            groupLabel: '字幕文件',
+          );
         }
       }
     }

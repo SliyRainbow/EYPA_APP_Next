@@ -702,6 +702,8 @@ class DemoResourceRepository implements ResourceRepository {
   @override
   Future<String> fetchLyricsText(String source) async => '';
   @override
+  Future<String> fetchSubtitleText(String source) async => '';
+  @override
   Future<List<VideoDanmakuItem>> fetchEpisodeDanmaku(
     int episodeId, {
     int? fromMs,
@@ -1484,12 +1486,19 @@ class DemoCommerceRepository implements CommerceRepository {
     String? merchantId,
     String? keyword,
     StorefrontSort sort = StorefrontSort.latest,
+    StorefrontCurrencyType? currencyType,
+    String? minPrice,
+    String? maxPrice,
+    bool inStockOnly = false,
   }) async {
     if (page > 1) return PageSlice(const [], false);
     final parsedMerchantId = merchantId == null
         ? null
         : int.tryParse(merchantId.trim());
     final q = keyword?.trim().toLowerCase() ?? '';
+    final minVal = minPrice == null ? null : double.tryParse(minPrice.trim());
+    final maxVal = maxPrice == null ? null : double.tryParse(maxPrice.trim());
+    final usePointsPrice = currencyType == StorefrontCurrencyType.points;
     final filtered = demoProducts.where((p) {
       if (parsedMerchantId != null &&
           parsedMerchantId > 0 &&
@@ -1502,12 +1511,63 @@ class DemoCommerceRepository implements CommerceRepository {
           !p.subtitle.toLowerCase().contains(q)) {
         return false;
       }
+      if (inStockOnly && p.soldOut) return false;
+      final activeSkus = p.skus.where((s) => s.active).toList();
+      if (activeSkus.isNotEmpty) {
+        final hasMatch = activeSkus.any((sku) {
+          if (inStockOnly && !sku.inStock) return false;
+          if (currencyType == StorefrontCurrencyType.cash &&
+              !sku.acceptsMoney &&
+              sku.priceAmount == null) {
+            return false;
+          }
+          if (currencyType == StorefrontCurrencyType.points &&
+              !sku.acceptsPoints &&
+              sku.pricePoints == null) {
+            return false;
+          }
+          if (minVal != null || maxVal != null) {
+            final price = usePointsPrice
+                ? sku.pricePoints?.toDouble()
+                : double.tryParse(sku.priceAmount ?? '');
+            if (price == null) return false;
+            if (minVal != null && price < minVal) return false;
+            if (maxVal != null && price > maxVal) return false;
+          }
+          return true;
+        });
+        if (!hasMatch) return false;
+      } else {
+        if (currencyType == StorefrontCurrencyType.cash &&
+            p.minPriceAmount == null) {
+          return false;
+        }
+        if (currencyType == StorefrontCurrencyType.points &&
+            p.minPricePoints == null) {
+          return false;
+        }
+        if (minVal != null || maxVal != null) {
+          final price = usePointsPrice
+              ? p.minPricePoints?.toDouble()
+              : double.tryParse(p.minPriceAmount ?? '');
+          if (price == null) return false;
+          if (minVal != null && price < minVal) return false;
+          if (maxVal != null && price > maxVal) return false;
+        }
+      }
       return true;
     }).toList();
     if (sort == StorefrontSort.priceAsc || sort == StorefrontSort.priceDesc) {
       filtered.sort((a, b) {
-        final pa = double.tryParse(a.minPriceAmount ?? '') ?? double.infinity;
-        final pb = double.tryParse(b.minPriceAmount ?? '') ?? double.infinity;
+        final pa = usePointsPrice
+            ? a.minPricePoints?.toDouble()
+            : double.tryParse(a.minPriceAmount ?? '');
+        final pb = usePointsPrice
+            ? b.minPricePoints?.toDouble()
+            : double.tryParse(b.minPriceAmount ?? '');
+        if (pa == null && pb == null) return 0;
+        if (pa == null) return 1;
+        if (pb == null) return -1;
         return sort == StorefrontSort.priceAsc
             ? pa.compareTo(pb)
             : pb.compareTo(pa);
@@ -1566,9 +1626,22 @@ class DemoCommerceRepository implements CommerceRepository {
   @override
   Future<PageSlice<ProductEvaluationItem>> evaluations(
     int productId,
-    int page,
-  ) async =>
-      PageSlice(page == 1 ? await topEvaluations(productId) : const [], false);
+    int page, {
+    ProductEvaluationFilter filter = ProductEvaluationFilter.all,
+  }) async {
+    if (page != 1) return PageSlice(const [], false);
+    final items = await topEvaluations(productId);
+    final filtered = items.where(
+      (item) => switch (filter) {
+        ProductEvaluationFilter.all => true,
+        ProductEvaluationFilter.withImages => item.imageUrls.isNotEmpty,
+        ProductEvaluationFilter.positive => item.score >= 4,
+        ProductEvaluationFilter.neutral => item.score == 3,
+        ProductEvaluationFilter.negative => item.score <= 2,
+      },
+    );
+    return PageSlice(filtered.toList(), false);
+  }
 
   @override
   Future<ShopContactTarget?> shopContact(
@@ -1834,10 +1907,25 @@ class DemoCommerceRepository implements CommerceRepository {
   }
 
   @override
-  Future<PageSlice<ShopOrder>> orders(int page, {OrderStatus? status}) async {
+  Future<PageSlice<ShopOrder>> orders(
+    int page, {
+    OrderStatus? status,
+    String? keyword,
+  }) async {
     if (page > 1) return PageSlice(const [], false);
+    final query = (keyword?.trim() ?? '').toLowerCase();
     final items = _demoOrders
-        .where((o) => status == null || o.status == status)
+        .where((o) {
+          if (status != null && o.status != status) return false;
+          if (query.isEmpty) return true;
+          return o.orderNo.toLowerCase().contains(query) ||
+              o.merchantName.toLowerCase().contains(query) ||
+              o.lines.any(
+                (line) =>
+                    line.productTitle.toLowerCase().contains(query) ||
+                    line.skuName.toLowerCase().contains(query),
+              );
+        })
         .toList(growable: false);
     return PageSlice(items, false);
   }

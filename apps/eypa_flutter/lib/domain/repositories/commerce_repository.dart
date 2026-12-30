@@ -11,6 +11,10 @@ abstract interface class CommerceRepository {
     String? merchantId,
     String? keyword,
     StorefrontSort sort = StorefrontSort.latest,
+    StorefrontCurrencyType? currencyType,
+    String? minPrice,
+    String? maxPrice,
+    bool inStockOnly = false,
   });
   Future<List<String>> searchSuggestions(String keyword);
   Future<StorefrontProduct> productDetail(int productId);
@@ -19,7 +23,11 @@ abstract interface class CommerceRepository {
   Future<ShopOffers?> shopOffers(int merchantId);
   Future<ProductEvaluationSummary> evaluationSummary(int productId);
   Future<List<ProductEvaluationItem>> topEvaluations(int productId);
-  Future<PageSlice<ProductEvaluationItem>> evaluations(int productId, int page);
+  Future<PageSlice<ProductEvaluationItem>> evaluations(
+    int productId,
+    int page, {
+    ProductEvaluationFilter filter = ProductEvaluationFilter.all,
+  });
   Future<ShopContactTarget?> shopContact(int merchantId, {int? productId});
   Future<PageSlice<StorefrontProduct>> favoriteProducts(int page);
   Future<Set<int>> favoritedProductIds(List<int> productIds);
@@ -45,7 +53,11 @@ abstract interface class CommerceRepository {
     int? addressId,
     required List<OrderQuote> quotes,
   });
-  Future<PageSlice<ShopOrder>> orders(int page, {OrderStatus? status});
+  Future<PageSlice<ShopOrder>> orders(
+    int page, {
+    OrderStatus? status,
+    String? keyword,
+  });
   Future<ShopOrder> orderDetail(int orderId);
   Future<ShopOrder> payOrderWithWallet(int orderId, {required bool usePoints});
   Future<List<OnlinePaymentChannel>> paymentChannels();

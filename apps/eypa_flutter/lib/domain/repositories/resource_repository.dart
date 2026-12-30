@@ -72,6 +72,7 @@ abstract interface class ResourceRepository {
   Future<LikeState> setLike(int id, bool active);
   Future<RevealedGameLink> revealGameLink(int linkId);
   Future<String> fetchLyricsText(String source);
+  Future<String> fetchSubtitleText(String source);
   Future<List<VideoDanmakuItem>> fetchEpisodeDanmaku(
     int episodeId, {
     int? fromMs,

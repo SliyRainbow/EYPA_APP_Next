@@ -2,6 +2,7 @@ import 'package:eypa/domain/models/resource.dart';
 import 'package:eypa/features/playback/danmaku_control_pill.dart';
 import 'package:eypa/features/playback/episode_picker.dart';
 import 'package:eypa/features/playback/player_panel.dart';
+import 'package:eypa/features/playback/subtitle_parser.dart';
 import 'package:eypa/platform/playback/playback_adapter.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -713,6 +714,188 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
+
+  testWidgets(
+    'SubtitleOverlay syncs to position + offset without rebuilding video surface, and inline/fullscreen CC pickers stay synchronized',
+    (tester) async {
+      var surfaceBuilds = 0;
+      final player = _CountingPlayer(
+        playing: false,
+        position: const Duration(seconds: 2),
+        duration: const Duration(minutes: 1),
+        onSurfaceBuild: () => surfaceBuilds++,
+      );
+      addTearDown(() {
+        if (!player.disposed) player.dispose();
+      });
+
+      const tracks = [
+        VideoSubtitleTrack(
+          id: 1,
+          languageTag: 'zh-CN',
+          label: '中文',
+          format: 'VTT',
+          source: 'eypa-asset:1',
+          isDefault: true,
+        ),
+        VideoSubtitleTrack(
+          id: 2,
+          languageTag: 'zh-CN',
+          label: '中文 2',
+          format: 'SRT',
+          source: 'eypa-asset:2',
+        ),
+      ];
+      final cuesByTrack = {
+        1: const [
+          SubtitleCue(
+            start: Duration(seconds: 2),
+            end: Duration(seconds: 4),
+            text: '第一句中文',
+          ),
+          SubtitleCue(
+            start: Duration(seconds: 5),
+            end: Duration(seconds: 7),
+            text: '第二句中文',
+          ),
+        ],
+        2: const [
+          SubtitleCue(
+            start: Duration(seconds: 2),
+            end: Duration(seconds: 6),
+            text: '备用中文字幕',
+          ),
+        ],
+      };
+
+      int? activeTrackId = 1;
+      var offset = Duration.zero;
+      String? notice;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StatefulBuilder(
+            builder: (context, setState) => Scaffold(
+              body: PlayerPanel(
+                player: player,
+                source: 'fixture',
+                showTopBar: true,
+                subtitleTracks: tracks,
+                activeSubtitleTrackId: activeTrackId,
+                subtitleCues: activeTrackId == null
+                    ? const []
+                    : cuesByTrack[activeTrackId]!,
+                subtitleOffset: offset,
+                subtitleNotice: notice,
+                onSelectSubtitleTrack: (id) => setState(() {
+                  activeTrackId = id;
+                }),
+                onChangeSubtitleOffset: (next) => setState(() {
+                  offset = next;
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(surfaceBuilds, 1);
+      expect(
+        find.byKey(const ValueKey('video-subtitle-button')),
+        findsOneWidget,
+      );
+      expect(find.text('第一句中文'), findsOneWidget);
+
+      // Pure position tick updates subtitle cue without rebuilding video surface.
+      player.emitPosition(const Duration(milliseconds: 4500));
+      await tester.pump();
+      expect(surfaceBuilds, 1);
+      expect(find.text('第一句中文'), findsNothing);
+
+      // Open inline CC sheet and bump offset +0.5s -> 4.5s + 0.5s = 5.0s -> 第二句中文.
+      await tester.tap(find.byKey(const ValueKey('video-subtitle-button')));
+      await tester.pumpAndSettle();
+      expect(find.text('关闭字幕'), findsOneWidget);
+      expect(find.text('中文'), findsOneWidget);
+      expect(find.text('中文 2'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('subtitle-offset-plus')));
+      await tester.pumpAndSettle();
+      expect(find.text('+0.5s'), findsWidgets);
+      expect(find.text('第二句中文'), findsOneWidget);
+
+      // Switch to second track from inline sheet.
+      await tester.tap(find.byKey(const ValueKey('subtitle-option-2')));
+      await tester.pumpAndSettle();
+      expect(activeTrackId, 2);
+      expect(find.text('备用中文字幕'), findsOneWidget);
+
+      // Enter fullscreen -> same active track and offset stay synchronized.
+      await tester.tap(find.byKey(const ValueKey('video-fullscreen-button')));
+      await tester.pumpAndSettle();
+      expect(find.text('备用中文字幕'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('fullscreen-subtitle-button')),
+        findsOneWidget,
+      );
+
+      // Open fullscreen CC drawer, reset offset, and turn Off.
+      await tester.tap(
+        find.byKey(const ValueKey('fullscreen-subtitle-button')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('fullscreen-subtitle-offset-reset')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('fullscreen-subtitle-offset-reset')),
+      );
+      await tester.pumpAndSettle();
+      expect(offset, Duration.zero);
+
+      await tester.tap(
+        find.byKey(const ValueKey('fullscreen-subtitle-option-off')),
+      );
+      await tester.pumpAndSettle();
+      expect(activeTrackId, isNull);
+      expect(find.text('备用中文字幕'), findsNothing);
+
+      // Exit fullscreen cleanly.
+      await tester.tap(find.byIcon(Icons.fullscreen_exit_rounded));
+      await tester.pumpAndSettle();
+      expect(find.text('备用中文字幕'), findsNothing);
+    },
+  );
+
+  testWidgets('non-blocking subtitle failure notice displays and auto-clears', (
+    tester,
+  ) async {
+    final player = _CountingPlayer(playing: false);
+    addTearDown(() {
+      if (!player.disposed) player.dispose();
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: PlayerPanel(
+            player: player,
+            source: 'fixture',
+            showTopBar: true,
+            subtitleNotice: '字幕加载失败',
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byKey(const ValueKey('video-subtitle-notice')), findsOneWidget);
+    expect(find.text('字幕加载失败'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 4));
+    expect(find.byKey(const ValueKey('video-subtitle-notice')), findsNothing);
+  });
 }
 
 class _CountingPlayer extends PlaybackAdapter {

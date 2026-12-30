@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'package:eypa/core/auth/session.dart';
+import 'package:eypa/core/network/api_client.dart';
 import 'package:eypa/data/demo/memory_token_store.dart';
 import 'package:eypa/domain/models/comment.dart';
+import 'package:eypa/domain/models/page_slice.dart';
 import 'package:eypa/features/comments/comments_view_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 import '../support/account_fixture.dart';
@@ -133,4 +135,118 @@ void main() {
     expect(await sent, isFalse);
     expect(model.draft(), '账号二的草稿');
   });
+
+  test(
+    'creator pin eligibility requires article authorship, root comment, non-pending, and non-forum',
+    () async {
+      final pinnableRepo = _PinnableCommentFixture();
+      final creatorModel = CommentsViewModel(
+        pinnableRepo,
+        7,
+        session,
+        articleAuthorId: session.profile!.id,
+      );
+      addTearDown(creatorModel.dispose);
+      await creatorModel.comments.loadNext();
+
+      final otherRoot = creatorModel.comments.items[0];
+      final secondRoot = creatorModel.comments.items[1];
+      final childReply = otherRoot.children.single;
+      final pendingRoot = Comment(
+        99,
+        '待审用户',
+        '',
+        '待审评论',
+        '刚刚',
+        authorId: 5,
+        pending: true,
+      );
+
+      expect(creatorModel.owns(otherRoot), isFalse);
+      expect(creatorModel.canPinComment(otherRoot), isTrue);
+      expect(creatorModel.canPinComment(secondRoot), isTrue);
+      expect(creatorModel.canPinComment(childReply), isFalse);
+      expect(creatorModel.canPinComment(pendingRoot), isFalse);
+
+      // Pinning secondRoot unpins otherRoot cleanly in local state even if refresh fails
+      pinnableRepo.failRefresh = true;
+      expect(await creatorModel.toggleSticky(secondRoot), isTrue);
+      expect(
+        creatorModel.comments.items
+            .firstWhere((c) => c.id == otherRoot.id)
+            .isSticky,
+        isFalse,
+      );
+      expect(
+        creatorModel.comments.items
+            .firstWhere((c) => c.id == secondRoot.id)
+            .isSticky,
+        isTrue,
+      );
+
+      // Non-creator cannot pin even their own root comment
+      final nonCreatorModel = CommentsViewModel(
+        pinnableRepo,
+        7,
+        session,
+        articleAuthorId: 999,
+      );
+      addTearDown(nonCreatorModel.dispose);
+      expect(nonCreatorModel.canPinComment(secondRoot), isFalse);
+      expect(await nonCreatorModel.toggleSticky(secondRoot), isFalse);
+
+      // Updating articleAuthorId dynamically enables creator pinning
+      nonCreatorModel.setArticleAuthorId(session.profile!.id);
+      expect(nonCreatorModel.canPinComment(secondRoot), isTrue);
+
+      // Forum mode never allows article creator pinning
+      final forumModel = CommentsViewModel(
+        pinnableRepo,
+        7,
+        session,
+        forum: true,
+        articleAuthorId: session.profile!.id,
+      );
+      addTearDown(forumModel.dispose);
+      expect(forumModel.canPinComment(otherRoot), isFalse);
+    },
+  );
+}
+
+class _PinnableCommentFixture extends CommentFixture {
+  @override
+  bool get canPin => true;
+
+  final List<Comment> _items = [
+    Comment(
+      90,
+      '其他用户',
+      '',
+      '旧置顶评论',
+      '刚刚',
+      authorId: 2,
+      isSticky: true,
+      children: [
+        Comment(91, '作者自己', '', '子回复', '刚刚', authorId: 1, parentId: 90),
+      ],
+    ),
+    Comment(92, '作者自己', '', '第二条主评论', '刚刚', authorId: 1),
+  ];
+
+  @override
+  Future<PageSlice<Comment>> page(
+    int id,
+    int page, {
+    CommentSort sort = CommentSort.recent,
+    bool authorOnly = false,
+  }) async {
+    if (failRefresh) throw const ApiException('刷新失败');
+    return PageSlice(page == 1 ? _items : const [], false);
+  }
+
+  @override
+  Future<bool> toggleSticky(int commentId) async {
+    final target = _items.firstWhere((c) => c.id == commentId);
+    return !target.isSticky;
+  }
 }
