@@ -346,19 +346,21 @@ class NextCommerceRepository implements CommerceRepository {
   @override
   Future<StorefrontProduct> productDetail(int productId) async {
     final owner = client.session.generation;
-    final raw = jsonObject(
-      await client.request(
-        'GET',
-        '/api/v1/commerce/storefront/products/$productId',
-      ),
+    final productFuture = client.request(
+      'GET',
+      '/api/v1/commerce/storefront/products/$productId',
     );
-    var favorited = false;
-    if (client.session.isLoggedIn && owner == client.session.generation) {
-      try {
-        final favIds = await favoritedProductIds([productId]);
-        favorited = favIds.contains(productId);
-      } catch (_) {}
-    }
+    final Future<bool>? favoriteFuture = client.session.isLoggedIn
+        ? favoritedProductIds([productId])
+              .then((favIds) => favIds.contains(productId))
+              .catchError((Object _) => false)
+        : null;
+    final raw = jsonObject(await productFuture);
+    final isFavorited = favoriteFuture == null ? false : await favoriteFuture;
+    final favorited =
+        isFavorited &&
+        client.session.isLoggedIn &&
+        owner == client.session.generation;
     return _decodeProduct(raw, favorited: favorited);
   }
 
