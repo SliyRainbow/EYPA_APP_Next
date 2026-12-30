@@ -80,9 +80,12 @@ class MessagesViewModel extends SessionViewModel {
     switch (event) {
       case MessageArrived(:final userId, :final message):
         final formatter = repository;
-        final preview = formatter is MessageSmileyRepository
+        final formattedText = formatter is MessageSmileyRepository
             ? formatter.messagePreview(message.text)
             : message.text;
+        final preview = message.hasImage
+            ? (formattedText.isEmpty ? '[图片]' : '[图片] $formattedText')
+            : formattedText;
         final previous = conversations.items
             .where((item) => item.targetId == userId)
             .firstOrNull;
@@ -101,6 +104,28 @@ class MessagesViewModel extends SessionViewModel {
               targetId: userId,
               unread: !message.isMe || (previous?.unread ?? false),
             ),
+          );
+          _scheduleRefresh();
+        }
+        unawaited(refreshUnreadCounts());
+      case MessageRecalled(:final userId, :final message):
+        if (conversations.started) {
+          final recallText = message.isMe ? '你撤回了一条消息' : '对方撤回了一条消息';
+          conversations.updateItems(
+            (item) => item.targetId == userId
+                ? MessageSummary(
+                    item.id,
+                    item.title,
+                    recallText,
+                    item.date,
+                    avatar: item.avatar,
+                    targetId: item.targetId,
+                    targetKind: item.targetKind,
+                    targetSection: item.targetSection,
+                    unread: item.unread,
+                    contentHtml: item.contentHtml,
+                  )
+                : item,
           );
           _scheduleRefresh();
         }
@@ -167,6 +192,7 @@ class MessagesViewModel extends SessionViewModel {
   bool get canFilterNotifications =>
       repository is! MessageCapabilities ||
       (repository as MessageCapabilities).canFilterNotifications;
+  bool get canHideConversation => repository is ConversationHideRepository;
   late final PagedListViewModel<MessageSummary> conversations, notices;
   MessageFolder folder = MessageFolder.unread;
   bool privateSelected = true, marking = false;
@@ -184,6 +210,44 @@ class MessagesViewModel extends SessionViewModel {
     folder = value;
     notices.refresh(discard: true);
     notifyListeners();
+  }
+
+  void removeConversationLocally(MessageSummary summary) {
+    if (disposed) return;
+    conversations.remove(summary.id);
+    unawaited(refreshUnreadCounts());
+  }
+
+  Future<bool> hideConversation(
+    MessageSummary summary, {
+    bool removeLocally = true,
+  }) async {
+    final otherUserId = summary.targetId;
+    final hider = repository;
+    if (disposed ||
+        !isLoggedIn ||
+        otherUserId == null ||
+        otherUserId <= 0 ||
+        hider is! ConversationHideRepository) {
+      return false;
+    }
+    final request = revision;
+    error = null;
+    try {
+      await hider.hideConversation(otherUserId);
+      if (disposed || request != revision) return false;
+      if (removeLocally) {
+        conversations.remove(summary.id);
+      }
+      unawaited(refreshUnreadCounts());
+      return true;
+    } catch (exception) {
+      if (!disposed && request == revision) {
+        error = formatUserError(exception, fallback: '隐藏会话失败，请稍后重试');
+        notifyListeners();
+      }
+      return false;
+    }
   }
 
   Future<void> markRead({String? id}) async {

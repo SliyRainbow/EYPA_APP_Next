@@ -2,6 +2,7 @@ import '../models/message_summary.dart';
 import '../models/message_event.dart';
 import '../models/page_slice.dart';
 import '../models/message_content.dart';
+import '../models/user_center.dart';
 
 class MessageUnreadCounts {
   const MessageUnreadCounts({this.privateMessages = 0, this.notifications = 0});
@@ -38,6 +39,24 @@ abstract interface class RealtimeMessageRepository
 abstract interface class ConversationReadRepository
     implements MessageRepository {
   Future<void> markConversationRead(int userId);
+}
+
+abstract interface class MessageMediaRepository implements MessageRepository {
+  Future<int> uploadPrivateImage(UploadableImage image);
+  Future<ChatMessage> sendWithMedia(
+    int userId,
+    String content, {
+    int? mediaAssetId,
+  });
+}
+
+abstract interface class MessageRecallRepository implements MessageRepository {
+  Future<ChatMessage> recallMessage(int messageId);
+}
+
+abstract interface class ConversationHideRepository
+    implements MessageRepository {
+  Future<void> hideConversation(int otherUserId);
 }
 
 abstract interface class MessageRepository {

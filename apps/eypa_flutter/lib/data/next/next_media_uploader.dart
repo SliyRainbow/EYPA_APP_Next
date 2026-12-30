@@ -24,14 +24,20 @@ class NextMediaUploader {
     return uploaded.url;
   }
 
-  /// Uploads an after-sales evidence image strictly as `PRIVATE_IMAGE`
-  /// (never `PUBLIC_IMAGE`), enforcing <= 15 MB and JPEG/PNG/WebP MIME types.
+  /// Uploads a private image strictly as `PRIVATE_IMAGE` (never `PUBLIC_IMAGE`),
+  /// enforcing <= 15 MB and JPEG/PNG/WebP MIME types.
   Future<({int assetId, String url, String mimeType, int byteSize})>
-  uploadPrivateEvidenceImage(UploadableImage image) => _uploadImage(
+  uploadPrivateImage(UploadableImage image) => _uploadImage(
     image,
     purpose: 'PRIVATE_IMAGE',
     allowedMimeTypes: _evidenceMimeTypes,
   );
+
+  /// Uploads an after-sales evidence image strictly as `PRIVATE_IMAGE`
+  /// (never `PUBLIC_IMAGE`), enforcing <= 15 MB and JPEG/PNG/WebP MIME types.
+  Future<({int assetId, String url, String mimeType, int byteSize})>
+  uploadPrivateEvidenceImage(UploadableImage image) =>
+      uploadPrivateImage(image);
 
   Future<({int assetId, String url, String mimeType, int byteSize})>
   _uploadImage(

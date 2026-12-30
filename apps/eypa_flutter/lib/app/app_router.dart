@@ -451,6 +451,7 @@ class AppRouter {
       ),
       title: name,
       images: dependencies.images,
+      imagePicker: dependencies.imagePicker,
     ),
   );
 
