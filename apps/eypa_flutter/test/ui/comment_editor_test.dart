@@ -162,7 +162,8 @@ void main() {
       expect(find.byType(CommentEditor), findsOneWidget);
       pending.completeError(StateError('offline'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('offline'), findsOneWidget);
+      expect(find.text('操作失败，请稍后重试'), findsOneWidget);
+      expect(find.textContaining('offline'), findsNothing);
       expect(
         tester.widget<TextField>(find.byType(TextField)).controller!.text,
         '回复草稿',

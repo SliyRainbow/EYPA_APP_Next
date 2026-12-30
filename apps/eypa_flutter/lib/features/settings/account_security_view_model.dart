@@ -1,5 +1,6 @@
 import '../../core/auth/session.dart';
 import '../../core/auth/session_view_model.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../domain/models/active_session.dart';
 import '../../domain/repositories/account_repository.dart';
 
@@ -56,7 +57,7 @@ class AccountSecurityViewModel extends SessionViewModel {
       notifyListeners();
     } catch (exception) {
       if (disposed || opRevision != revision) return;
-      _error = exception.toString();
+      _error = formatUserError(exception, fallback: '加载登录设备列表失败，请稍后重试');
       _loading = false;
       notifyListeners();
     }
@@ -80,7 +81,7 @@ class AccountSecurityViewModel extends SessionViewModel {
       return null;
     } catch (exception) {
       if (disposed || opRevision != revision) return null;
-      return exception.toString();
+      return formatUserError(exception, fallback: '下线设备失败，请稍后重试');
     } finally {
       if (!disposed && opRevision == revision) {
         _revokingIds = {..._revokingIds}..remove(target.id);
@@ -106,7 +107,7 @@ class AccountSecurityViewModel extends SessionViewModel {
       return null;
     } catch (exception) {
       if (disposed || opRevision != revision) return null;
-      return exception.toString();
+      return formatUserError(exception, fallback: '下线其他设备失败，请稍后重试');
     } finally {
       if (!disposed && opRevision == revision) {
         _revokingOthers = false;

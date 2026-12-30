@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../design_system/components/paged_list.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/user_avatar.dart';
@@ -175,7 +176,11 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                 return;
               }
               messenger.showSnackBar(
-                SnackBar(content: Text(exception.toString())),
+                SnackBar(
+                  content: Text(
+                    formatUserError(exception, fallback: '撤销隐藏失败，请稍后重试'),
+                  ),
+                ),
               );
             }
           },
@@ -189,7 +194,13 @@ class _DiscoverScreenState extends State<DiscoverScreen>
           widget.model.restoreItems(snapshot);
           messenger
             ..hideCurrentSnackBar()
-            ..showSnackBar(SnackBar(content: Text(exception.toString())));
+            ..showSnackBar(
+              SnackBar(
+                content: Text(
+                  formatUserError(exception, fallback: '操作失败，请稍后重试'),
+                ),
+              ),
+            );
         }
       case MuteAuthorAction(:final authorId, :final authorName):
         final snapshot = widget.model.removeAuthorLocally(authorId);
@@ -206,7 +217,11 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                 return;
               }
               messenger.showSnackBar(
-                SnackBar(content: Text(exception.toString())),
+                SnackBar(
+                  content: Text(
+                    formatUserError(exception, fallback: '撤销操作失败，请稍后重试'),
+                  ),
+                ),
               );
             }
           },
@@ -220,7 +235,13 @@ class _DiscoverScreenState extends State<DiscoverScreen>
           widget.model.restoreItems(snapshot);
           messenger
             ..hideCurrentSnackBar()
-            ..showSnackBar(SnackBar(content: Text(exception.toString())));
+            ..showSnackBar(
+              SnackBar(
+                content: Text(
+                  formatUserError(exception, fallback: '操作失败，请稍后重试'),
+                ),
+              ),
+            );
         }
       case MuteTagAction(:final tag):
         final snapshot = widget.model.removeTagLocally(source.id, tag.name);
@@ -237,7 +258,11 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                 return;
               }
               messenger.showSnackBar(
-                SnackBar(content: Text(exception.toString())),
+                SnackBar(
+                  content: Text(
+                    formatUserError(exception, fallback: '撤销操作失败，请稍后重试'),
+                  ),
+                ),
               );
             }
           },
@@ -251,7 +276,13 @@ class _DiscoverScreenState extends State<DiscoverScreen>
           widget.model.restoreItems(snapshot);
           messenger
             ..hideCurrentSnackBar()
-            ..showSnackBar(SnackBar(content: Text(exception.toString())));
+            ..showSnackBar(
+              SnackBar(
+                content: Text(
+                  formatUserError(exception, fallback: '操作失败，请稍后重试'),
+                ),
+              ),
+            );
         }
     }
   }

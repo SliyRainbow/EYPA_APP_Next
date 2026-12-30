@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart' show StringCharacters;
 import '../../core/auth/session.dart';
 import '../../core/auth/session_view_model.dart';
 import '../../core/paging/paged_list_view_model.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../domain/models/comment.dart';
 import '../../domain/models/message_content.dart';
 import '../../domain/models/resource.dart';
@@ -130,7 +131,7 @@ class CommentsViewModel extends SessionViewModel {
       );
     } catch (exception) {
       if (!disposed && request == revision) {
-        error = exception.toString();
+        error = formatUserError(exception, fallback: '加载更多回复失败，请稍后重试');
       }
     } finally {
       if (!disposed && request == revision) {
@@ -288,7 +289,9 @@ class CommentsViewModel extends SessionViewModel {
       await action(() => !disposed && request == revision);
       return !disposed && request == revision;
     } catch (exception) {
-      if (!disposed && request == revision) error = exception.toString();
+      if (!disposed && request == revision) {
+        error = formatUserError(exception, fallback: '操作失败，请稍后重试');
+      }
       return false;
     } finally {
       if (!disposed && request == revision) {

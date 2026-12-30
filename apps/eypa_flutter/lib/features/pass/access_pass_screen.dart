@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../core/utils/formatters.dart';
 import '../../domain/models/purchase_rejected.dart';
 import '../../design_system/app_theme.dart';
@@ -89,7 +90,7 @@ class _AccessPassScreenState extends State<AccessPassScreen> {
     } catch (exception) {
       if (!mounted || owner != widget.session.generation) return;
       setState(() {
-        _error = exception.toString();
+        _error = formatUserError(exception, fallback: '加载通行证信息失败，请稍后重试');
         _loading = false;
       });
     }
@@ -523,7 +524,7 @@ class _PassPurchaseSheetState extends State<_PassPurchaseSheet> {
         _uncertain = exception is! PurchaseRejected;
         _error = _uncertain
             ? '购买结果未确认，请先核对通行证状态。同一笔重试将沿用原信息。'
-            : exception.toString();
+            : formatUserError(exception, fallback: '兑换通行证失败，请稍后重试');
         _submitting = false;
       });
     }

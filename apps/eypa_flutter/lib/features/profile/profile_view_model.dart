@@ -1,5 +1,6 @@
 import 'dart:async';
 import '../../core/auth/session_view_model.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../domain/models/user_center.dart';
 import '../../domain/models/user_profile.dart';
 import '../../domain/repositories/profile_repository.dart';
@@ -68,7 +69,9 @@ class ProfileViewModel extends SessionViewModel {
         session.syncProfile(result);
       }
     } catch (exception) {
-      if (!disposed && request == revision) error = exception.toString();
+      if (!disposed && request == revision) {
+        error = formatUserError(exception, fallback: '加载个人资料失败，请稍后重试');
+      }
     } finally {
       if (!disposed && request == revision) {
         loading = false;
@@ -129,7 +132,9 @@ class ProfileViewModel extends SessionViewModel {
       if (nextBlocked) following = false;
       return true;
     } catch (exception) {
-      if (!disposed && request == revision) actionError = exception.toString();
+      if (!disposed && request == revision) {
+        actionError = formatUserError(exception, fallback: '更新拉黑状态失败，请稍后重试');
+      }
       return false;
     } finally {
       if (!disposed && request == revision) {
@@ -161,7 +166,9 @@ class ProfileViewModel extends SessionViewModel {
       }
       return reward;
     } catch (exception) {
-      if (!disposed && request == revision) actionError = exception.toString();
+      if (!disposed && request == revision) {
+        actionError = formatUserError(exception, fallback: '签到失败，请稍后重试');
+      }
       return null;
     } finally {
       if (!disposed && request == revision) {
@@ -184,7 +191,9 @@ class ProfileViewModel extends SessionViewModel {
       session.syncProfile(updated);
       return true;
     } catch (exception) {
-      if (!disposed && request == revision) actionError = exception.toString();
+      if (!disposed && request == revision) {
+        actionError = formatUserError(exception, fallback: '保存个人资料失败，请稍后重试');
+      }
       return false;
     } finally {
       if (!disposed && request == revision) {
@@ -209,7 +218,7 @@ class ProfileViewModel extends SessionViewModel {
       selected = await picker.pickProfileImage(slot);
     } catch (exception) {
       if (!disposed && request == revision) {
-        actionError = exception.toString();
+        actionError = formatUserError(exception, fallback: '选择图片失败，请稍后重试');
         notifyListeners();
       }
       return false;
@@ -231,7 +240,9 @@ class ProfileViewModel extends SessionViewModel {
       session.syncProfile(updated);
       return true;
     } catch (exception) {
-      if (!disposed && request == revision) actionError = exception.toString();
+      if (!disposed && request == revision) {
+        actionError = formatUserError(exception, fallback: '上传图片失败，请稍后重试');
+      }
       return false;
     } finally {
       if (!disposed && request == revision) {
@@ -253,7 +264,9 @@ class ProfileViewModel extends SessionViewModel {
       following = result;
       return true;
     } catch (exception) {
-      if (!disposed && request == revision) actionError = exception.toString();
+      if (!disposed && request == revision) {
+        actionError = formatUserError(exception, fallback: '更新关注状态失败，请稍后重试');
+      }
       return false;
     } finally {
       if (!disposed && request == revision) {

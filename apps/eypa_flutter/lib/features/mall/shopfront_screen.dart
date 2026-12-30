@@ -4,6 +4,7 @@ import '../../core/auth/session.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/network/api_client.dart';
 import '../../core/paging/paged_list_view_model.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
@@ -102,11 +103,11 @@ class ShopfrontViewModel extends PagedListViewModel<StorefrontProduct> {
         final msg = e.message.trim();
         shopUnavailableMessage = msg.isNotEmpty ? msg : '店铺暂不可访问';
       } else {
-        shopError = e.toString();
+        shopError = formatUserError(e, fallback: '加载店铺信息失败，请稍后重试');
       }
     } catch (e) {
       if (_closed || rev != _shopRev) return;
-      shopError = e.toString();
+      shopError = formatUserError(e, fallback: '加载店铺信息失败，请稍后重试');
     } finally {
       if (!_closed && rev == _shopRev) {
         shopLoading = false;
@@ -272,9 +273,11 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
       callback(target.userId, label, target.avatarUrl);
     } catch (exception) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(exception.toString())));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(formatUserError(exception, fallback: '联系客服失败，请稍后重试')),
+        ),
+      );
     }
   }
 

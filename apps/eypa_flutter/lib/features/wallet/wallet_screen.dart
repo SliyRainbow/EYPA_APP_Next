@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
 import '../../core/paging/paged_list_view_model.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../core/utils/formatters.dart';
 import '../../design_system/components/paged_list.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
@@ -186,7 +187,9 @@ class _WalletScreenState extends State<WalletScreen>
         _showSnack('暂未查询到充值到账记录，请稍后再试');
       }
     } catch (e) {
-      if (!automatic) _showSnack('同步充值状态失败：$e');
+      if (!automatic) {
+        _showSnack('同步充值状态失败：${formatUserError(e, fallback: '请稍后重试')}');
+      }
     } finally {
       if (mounted) {
         setState(() => _syncingPending = false);

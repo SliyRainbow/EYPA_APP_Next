@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/paging/paged_list_view_model.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/paged_list.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
@@ -152,9 +153,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
       if (mounted) await _list.refresh();
     } catch (exception) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(exception.toString())));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(formatUserError(exception, fallback: '删除记录失败，请稍后重试')),
+          ),
+        );
       }
     }
   }
@@ -184,9 +187,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
       if (mounted) await _list.refresh(discard: true);
     } catch (exception) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(exception.toString())));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              formatUserError(exception, fallback: '清空浏览历史失败，请稍后重试'),
+            ),
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => _clearing = false);

@@ -1,6 +1,7 @@
 import 'dart:async';
 import '../../core/auth/session_view_model.dart';
 import '../../core/paging/paged_list_view_model.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../domain/models/collection_folder.dart';
 import '../../domain/models/commerce.dart';
 import '../../domain/models/community_post.dart';
@@ -121,7 +122,7 @@ class CollectionsViewModel extends SessionViewModel {
       }
     } catch (exception) {
       if (!disposed && request == revision) {
-        foldersError = exception.toString();
+        foldersError = formatUserError(exception, fallback: '加载收藏夹失败，请稍后重试');
       }
     } finally {
       if (!disposed && request == revision) {
@@ -165,7 +166,7 @@ class CollectionsViewModel extends SessionViewModel {
       return created;
     } catch (exception) {
       if (!disposed && request == revision) {
-        actionError = exception.toString();
+        actionError = formatUserError(exception, fallback: '创建收藏夹失败，请稍后重试');
       }
       return null;
     } finally {
@@ -205,7 +206,7 @@ class CollectionsViewModel extends SessionViewModel {
       return updated;
     } catch (exception) {
       if (!disposed && request == revision) {
-        actionError = exception.toString();
+        actionError = formatUserError(exception, fallback: '更新收藏夹失败，请稍后重试');
       }
       return null;
     } finally {
@@ -250,7 +251,7 @@ class CollectionsViewModel extends SessionViewModel {
       return ok;
     } catch (exception) {
       if (!disposed && request == revision) {
-        actionError = exception.toString();
+        actionError = formatUserError(exception, fallback: '删除收藏夹失败，请稍后重试');
       }
       return false;
     } finally {
@@ -297,7 +298,7 @@ class CollectionsViewModel extends SessionViewModel {
       return true;
     } catch (exception) {
       if (!disposed && request == revision) {
-        actionError = exception.toString();
+        actionError = formatUserError(exception, fallback: '更新收藏夹可见性失败，请稍后重试');
       }
       return false;
     } finally {

@@ -1,5 +1,6 @@
 import 'dart:async';
 import '../../core/auth/session_view_model.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../domain/models/commerce.dart';
 import '../../domain/repositories/commerce_repository.dart';
 
@@ -59,7 +60,9 @@ class ProductDetailViewModel extends SessionViewModel {
       quantity = 1;
       unawaited(_loadMerchantExtras(detail, token));
     } catch (e) {
-      if (!disposed && token == revision) error = e.toString();
+      if (!disposed && token == revision) {
+        error = formatUserError(e, fallback: '加载商品详情失败，请稍后重试');
+      }
     } finally {
       if (!disposed && token == revision) {
         loading = false;

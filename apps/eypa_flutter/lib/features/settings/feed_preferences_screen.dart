@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
 import '../../core/media/media_image_cache.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
@@ -136,7 +137,7 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen> {
     } catch (exception) {
       if (!mounted || owner != widget.session.generation) return;
       setState(() {
-        _error = exception.toString();
+        _error = formatUserError(exception, fallback: '加载推荐偏好失败，请稍后重试');
         _loading = false;
       });
     }
@@ -164,9 +165,11 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen> {
       });
     } catch (exception) {
       if (!mounted || owner != widget.session.generation) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(exception.toString())));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(formatUserError(exception, fallback: '加载失败，请稍后重试')),
+        ),
+      );
     } finally {
       if (mounted && owner == widget.session.generation) {
         setState(() => _loadingMoreArticles = false);
@@ -189,9 +192,11 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen> {
     } catch (exception) {
       if (!mounted || owner != widget.session.generation) return;
       setState(() => _privacy = previous);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(exception.toString())));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(formatUserError(exception, fallback: '更新推荐设置失败，请稍后重试')),
+        ),
+      );
     } finally {
       if (mounted && owner == widget.session.generation) {
         setState(() => _savingPrivacy = false);
@@ -232,9 +237,11 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen> {
       ).showSnackBar(const SnackBar(content: Text('已保存兴趣偏好')));
     } catch (exception) {
       if (!mounted || owner != widget.session.generation) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(exception.toString())));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(formatUserError(exception, fallback: '保存兴趣偏好失败，请稍后重试')),
+        ),
+      );
     } finally {
       if (mounted && owner == widget.session.generation) {
         setState(() => _savingInterests = false);
@@ -274,9 +281,11 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen> {
       ).showSnackBar(SnackBar(content: Text('已移除兴趣「${tag.name}」')));
     } catch (exception) {
       if (!mounted || owner != widget.session.generation) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(exception.toString())));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(formatUserError(exception, fallback: '移除兴趣失败，请稍后重试')),
+        ),
+      );
     } finally {
       if (mounted && owner == widget.session.generation) {
         setState(
@@ -305,9 +314,11 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen> {
       ).showSnackBar(SnackBar(content: Text('已恢复《${entry.content.title}》')));
     } catch (exception) {
       if (!mounted || owner != widget.session.generation) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(exception.toString())));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(formatUserError(exception, fallback: '恢复内容失败，请稍后重试')),
+        ),
+      );
     } finally {
       if (mounted && owner == widget.session.generation) {
         setState(() => _busyArticleIds = {..._busyArticleIds}..remove(id));
@@ -333,9 +344,11 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen> {
       ).showSnackBar(SnackBar(content: Text('已恢复 $restored 条内容')));
     } catch (exception) {
       if (!mounted || owner != widget.session.generation) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(exception.toString())));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(formatUserError(exception, fallback: '恢复全部内容失败，请稍后重试')),
+        ),
+      );
     } finally {
       if (mounted && owner == widget.session.generation) {
         setState(() => _restoringAllArticles = false);
@@ -360,9 +373,11 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen> {
       ).showSnackBar(SnackBar(content: Text('已恢复推荐作者「${author.displayName}」')));
     } catch (exception) {
       if (!mounted || owner != widget.session.generation) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(exception.toString())));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(formatUserError(exception, fallback: '恢复推荐作者失败，请稍后重试')),
+        ),
+      );
     } finally {
       if (mounted && owner == widget.session.generation) {
         setState(() => _busyAuthorIds = {..._busyAuthorIds}..remove(author.id));
@@ -387,9 +402,11 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen> {
       ).showSnackBar(SnackBar(content: Text('已恢复推荐标签「${tag.name}」')));
     } catch (exception) {
       if (!mounted || owner != widget.session.generation) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(exception.toString())));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(formatUserError(exception, fallback: '恢复推荐标签失败，请稍后重试')),
+        ),
+      );
     } finally {
       if (mounted && owner == widget.session.generation) {
         setState(() => _busyTagIds = {..._busyTagIds}..remove(tag.id));

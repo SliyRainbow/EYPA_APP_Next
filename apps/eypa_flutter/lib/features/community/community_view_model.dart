@@ -1,6 +1,7 @@
 import 'dart:async';
 import '../../core/auth/session.dart';
 import '../../core/paging/paged_list_view_model.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../domain/models/community_post.dart';
 import '../../domain/models/message_content.dart';
 import '../../domain/models/page_slice.dart';
@@ -137,7 +138,12 @@ class CommunityViewModel extends PagedListViewModel<CommunityPost> {
       ]);
       return true;
     } catch (exception) {
-      if (!_closed && owner == _owner) boardActionError = exception.toString();
+      if (!_closed && owner == _owner) {
+        boardActionError = formatUserError(
+          exception,
+          fallback: '更新板块关注状态失败，请稍后重试',
+        );
+      }
       return false;
     } finally {
       if (!_closed && owner == _owner) {
