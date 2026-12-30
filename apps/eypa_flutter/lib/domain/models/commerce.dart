@@ -7,6 +7,71 @@ enum StorefrontSort {
   final String label;
 }
 
+enum StorefrontCurrencyType {
+  cash('余额(现金)'),
+  points('积分');
+
+  const StorefrontCurrencyType(this.label);
+  final String label;
+}
+
+class StorefrontFilter {
+  const StorefrontFilter({
+    this.currencyType,
+    this.minPrice,
+    this.maxPrice,
+    this.inStockOnly = false,
+  });
+
+  static const empty = StorefrontFilter();
+
+  final StorefrontCurrencyType? currencyType;
+  final String? minPrice;
+  final String? maxPrice;
+  final bool inStockOnly;
+
+  bool get hasMinPrice => minPrice != null && minPrice!.trim().isNotEmpty;
+  bool get hasMaxPrice => maxPrice != null && maxPrice!.trim().isNotEmpty;
+  bool get hasPriceRange => hasMinPrice || hasMaxPrice;
+
+  bool get isEmpty => currencyType == null && !hasPriceRange && !inStockOnly;
+  bool get isNotEmpty => !isEmpty;
+
+  int get activeCount =>
+      (currencyType != null ? 1 : 0) +
+      (hasPriceRange ? 1 : 0) +
+      (inStockOnly ? 1 : 0);
+
+  StorefrontFilter copyWith({
+    StorefrontCurrencyType? currencyType,
+    bool clearCurrencyType = false,
+    String? minPrice,
+    bool clearMinPrice = false,
+    String? maxPrice,
+    bool clearMaxPrice = false,
+    bool? inStockOnly,
+  }) => StorefrontFilter(
+    currencyType: clearCurrencyType
+        ? null
+        : (currencyType ?? this.currencyType),
+    minPrice: clearMinPrice ? null : (minPrice ?? this.minPrice),
+    maxPrice: clearMaxPrice ? null : (maxPrice ?? this.maxPrice),
+    inStockOnly: inStockOnly ?? this.inStockOnly,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is StorefrontFilter &&
+      other.currencyType == currencyType &&
+      other.minPrice == minPrice &&
+      other.maxPrice == maxPrice &&
+      other.inStockOnly == inStockOnly;
+
+  @override
+  int get hashCode =>
+      Object.hash(currencyType, minPrice, maxPrice, inStockOnly);
+}
+
 class ProductCategory {
   const ProductCategory({
     required this.id,

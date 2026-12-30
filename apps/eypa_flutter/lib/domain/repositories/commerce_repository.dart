@@ -11,6 +11,10 @@ abstract interface class CommerceRepository {
     String? merchantId,
     String? keyword,
     StorefrontSort sort = StorefrontSort.latest,
+    StorefrontCurrencyType? currencyType,
+    String? minPrice,
+    String? maxPrice,
+    bool inStockOnly = false,
   });
   Future<List<String>> searchSuggestions(String keyword);
   Future<StorefrontProduct> productDetail(int productId);

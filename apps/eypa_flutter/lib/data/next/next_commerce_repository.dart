@@ -277,6 +277,14 @@ class NextCommerceRepository implements CommerceRepository {
     return StorefrontDiscovery(promotions: promotions, arrivals: arrivals);
   }
 
+  static String? _normalizeNonNegativePrice(String? raw) {
+    final trimmed = raw?.trim() ?? '';
+    if (trimmed.isEmpty) return null;
+    final parsed = double.tryParse(trimmed);
+    if (parsed == null || !parsed.isFinite || parsed < 0) return null;
+    return trimmed;
+  }
+
   @override
   Future<PageSlice<StorefrontProduct>> products(
     int page, {
@@ -284,11 +292,17 @@ class NextCommerceRepository implements CommerceRepository {
     String? merchantId,
     String? keyword,
     StorefrontSort sort = StorefrontSort.latest,
+    StorefrontCurrencyType? currencyType,
+    String? minPrice,
+    String? maxPrice,
+    bool inStockOnly = false,
   }) async {
     final trimmed = keyword?.trim() ?? '';
     final parsedMerchantId = merchantId == null
         ? null
         : int.tryParse(merchantId.trim());
+    final normalizedMinPrice = _normalizeNonNegativePrice(minPrice);
+    final normalizedMaxPrice = _normalizeNonNegativePrice(maxPrice);
     return numberedPage(
       await client.request(
         'GET',
@@ -301,6 +315,10 @@ class NextCommerceRepository implements CommerceRepository {
           if (parsedMerchantId != null && parsedMerchantId > 0)
             'merchantId': '$parsedMerchantId',
           if (trimmed.isNotEmpty) 'keyword': trimmed,
+          'currencyType': ?currencyType?.wireValue,
+          'minPrice': ?normalizedMinPrice,
+          'maxPrice': ?normalizedMaxPrice,
+          if (inStockOnly) 'inStockOnly': 'true',
         },
       ),
       _decodeProduct,

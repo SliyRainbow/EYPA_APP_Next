@@ -1479,12 +1479,19 @@ class DemoCommerceRepository implements CommerceRepository {
     String? merchantId,
     String? keyword,
     StorefrontSort sort = StorefrontSort.latest,
+    StorefrontCurrencyType? currencyType,
+    String? minPrice,
+    String? maxPrice,
+    bool inStockOnly = false,
   }) async {
     if (page > 1) return PageSlice(const [], false);
     final parsedMerchantId = merchantId == null
         ? null
         : int.tryParse(merchantId.trim());
     final q = keyword?.trim().toLowerCase() ?? '';
+    final minVal = minPrice == null ? null : double.tryParse(minPrice.trim());
+    final maxVal = maxPrice == null ? null : double.tryParse(maxPrice.trim());
+    final usePointsPrice = currencyType == StorefrontCurrencyType.points;
     final filtered = demoProducts.where((p) {
       if (parsedMerchantId != null &&
           parsedMerchantId > 0 &&
@@ -1497,12 +1504,63 @@ class DemoCommerceRepository implements CommerceRepository {
           !p.subtitle.toLowerCase().contains(q)) {
         return false;
       }
+      if (inStockOnly && p.soldOut) return false;
+      final activeSkus = p.skus.where((s) => s.active).toList();
+      if (activeSkus.isNotEmpty) {
+        final hasMatch = activeSkus.any((sku) {
+          if (inStockOnly && !sku.inStock) return false;
+          if (currencyType == StorefrontCurrencyType.cash &&
+              !sku.acceptsMoney &&
+              sku.priceAmount == null) {
+            return false;
+          }
+          if (currencyType == StorefrontCurrencyType.points &&
+              !sku.acceptsPoints &&
+              sku.pricePoints == null) {
+            return false;
+          }
+          if (minVal != null || maxVal != null) {
+            final price = usePointsPrice
+                ? sku.pricePoints?.toDouble()
+                : double.tryParse(sku.priceAmount ?? '');
+            if (price == null) return false;
+            if (minVal != null && price < minVal) return false;
+            if (maxVal != null && price > maxVal) return false;
+          }
+          return true;
+        });
+        if (!hasMatch) return false;
+      } else {
+        if (currencyType == StorefrontCurrencyType.cash &&
+            p.minPriceAmount == null) {
+          return false;
+        }
+        if (currencyType == StorefrontCurrencyType.points &&
+            p.minPricePoints == null) {
+          return false;
+        }
+        if (minVal != null || maxVal != null) {
+          final price = usePointsPrice
+              ? p.minPricePoints?.toDouble()
+              : double.tryParse(p.minPriceAmount ?? '');
+          if (price == null) return false;
+          if (minVal != null && price < minVal) return false;
+          if (maxVal != null && price > maxVal) return false;
+        }
+      }
       return true;
     }).toList();
     if (sort == StorefrontSort.priceAsc || sort == StorefrontSort.priceDesc) {
       filtered.sort((a, b) {
-        final pa = double.tryParse(a.minPriceAmount ?? '') ?? double.infinity;
-        final pb = double.tryParse(b.minPriceAmount ?? '') ?? double.infinity;
+        final pa = usePointsPrice
+            ? a.minPricePoints?.toDouble()
+            : double.tryParse(a.minPriceAmount ?? '');
+        final pb = usePointsPrice
+            ? b.minPricePoints?.toDouble()
+            : double.tryParse(b.minPriceAmount ?? '');
+        if (pa == null && pb == null) return 0;
+        if (pa == null) return 1;
+        if (pb == null) return -1;
         return sort == StorefrontSort.priceAsc
             ? pa.compareTo(pb)
             : pb.compareTo(pa);
