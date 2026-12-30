@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import '../../app/app_settings.dart';
 import '../../core/auth/session.dart';
 import '../../core/auth/session_view_model.dart';
@@ -44,7 +45,7 @@ class ResourceDetailViewModel extends SessionViewModel {
     bool initialDanmakuEnabled = true,
     int initialEpisode = 0,
   }) : _summary = resource,
-       danmakuEnabled = initialDanmakuEnabled,
+       _danmakuEnabledNotifier = ValueNotifier<bool>(initialDanmakuEnabled),
        episode = initialEpisode < 0 ? 0 : initialEpisode,
        _pendingInitialEpisode = initialEpisode > 0 ? initialEpisode : null,
        super(session);
@@ -93,9 +94,20 @@ class ResourceDetailViewModel extends SessionViewModel {
   Map<int, RevealedGameLink> revealedLinks = const {};
   Set<int> revealingLinkIds = const {};
 
-  List<VideoDanmakuItem> danmakuItems = const [];
-  bool danmakuEnabled;
-  int watchingCount = 0;
+  final ValueNotifier<List<VideoDanmakuItem>> _danmakuItemsNotifier =
+      ValueNotifier<List<VideoDanmakuItem>>(const []);
+  final ValueNotifier<bool> _danmakuEnabledNotifier;
+  final ValueNotifier<int> _watchingCountNotifier = ValueNotifier<int>(0);
+
+  ValueListenable<List<VideoDanmakuItem>> get danmakuItemsListenable =>
+      _danmakuItemsNotifier;
+  ValueListenable<bool> get danmakuEnabledListenable => _danmakuEnabledNotifier;
+  ValueListenable<int> get watchingCountListenable => _watchingCountNotifier;
+
+  List<VideoDanmakuItem> get danmakuItems => _danmakuItemsNotifier.value;
+  bool get danmakuEnabled => _danmakuEnabledNotifier.value;
+  int get watchingCount => _watchingCountNotifier.value;
+
   int _danmakuRevision = 0;
   VideoEpisodeRoomSession? _roomSession;
   StreamSubscription<VideoDanmakuItem>? _danmakuSub;
@@ -215,8 +227,8 @@ class ResourceDetailViewModel extends SessionViewModel {
       revealedLinks = const {};
       revealingLinkIds = const {};
       _disposeEpisodeRoom();
-      danmakuItems = const [];
-      watchingCount = 0;
+      _danmakuItemsNotifier.value = const [];
+      _watchingCountNotifier.value = 0;
     }
     final request = ++revision;
     _resolvedReaction = null;
@@ -857,8 +869,7 @@ class ResourceDetailViewModel extends SessionViewModel {
 
   void toggleDanmakuEnabled() {
     if (disposed) return;
-    danmakuEnabled = !danmakuEnabled;
-    notifyListeners();
+    _danmakuEnabledNotifier.value = !_danmakuEnabledNotifier.value;
   }
 
   int _windowVersion = 0;
@@ -897,14 +908,16 @@ class ResourceDetailViewModel extends SessionViewModel {
         resource.kind != ResourceKind.video ||
         episode < 0 ||
         episode >= resource.episodes.length) {
-      danmakuItems = const [];
-      watchingCount = 0;
+      if (!disposed) {
+        _danmakuItemsNotifier.value = const [];
+        _watchingCountNotifier.value = 0;
+      }
       return;
     }
     final episodeId = resource.episodes[episode].id;
     final token = _danmakuRevision;
-    danmakuItems = const [];
-    watchingCount = 0;
+    _danmakuItemsNotifier.value = const [];
+    _watchingCountNotifier.value = 0;
     if (episodeId <= 0) return;
     _episodeId = episodeId;
 
@@ -925,8 +938,7 @@ class ResourceDetailViewModel extends SessionViewModel {
       });
       _watchingSub = room.watchingStream.listen((count) {
         if (disposed || token != _danmakuRevision) return;
-        watchingCount = count;
-        notifyListeners();
+        _watchingCountNotifier.value = count;
       });
     }
 
@@ -937,8 +949,7 @@ class ResourceDetailViewModel extends SessionViewModel {
     try {
       final count = await repository.fetchEpisodeWatching(episodeId);
       if (disposed || token != _danmakuRevision || watchingCount != 0) return;
-      watchingCount = count;
-      notifyListeners();
+      _watchingCountNotifier.value = count;
     } catch (_) {
       /* Playback is independent of presence. */
     }
@@ -985,8 +996,7 @@ class ResourceDetailViewModel extends SessionViewModel {
         if (key == null || key.isEmpty || _visibleIds.add(key)) merged.add(row);
       }
       merged.sort((a, b) => a.timeSeconds.compareTo(b.timeSeconds));
-      danmakuItems = List.unmodifiable(merged);
-      notifyListeners();
+      _danmakuItemsNotifier.value = List.unmodifiable(merged);
     } catch (_) {
       // Retry on a new window or manual reload, never once per position tick.
     } finally {
@@ -1014,26 +1024,27 @@ class ResourceDetailViewModel extends SessionViewModel {
     }
     _incoming.clear();
     if (batch.isEmpty) return;
+    final current = _danmakuItemsNotifier.value;
     final result = <VideoDanmakuItem>[];
     if (batch.length == 1) {
       final row = batch.single;
-      var lo = 0, hi = danmakuItems.length;
+      var lo = 0, hi = current.length;
       while (lo < hi) {
         final mid = (lo + hi) >>> 1;
-        if (danmakuItems[mid].timeSeconds <= row.timeSeconds) {
+        if (current[mid].timeSeconds <= row.timeSeconds) {
           lo = mid + 1;
         } else {
           hi = mid;
         }
       }
       result
-        ..addAll(danmakuItems.take(lo))
+        ..addAll(current.take(lo))
         ..add(row)
-        ..addAll(danmakuItems.skip(lo));
+        ..addAll(current.skip(lo));
     } else {
       batch.sort((a, b) => a.timeSeconds.compareTo(b.timeSeconds));
       var i = 0;
-      for (final old in danmakuItems) {
+      for (final old in current) {
         while (i < batch.length && batch[i].timeSeconds < old.timeSeconds) {
           result.add(batch[i++]);
         }
@@ -1048,8 +1059,7 @@ class ResourceDetailViewModel extends SessionViewModel {
       }
       result.removeRange(0, excess);
     }
-    danmakuItems = List.unmodifiable(result);
-    notifyListeners();
+    _danmakuItemsNotifier.value = List.unmodifiable(result);
   }
 
   Future<bool> sendDanmaku(VideoDanmakuItem item) async {
@@ -1164,6 +1174,9 @@ class ResourceDetailViewModel extends SessionViewModel {
     _disposeEpisodeRoom();
     inlineChapter = null;
     _chapterPending = null;
+    _danmakuItemsNotifier.dispose();
+    _danmakuEnabledNotifier.dispose();
+    _watchingCountNotifier.dispose();
     super.dispose();
   }
 }

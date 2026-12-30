@@ -501,15 +501,24 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
 
   Widget _metadata(Resource resource) {
     final date = _date(resource.date);
-    final watching =
-        resource.kind == ResourceKind.video && widget.model.watchingCount > 0
-        ? ' · ${widget.model.watchingCount} 人正在看'
-        : '';
-    return Text(
-      '${resource.views} 次浏览$watching${date.isEmpty ? '' : ' · $date'}',
-      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-        color: Theme.of(context).colorScheme.onSurfaceVariant,
-      ),
+    final style = Theme.of(context).textTheme.bodySmall?.copyWith(
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    );
+    if (resource.kind != ResourceKind.video) {
+      return Text(
+        '${resource.views} 次浏览${date.isEmpty ? '' : ' · $date'}',
+        style: style,
+      );
+    }
+    return ValueListenableBuilder<int>(
+      valueListenable: widget.model.watchingCountListenable,
+      builder: (context, watchingCount, _) {
+        final watching = watchingCount > 0 ? ' · $watchingCount 人正在看' : '';
+        return Text(
+          '${resource.views} 次浏览$watching${date.isEmpty ? '' : ' · $date'}',
+          style: style,
+        );
+      },
     );
   }
 
@@ -899,8 +908,9 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
                         onSelectEpisode: model.selectEpisode,
                         autoPlayNext: _settings.autoPlayNextEpisode,
                         onToggleAutoPlayNext: _settings.setAutoPlayNextEpisode,
-                        danmakuItems: model.danmakuItems,
-                        danmakuEnabled: model.danmakuEnabled,
+                        danmakuItemsListenable: model.danmakuItemsListenable,
+                        danmakuEnabledListenable:
+                            model.danmakuEnabledListenable,
                         danmakuSettings: _settings.danmakuSettings,
                         onToggleDanmaku: model.toggleDanmakuEnabled,
                         onComposeDanmaku: _openDanmakuComposer,
@@ -930,7 +940,7 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
                             _settings.clearResumePosition(
                               _resumeKeyFor(resource, model.episode),
                             ),
-                        watchingCount: model.watchingCount,
+                        watchingCountListenable: model.watchingCountListenable,
                         showTopBar: true,
                         onReport: model.isOwnAuthor ? null : _reportResource,
                         poster: MediaImage(
@@ -993,20 +1003,26 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
                 if (!isMusic && resource.episodes.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(right: 12),
-                    child: DanmakuControlPill(
-                      key: const ValueKey('video-danmaku-pill'),
-                      composeKey: const ValueKey('video-danmaku-compose'),
-                      toggleKey: const ValueKey('video-danmaku-toggle'),
-                      settingsKey: const ValueKey('video-danmaku-settings'),
-                      enabled: model.danmakuEnabled,
-                      onToggle: model.toggleDanmakuEnabled,
-                      onCompose: _openDanmakuComposer,
-                      onSettings: _openDanmakuSettings,
-                      placeholder: '点我发弹幕',
-                      toggleLeading: false,
-                      tone: DanmakuControlTone.surface,
-                      composeMinWidth: 92,
-                      composeMaxWidth: 136,
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: model.danmakuEnabledListenable,
+                      builder: (context, danmakuEnabled, _) =>
+                          DanmakuControlPill(
+                            key: const ValueKey('video-danmaku-pill'),
+                            composeKey: const ValueKey('video-danmaku-compose'),
+                            toggleKey: const ValueKey('video-danmaku-toggle'),
+                            settingsKey: const ValueKey(
+                              'video-danmaku-settings',
+                            ),
+                            enabled: danmakuEnabled,
+                            onToggle: model.toggleDanmakuEnabled,
+                            onCompose: _openDanmakuComposer,
+                            onSettings: _openDanmakuSettings,
+                            placeholder: '点我发弹幕',
+                            toggleLeading: false,
+                            tone: DanmakuControlTone.surface,
+                            composeMinWidth: 92,
+                            composeMaxWidth: 136,
+                          ),
                     ),
                   ),
               ],

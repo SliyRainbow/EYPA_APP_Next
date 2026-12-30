@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../domain/models/danmaku_settings.dart';
@@ -98,7 +99,9 @@ class PlayerPanel extends StatefulWidget {
     this.onToggleAutoPlayNext,
     this.autoplayCountdown = const Duration(seconds: 3),
     this.danmakuItems = const [],
+    this.danmakuItemsListenable,
     this.danmakuEnabled = true,
+    this.danmakuEnabledListenable,
     this.danmakuSettings = const DanmakuSettings.defaults(),
     this.onToggleDanmaku,
     this.onComposeDanmaku,
@@ -117,6 +120,7 @@ class PlayerPanel extends StatefulWidget {
     this.onClearResumePosition,
     this.resumeSaveInterval = const Duration(seconds: 5),
     this.watchingCount = 0,
+    this.watchingCountListenable,
     this.showTopBar = false,
     this.onReport,
   });
@@ -133,7 +137,9 @@ class PlayerPanel extends StatefulWidget {
   final ValueChanged<bool>? onToggleAutoPlayNext;
   final Duration autoplayCountdown;
   final List<VideoDanmakuItem> danmakuItems;
+  final ValueListenable<List<VideoDanmakuItem>>? danmakuItemsListenable;
   final bool danmakuEnabled;
+  final ValueListenable<bool>? danmakuEnabledListenable;
   final DanmakuSettings danmakuSettings;
   final VoidCallback? onToggleDanmaku;
   final VoidCallback? onComposeDanmaku;
@@ -153,6 +159,7 @@ class PlayerPanel extends StatefulWidget {
   final VoidCallback? onClearResumePosition;
   final Duration resumeSaveInterval;
   final int watchingCount;
+  final ValueListenable<int>? watchingCountListenable;
   final bool showTopBar;
   final VoidCallback? onReport;
 
@@ -183,13 +190,20 @@ class _PlayerPanelState extends State<PlayerPanel> {
   Timer? _resumeNoticeTimer;
   Timer? _autoplayTimer;
 
+  List<VideoDanmakuItem> get _effectiveDanmakuItems =>
+      widget.danmakuItemsListenable?.value ?? widget.danmakuItems;
+  bool get _effectiveDanmakuEnabled =>
+      widget.danmakuEnabledListenable?.value ?? widget.danmakuEnabled;
+  int get _effectiveWatchingCount =>
+      widget.watchingCountListenable?.value ?? widget.watchingCount;
+
   _LivePlayerProps _snapshotFromWidget() => _LivePlayerProps(
     source: widget.source,
     title: widget.title,
     episodes: widget.episodes,
     activeEpisodeIndex: widget.activeEpisodeIndex,
-    danmakuItems: widget.danmakuItems,
-    danmakuEnabled: widget.danmakuEnabled,
+    danmakuItems: _effectiveDanmakuItems,
+    danmakuEnabled: _effectiveDanmakuEnabled,
     danmakuSettings: widget.danmakuSettings,
     subtitleTracks: widget.subtitleTracks,
     activeSubtitleTrackId: widget.activeSubtitleTrackId,
@@ -198,7 +212,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
     subtitleLoading: widget.subtitleLoading,
     subtitleNotice: widget.subtitleNotice,
     autoPlayNext: widget.autoPlayNext,
-    watchingCount: widget.watchingCount,
+    watchingCount: _effectiveWatchingCount,
     onSelectEpisode: widget.onSelectEpisode,
     onToggleAutoPlayNext: widget.onToggleAutoPlayNext,
     onToggleDanmaku: widget.onToggleDanmaku,
@@ -209,10 +223,28 @@ class _PlayerPanelState extends State<PlayerPanel> {
     onReport: widget.onReport,
   );
 
+  void _attachLiveRoomListeners() {
+    widget.danmakuItemsListenable?.addListener(_onLiveRoomChanged);
+    widget.danmakuEnabledListenable?.addListener(_onLiveRoomChanged);
+    widget.watchingCountListenable?.addListener(_onLiveRoomChanged);
+  }
+
+  void _detachLiveRoomListeners(PlayerPanel target) {
+    target.danmakuItemsListenable?.removeListener(_onLiveRoomChanged);
+    target.danmakuEnabledListenable?.removeListener(_onLiveRoomChanged);
+    target.watchingCountListenable?.removeListener(_onLiveRoomChanged);
+  }
+
+  void _onLiveRoomChanged() {
+    if (!mounted) return;
+    _liveProps.value = _snapshotFromWidget();
+  }
+
   @override
   void initState() {
     super.initState();
     widget.player.addListener(_onPlayerTick);
+    _attachLiveRoomListeners();
     _wasPlaying = widget.player.playing;
     if (widget.source.isNotEmpty) {
       _openCurrentSource();
@@ -226,6 +258,18 @@ class _PlayerPanelState extends State<PlayerPanel> {
       oldWidget.player.removeListener(_onPlayerTick);
       widget.player.addListener(_onPlayerTick);
       _wasPlaying = widget.player.playing;
+    }
+    if (oldWidget.danmakuItemsListenable != widget.danmakuItemsListenable) {
+      oldWidget.danmakuItemsListenable?.removeListener(_onLiveRoomChanged);
+      widget.danmakuItemsListenable?.addListener(_onLiveRoomChanged);
+    }
+    if (oldWidget.danmakuEnabledListenable != widget.danmakuEnabledListenable) {
+      oldWidget.danmakuEnabledListenable?.removeListener(_onLiveRoomChanged);
+      widget.danmakuEnabledListenable?.addListener(_onLiveRoomChanged);
+    }
+    if (oldWidget.watchingCountListenable != widget.watchingCountListenable) {
+      oldWidget.watchingCountListenable?.removeListener(_onLiveRoomChanged);
+      widget.watchingCountListenable?.addListener(_onLiveRoomChanged);
     }
     scheduleMicrotask(() {
       if (mounted) _liveProps.value = _snapshotFromWidget();
@@ -252,6 +296,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
     _resumeNoticeTimer?.cancel();
     _autoplayTimer?.cancel();
     widget.player.removeListener(_onPlayerTick);
+    _detachLiveRoomListeners(widget);
     _liveProps.dispose();
     _fitMode.dispose();
     _resumeNotice.dispose();
