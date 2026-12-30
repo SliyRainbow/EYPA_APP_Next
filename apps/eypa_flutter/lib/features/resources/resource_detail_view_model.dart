@@ -5,6 +5,7 @@ import '../../app/app_settings.dart';
 import '../../core/auth/session.dart';
 import '../../core/auth/session_view_model.dart';
 import '../../core/network/api_client.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../domain/models/collection_folder.dart';
 import '../../domain/models/literature.dart';
 import '../../domain/models/resource.dart';
@@ -244,7 +245,9 @@ class ResourceDetailViewModel extends SessionViewModel {
       }
       unawaited(_loadAuthor(request));
     } catch (exception) {
-      if (!disposed && request == revision) error = exception.toString();
+      if (!disposed && request == revision) {
+        error = formatUserError(exception, fallback: '加载资源详情失败，请稍后重试');
+      }
     } finally {
       if (!disposed && request == revision) {
         loading = false;
@@ -522,7 +525,9 @@ class ResourceDetailViewModel extends SessionViewModel {
       revealedLinks = {...revealedLinks, linkId: link};
       return link;
     } catch (exception) {
-      if (!disposed && request == revision) actionError = exception.toString();
+      if (!disposed && request == revision) {
+        actionError = formatUserError(exception, fallback: '获取链接失败，请稍后重试');
+      }
       return null;
     } finally {
       if (!disposed && request == revision) {
@@ -635,7 +640,9 @@ class ResourceDetailViewModel extends SessionViewModel {
       }
       inlineChapter = value;
     } catch (exception) {
-      if (!disposed && request == revision) chapterError = exception.toString();
+      if (!disposed && request == revision) {
+        chapterError = formatUserError(exception, fallback: '加载章节失败，请稍后重试');
+      }
     } finally {
       if (!disposed && request == revision) {
         chapterLoading = false;
@@ -941,7 +948,7 @@ class ResourceDetailViewModel extends SessionViewModel {
       return !disposed && token == _danmakuRevision;
     } catch (exception) {
       if (!disposed && token == _danmakuRevision) {
-        actionError = exception.toString();
+        actionError = formatUserError(exception, fallback: '发送弹幕失败，请稍后重试');
         notifyListeners();
       }
       return false;
@@ -1005,7 +1012,7 @@ class ResourceDetailViewModel extends SessionViewModel {
       return true;
     } catch (exception) {
       if (!disposed && request == revision) {
-        actionError = exception.toString();
+        actionError = formatUserError(exception, fallback: '操作失败，请稍后重试');
         if (repository is ResourceReactionRepository) reactionsFailed = true;
       }
       return false;

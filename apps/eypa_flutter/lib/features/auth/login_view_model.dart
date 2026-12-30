@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import '../../core/auth/session.dart';
 import '../../core/network/api_client.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../domain/models/user_profile.dart';
 
 class LoginViewModel extends ChangeNotifier {
@@ -35,7 +36,7 @@ class LoginViewModel extends ChangeNotifier {
       }
       return false;
     } catch (exception) {
-      error = exception.toString();
+      error = formatUserError(exception, fallback: '登录失败，请稍后重试');
       return false;
     } finally {
       if (!_disposed) {
@@ -65,7 +66,9 @@ class LoginViewModel extends ChangeNotifier {
         error = exception.message ?? '无法打开系统浏览器';
       }
     } catch (exception) {
-      if (!_disposed) error = exception.toString();
+      if (!_disposed) {
+        error = formatUserError(exception, fallback: '无法打开页面，请稍后重试');
+      }
     } finally {
       if (!_disposed) {
         openingPage = false;

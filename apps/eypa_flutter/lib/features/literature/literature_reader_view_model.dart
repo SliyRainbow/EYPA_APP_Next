@@ -3,6 +3,7 @@ import '../../app/app_settings.dart';
 import '../../core/auth/session.dart';
 import '../../core/auth/session_view_model.dart';
 import '../../core/network/api_client.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../domain/models/literature.dart';
 import '../../domain/models/resource.dart';
 import '../../domain/repositories/literature_repository.dart';
@@ -190,7 +191,9 @@ class LiteratureReaderViewModel extends SessionViewModel {
         );
       }
     } catch (exception) {
-      if (!disposed && request == revision) error = exception.toString();
+      if (!disposed && request == revision) {
+        error = formatUserError(exception, fallback: '加载章节失败，请稍后重试');
+      }
     } finally {
       if (!disposed && request == revision) {
         loading = false;

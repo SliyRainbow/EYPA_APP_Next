@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/auth/session.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../domain/models/commerce.dart';
 import '../../domain/repositories/commerce_repository.dart';
 import '../../domain/repositories/profile_repository.dart';
@@ -149,7 +150,7 @@ class _WalletRechargeSheetState extends State<WalletRechargeSheet>
       if (!mounted || !_sessionValid) return;
       setState(() {
         _loadingChannels = false;
-        _errorMessage = '获取支付渠道失败：$e';
+        _errorMessage = '获取支付渠道失败：${formatUserError(e, fallback: '请稍后重试')}';
       });
     }
   }
@@ -222,7 +223,9 @@ class _WalletRechargeSheetState extends State<WalletRechargeSheet>
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _errorMessage = '$e');
+      setState(
+        () => _errorMessage = formatUserError(e, fallback: '发起充值失败，请稍后重试'),
+      );
     } finally {
       if (mounted) {
         setState(() => _submitting = false);
@@ -271,7 +274,10 @@ class _WalletRechargeSheetState extends State<WalletRechargeSheet>
     } catch (e) {
       if (!mounted) return;
       if (!automatic) {
-        setState(() => _errorMessage = '同步充值状态失败：$e');
+        setState(
+          () => _errorMessage =
+              '同步充值状态失败：${formatUserError(e, fallback: '请稍后重试')}',
+        );
       }
     } finally {
       if (mounted) {

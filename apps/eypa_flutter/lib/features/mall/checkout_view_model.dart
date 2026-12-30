@@ -1,5 +1,6 @@
 import 'dart:async';
 import '../../core/auth/session_view_model.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../core/utils/formatters.dart';
 import '../../domain/models/commerce.dart';
 import '../../domain/models/purchase_rejected.dart';
@@ -314,7 +315,9 @@ class CheckoutViewModel extends SessionViewModel {
               ?.id;
       if (quotes.isEmpty) error = '暂无可结算的商品';
     } catch (e) {
-      if (token == revision) error = e.toString();
+      if (token == revision) {
+        error = formatUserError(e, fallback: '加载结算信息失败，请稍后重试');
+      }
     } finally {
       if (token == revision) {
         loading = false;

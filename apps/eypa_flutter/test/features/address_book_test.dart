@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:eypa/app/app_router.dart';
+import 'package:eypa/core/network/api_client.dart';
 import 'package:eypa/data/demo/demo_repositories.dart';
 import 'package:eypa/design_system/app_theme.dart';
 import 'package:eypa/domain/models/commerce.dart';
@@ -30,7 +31,7 @@ class _AddressCommerce extends DemoCommerceRepository {
     }
     if (failLoadOnce) {
       failLoadOnce = false;
-      throw Exception('地址列表加载失败');
+      throw const ApiException('地址列表加载失败');
     }
     return List.unmodifiable(_items);
   }

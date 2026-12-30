@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../domain/models/user_center.dart';
@@ -70,7 +71,9 @@ class _GrowthScreenState extends State<GrowthScreen> {
       }
     } catch (exception) {
       if (mounted) {
-        setState(() => _error = exception.toString());
+        setState(
+          () => _error = formatUserError(exception, fallback: '加载成长信息失败，请稍后重试'),
+        );
       }
     } finally {
       if (mounted) {
@@ -95,9 +98,11 @@ class _GrowthScreenState extends State<GrowthScreen> {
       await _load();
     } catch (exception) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(exception.toString())));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(formatUserError(exception, fallback: '签到失败，请稍后重试')),
+          ),
+        );
       }
     } finally {
       if (mounted) {

@@ -3,6 +3,7 @@ import 'dart:math';
 import '../../app/app_settings.dart';
 import '../../core/auth/session.dart';
 import '../../core/paging/paged_list_view_model.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../domain/models/community_post.dart';
 import '../../domain/models/content_section.dart';
 import '../../domain/models/following_feed.dart';
@@ -161,7 +162,10 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     } catch (exception) {
       if (_closed || rev != _suggestionsRevision) return;
       _suggestionsLoaded = false;
-      _suggestedCreatorsError = exception.toString();
+      _suggestedCreatorsError = formatUserError(
+        exception,
+        fallback: '加载推荐创作者失败，请稍后重试',
+      );
     } finally {
       if (!_closed && rev == _suggestionsRevision) {
         _suggestedCreatorsLoading = false;

@@ -2,6 +2,7 @@ import 'dart:async';
 import '../../core/auth/session.dart';
 import '../../core/auth/session_view_model.dart';
 import '../../core/paging/paged_list_view_model.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../domain/models/message_summary.dart';
 import '../../domain/models/message_event.dart';
 import '../../domain/models/page_slice.dart';
@@ -239,7 +240,9 @@ class ChatViewModel extends SessionViewModel {
       _upsert(message);
       return true;
     } catch (exception) {
-      if (!disposed && request == revision) error = exception.toString();
+      if (!disposed && request == revision) {
+        error = formatUserError(exception, fallback: '发送消息失败，请稍后重试');
+      }
       return false;
     } finally {
       if (!disposed && request == revision) {

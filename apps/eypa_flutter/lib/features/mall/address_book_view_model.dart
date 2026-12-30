@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../../core/auth/session_view_model.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../domain/models/commerce.dart';
 import '../../domain/repositories/commerce_repository.dart';
 
@@ -43,7 +44,9 @@ class AddressBookViewModel extends SessionViewModel {
       if (token != revision) return;
       addresses = List.unmodifiable(loaded);
     } catch (e) {
-      if (token == revision) error = e.toString();
+      if (token == revision) {
+        error = formatUserError(e, fallback: '加载收货地址失败，请稍后重试');
+      }
     } finally {
       if (token == revision) {
         loading = false;
@@ -118,7 +121,9 @@ class AddressBookViewModel extends SessionViewModel {
       ]);
       return null;
     } catch (e) {
-      if (token == revision) return e.toString();
+      if (token == revision) {
+        return formatUserError(e, fallback: '设置默认地址失败，请稍后重试');
+      }
       return null;
     } finally {
       if (token == revision) {
@@ -144,7 +149,9 @@ class AddressBookViewModel extends SessionViewModel {
       );
       return null;
     } catch (e) {
-      if (token == revision) return e.toString();
+      if (token == revision) {
+        return formatUserError(e, fallback: '删除收货地址失败，请稍后重试');
+      }
       return null;
     } finally {
       if (token == revision) {

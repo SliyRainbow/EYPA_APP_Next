@@ -1,5 +1,6 @@
 import '../../core/auth/session.dart';
 import '../../core/auth/session_view_model.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../domain/models/moderation.dart';
 import '../../domain/repositories/profile_repository.dart';
 
@@ -85,7 +86,7 @@ class ModerationViewModel extends SessionViewModel {
           token != _reportsRequestToken) {
         return;
       }
-      _reportsError = exception.toString();
+      _reportsError = formatUserError(exception, fallback: '加载举报记录失败，请稍后重试');
       _reportsLoading = false;
       notifyListeners();
     }
@@ -131,7 +132,7 @@ class ModerationViewModel extends SessionViewModel {
           token != _reportsRequestToken) {
         return;
       }
-      _reportsError = exception.toString();
+      _reportsError = formatUserError(exception, fallback: '加载更多举报记录失败，请稍后重试');
       _reportsLoadingMore = false;
       notifyListeners();
     }
@@ -161,7 +162,7 @@ class ModerationViewModel extends SessionViewModel {
       if (disposed || opRevision != revision || owner != session.generation) {
         return;
       }
-      _sanctionsError = exception.toString();
+      _sanctionsError = formatUserError(exception, fallback: '加载处罚记录失败，请稍后重试');
       _sanctionsLoading = false;
       notifyListeners();
     }
@@ -203,7 +204,7 @@ class ModerationViewModel extends SessionViewModel {
       if (disposed || opRevision != revision || owner != session.generation) {
         return '登录状态已改变';
       }
-      return exception.toString();
+      return formatUserError(exception, fallback: '提交申诉失败，请稍后重试');
     } finally {
       if (!disposed && opRevision == revision && owner == session.generation) {
         _appealingIds = {..._appealingIds}..remove(sanction.id);

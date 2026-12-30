@@ -4,6 +4,7 @@ import '../../core/auth/session.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/paging/paged_list_view_model.dart';
 import '../../core/utils/color_utils.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../core/utils/formatters.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/media_image.dart';
@@ -105,7 +106,7 @@ class _DecorationsScreenState extends State<DecorationsScreen> {
     } catch (exception) {
       if (!mounted || owner != widget.session.generation) return;
       setState(() {
-        _wardrobeError = exception.toString();
+        _wardrobeError = formatUserError(exception, fallback: '加载装扮失败，请稍后重试');
         _wardrobeLoading = false;
       });
     }
@@ -250,9 +251,11 @@ class _DecorationsScreenState extends State<DecorationsScreen> {
       } catch (_) {}
     } catch (exception) {
       if (!mounted || owner != widget.session.generation) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(exception.toString())));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(formatUserError(exception, fallback: '兑换装扮失败，请稍后重试')),
+        ),
+      );
     } finally {
       if (mounted && owner == widget.session.generation) {
         setState(() => _busy = false);
@@ -283,9 +286,11 @@ class _DecorationsScreenState extends State<DecorationsScreen> {
       } catch (_) {}
     } catch (exception) {
       if (!mounted || owner != _generation) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(exception.toString())));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(formatUserError(exception, fallback: '操作失败，请稍后重试')),
+        ),
+      );
     } finally {
       if (mounted && owner == _generation) setState(() => _busy = false);
     }

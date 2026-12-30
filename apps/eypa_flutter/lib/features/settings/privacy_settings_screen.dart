@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
 import '../../core/media/media_image_cache.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
@@ -101,7 +102,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
     } catch (exception) {
       if (!mounted || owner != widget.session.generation) return;
       setState(() {
-        _error = exception.toString();
+        _error = formatUserError(exception, fallback: '加载隐私设置失败，请稍后重试');
         _loading = false;
       });
     }
@@ -122,9 +123,11 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
     } catch (exception) {
       if (!mounted || owner != widget.session.generation) return;
       setState(() => _privacy = previous);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(exception.toString())));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(formatUserError(exception, fallback: '更新隐私设置失败，请稍后重试')),
+        ),
+      );
     } finally {
       if (mounted && owner == widget.session.generation) {
         setState(() => _saving = false);
@@ -147,9 +150,13 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
     } catch (exception) {
       if (!mounted || owner != widget.session.generation) return;
       setState(() => _collectionVisibility = previous);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(exception.toString())));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            formatUserError(exception, fallback: '更新收藏可见性失败，请稍后重试'),
+          ),
+        ),
+      );
     } finally {
       if (mounted && owner == widget.session.generation) {
         setState(() => _saving = false);
@@ -174,9 +181,11 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
       ).showSnackBar(SnackBar(content: Text('已将 ${item.nickname} 移出黑名单')));
     } catch (exception) {
       if (!mounted || owner != widget.session.generation) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(exception.toString())));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(formatUserError(exception, fallback: '移出黑名单失败，请稍后重试')),
+        ),
+      );
     } finally {
       if (mounted && owner == widget.session.generation) {
         setState(

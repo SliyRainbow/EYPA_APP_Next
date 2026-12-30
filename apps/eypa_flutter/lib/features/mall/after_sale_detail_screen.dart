@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
 import '../../core/auth/session_view_model.dart';
 import '../../core/media/media_image_cache.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../design_system/app_theme.dart';
+import '../../design_system/components/discard_changes_dialog.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
@@ -60,7 +62,9 @@ class AfterSaleDetailViewModel extends SessionViewModel {
       final result = await repository.afterSaleDetail(afterSaleId);
       if (token == revision) detail = result;
     } catch (e) {
-      if (token == revision) error = e.toString();
+      if (token == revision) {
+        error = formatUserError(e, fallback: '加载售后详情失败，请稍后重试');
+      }
     } finally {
       if (token == revision) {
         loading = false;
@@ -88,7 +92,9 @@ class AfterSaleDetailViewModel extends SessionViewModel {
       detail = await repository.afterSaleDetail(afterSaleId);
       return '已撤回售后申请';
     } catch (e) {
-      if (token == revision) return e.toString();
+      if (token == revision) {
+        return formatUserError(e, fallback: '撤回售后申请失败，请稍后重试');
+      }
       return null;
     } finally {
       if (token == revision) {
@@ -124,7 +130,9 @@ class AfterSaleDetailViewModel extends SessionViewModel {
       detail = await repository.afterSaleDetail(afterSaleId);
       return '已提交退货物流单号';
     } catch (e) {
-      if (token == revision) return e.toString();
+      if (token == revision) {
+        return formatUserError(e, fallback: '提交退货物流失败，请稍后重试');
+      }
       return null;
     } finally {
       if (token == revision) {
@@ -160,7 +168,9 @@ class AfterSaleDetailViewModel extends SessionViewModel {
       detail = await repository.afterSaleDetail(afterSaleId);
       return '已提交平台介入申诉';
     } catch (e) {
-      if (token == revision) return e.toString();
+      if (token == revision) {
+        return formatUserError(e, fallback: '提交平台介入失败，请稍后重试');
+      }
       return null;
     } finally {
       if (token == revision) {
@@ -746,10 +756,47 @@ class _ReturnShipmentSheet extends StatefulWidget {
 class _ReturnShipmentSheetState extends State<_ReturnShipmentSheet> {
   final _carrierController = TextEditingController();
   final _trackingController = TextEditingController();
+  bool _dirty = false;
+  bool _allowPop = false;
+  bool _confirmingDiscard = false;
   String? _validationError;
+
+  bool get _isDirty =>
+      _carrierController.text.trim().isNotEmpty ||
+      _trackingController.text.trim().isNotEmpty;
+
+  void _syncDirty() {
+    final next = _isDirty;
+    if (next != _dirty && mounted) {
+      setState(() => _dirty = next);
+    }
+  }
+
+  Future<void> _confirmDiscard() async {
+    if (_confirmingDiscard || !mounted) return;
+    _confirmingDiscard = true;
+    try {
+      final discard = await showDiscardChangesDialog(context);
+      if (discard && mounted) {
+        setState(() => _allowPop = true);
+        Navigator.of(context).pop();
+      }
+    } finally {
+      _confirmingDiscard = false;
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _carrierController.addListener(_syncDirty);
+    _trackingController.addListener(_syncDirty);
+  }
 
   @override
   void dispose() {
+    _carrierController.removeListener(_syncDirty);
+    _trackingController.removeListener(_syncDirty);
     _carrierController.dispose();
     _trackingController.dispose();
     super.dispose();
@@ -769,43 +816,52 @@ class _ReturnShipmentSheetState extends State<_ReturnShipmentSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(20, 8, 20, 20 + bottomInset),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text('填写退货物流', style: theme.textTheme.titleMedium),
-          const SizedBox(height: 14),
-          TextField(
-            controller: _carrierController,
-            maxLength: 40,
-            decoration: const InputDecoration(
-              labelText: '物流公司',
-              hintText: '如：顺丰速运、中通快递',
-              border: OutlineInputBorder(),
+    return PopScope(
+      canPop: _allowPop || !_isDirty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_isDirty) {
+          _confirmDiscard();
+        }
+      },
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(20, 8, 20, 20 + bottomInset),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('填写退货物流', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _carrierController,
+              maxLength: 40,
+              decoration: const InputDecoration(
+                labelText: '物流公司',
+                hintText: '如：顺丰速运、中通快递',
+                border: OutlineInputBorder(),
+              ),
             ),
-          ),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _trackingController,
-            maxLength: 60,
-            decoration: const InputDecoration(
-              labelText: '运单号',
-              hintText: '请输入退货运单号',
-              border: OutlineInputBorder(),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _trackingController,
+              maxLength: 60,
+              decoration: const InputDecoration(
+                labelText: '运单号',
+                hintText: '请输入退货运单号',
+                border: OutlineInputBorder(),
+              ),
             ),
-          ),
-          if (_validationError != null) ...[
-            const SizedBox(height: 6),
-            Text(
-              _validationError!,
-              style: TextStyle(color: theme.colorScheme.error),
-            ),
+            if (_validationError != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                _validationError!,
+                style: TextStyle(color: theme.colorScheme.error),
+              ),
+            ],
+            const SizedBox(height: 16),
+            FilledButton(onPressed: _submit, child: const Text('提交退货单号')),
           ],
-          const SizedBox(height: 16),
-          FilledButton(onPressed: _submit, child: const Text('提交退货单号')),
-        ],
+        ),
       ),
     );
   }
@@ -830,10 +886,44 @@ class _EscalateRebuttalSheetState extends State<_EscalateRebuttalSheet> {
   final _noteController = TextEditingController();
   final List<UploadedEvidenceDraft> _evidences = [];
   bool _uploading = false;
+  bool _dirty = false;
+  bool _allowPop = false;
+  bool _confirmingDiscard = false;
   String? _error;
+
+  bool get _isDirty =>
+      _noteController.text.trim().isNotEmpty || _evidences.isNotEmpty;
+
+  void _syncDirty() {
+    final next = _isDirty;
+    if (next != _dirty && mounted) {
+      setState(() => _dirty = next);
+    }
+  }
+
+  Future<void> _confirmDiscard() async {
+    if (_confirmingDiscard || !mounted) return;
+    _confirmingDiscard = true;
+    try {
+      final discard = await showDiscardChangesDialog(context);
+      if (discard && mounted) {
+        setState(() => _allowPop = true);
+        Navigator.of(context).pop();
+      }
+    } finally {
+      _confirmingDiscard = false;
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _noteController.addListener(_syncDirty);
+  }
 
   @override
   void dispose() {
+    _noteController.removeListener(_syncDirty);
     _noteController.dispose();
     super.dispose();
   }
@@ -855,7 +945,9 @@ class _EscalateRebuttalSheetState extends State<_EscalateRebuttalSheet> {
         );
       });
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) {
+        setState(() => _error = formatUserError(e, fallback: '上传凭证失败，请稍后重试'));
+      }
     } finally {
       if (mounted) setState(() => _uploading = false);
     }
@@ -878,52 +970,61 @@ class _EscalateRebuttalSheetState extends State<_EscalateRebuttalSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    return SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(20, 8, 20, 20 + bottomInset),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text('申请平台介入', style: theme.textTheme.titleMedium),
-          const SizedBox(height: 6),
-          Text(
-            '可补充申诉说明与私有凭证图片，供平台客服结合双方记录进行裁定。',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
+    return PopScope(
+      canPop: _allowPop || (!_isDirty && !_uploading),
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop || _uploading) return;
+        if (_isDirty) {
+          _confirmDiscard();
+        }
+      },
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(20, 8, 20, 20 + bottomInset),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('申请平台介入', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 6),
+            Text(
+              '可补充申诉说明与私有凭证图片，供平台客服结合双方记录进行裁定。',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
-          ),
-          const SizedBox(height: 14),
-          TextField(
-            controller: _noteController,
-            enabled: !_uploading,
-            minLines: 3,
-            maxLines: 5,
-            maxLength: 500,
-            decoration: const InputDecoration(
-              labelText: '申诉说明（选填）',
-              hintText: '补充说明商品损坏细节、沟通记录或反驳理由…',
-              border: OutlineInputBorder(),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _noteController,
+              enabled: !_uploading,
+              minLines: 3,
+              maxLines: 5,
+              maxLength: 500,
+              decoration: const InputDecoration(
+                labelText: '申诉说明（选填）',
+                hintText: '补充说明商品损坏细节、沟通记录或反驳理由…',
+                border: OutlineInputBorder(),
+              ),
             ),
-          ),
-          const SizedBox(height: 12),
-          AfterSaleEvidencePicker(
-            items: _evidences,
-            uploading: _uploading,
-            enabled: !_uploading,
-            images: widget.images,
-            onAdd: _addPhoto,
-            onRemove: _removePhoto,
-          ),
-          if (_error != null) ...[
-            const SizedBox(height: 8),
-            Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
+            const SizedBox(height: 12),
+            AfterSaleEvidencePicker(
+              items: _evidences,
+              uploading: _uploading,
+              enabled: !_uploading,
+              images: widget.images,
+              onAdd: _addPhoto,
+              onRemove: _removePhoto,
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
+            ],
+            const SizedBox(height: 18),
+            FilledButton(
+              onPressed: _uploading ? null : _submit,
+              child: const Text('确认提交平台介入'),
+            ),
           ],
-          const SizedBox(height: 18),
-          FilledButton(
-            onPressed: _uploading ? null : _submit,
-            child: const Text('确认提交平台介入'),
-          ),
-        ],
+        ),
       ),
     );
   }

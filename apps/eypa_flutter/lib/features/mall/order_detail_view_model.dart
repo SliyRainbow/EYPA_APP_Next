@@ -1,5 +1,6 @@
 import 'dart:async';
 import '../../core/auth/session_view_model.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../domain/models/commerce.dart';
 import '../../domain/models/user_profile.dart';
 import '../../domain/repositories/commerce_repository.dart';
@@ -161,7 +162,9 @@ class OrderDetailViewModel extends SessionViewModel {
         selectedChannel = null;
       }
     } catch (e) {
-      if (token == revision) error = e.toString();
+      if (token == revision) {
+        error = formatUserError(e, fallback: '加载订单详情失败，请稍后重试');
+      }
     } finally {
       if (token == revision) {
         loading = false;
@@ -241,7 +244,7 @@ class OrderDetailViewModel extends SessionViewModel {
       };
     } catch (e) {
       if (token == revision) {
-        error = '$e，请刷新核对订单状态';
+        error = '${formatUserError(e, fallback: '操作失败')}，请刷新核对订单状态';
         order = null;
       }
       return null;
@@ -308,7 +311,7 @@ class OrderDetailViewModel extends SessionViewModel {
       return '已在系统浏览器中打开${chosen.label}，完成支付后返回应用将自动同步';
     } catch (e) {
       if (token != revision) return null;
-      return '$e';
+      return formatUserError(e, fallback: '发起在线支付失败，请稍后重试');
     } finally {
       if (token == revision) {
         busy = false;
@@ -347,7 +350,7 @@ class OrderDetailViewModel extends SessionViewModel {
       return automatic ? null : '暂未查询到支付完成记录，请稍后再试';
     } catch (e) {
       if (token != revision) return null;
-      return automatic ? null : '同步支付状态失败：$e';
+      return automatic ? null : formatUserError(e, fallback: '同步支付状态失败，请稍后重试');
     } finally {
       if (token == revision) {
         syncingPayment = false;
@@ -409,7 +412,10 @@ class OrderDetailViewModel extends SessionViewModel {
       return (evaluation: created, error: null);
     } catch (e) {
       if (token != revision) return (evaluation: null, error: null);
-      return (evaluation: null, error: '$e');
+      return (
+        evaluation: null,
+        error: formatUserError(e, fallback: '提交评价失败，请稍后重试'),
+      );
     } finally {
       if (token == revision) {
         busy = false;

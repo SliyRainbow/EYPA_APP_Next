@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../domain/models/user_center.dart';
@@ -44,7 +45,11 @@ class _DocDetailScreenState extends State<DocDetailScreen> {
       );
       if (mounted) setState(() => _detail = result);
     } catch (exception) {
-      if (mounted) setState(() => _error = exception.toString());
+      if (mounted) {
+        setState(
+          () => _error = formatUserError(exception, fallback: '加载文档失败，请稍后重试'),
+        );
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }

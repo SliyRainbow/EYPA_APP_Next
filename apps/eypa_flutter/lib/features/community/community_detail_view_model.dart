@@ -1,6 +1,7 @@
 import 'dart:async';
 import '../../core/auth/session.dart';
 import '../../core/auth/session_view_model.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../domain/models/community_post.dart';
 import '../../domain/models/message_content.dart';
 import '../../domain/models/user_profile.dart';
@@ -60,7 +61,9 @@ class CommunityDetailViewModel extends SessionViewModel {
       score = CommunityScore(result.score, result.vote);
       selectedPollOptions = {...?result.poll?.votedOptionIds};
     } catch (exception) {
-      if (!disposed && request == revision) error = exception.toString();
+      if (!disposed && request == revision) {
+        error = formatUserError(exception, fallback: '加载帖子详情失败，请稍后重试');
+      }
     } finally {
       if (!disposed && request == revision) {
         loading = false;
@@ -139,7 +142,9 @@ class CommunityDetailViewModel extends SessionViewModel {
       changed = true;
       return true;
     } catch (exception) {
-      if (!disposed && request == revision) actionError = exception.toString();
+      if (!disposed && request == revision) {
+        actionError = formatUserError(exception, fallback: '投票失败，请稍后重试');
+      }
       return false;
     } finally {
       if (!disposed && request == revision) {
@@ -174,7 +179,9 @@ class CommunityDetailViewModel extends SessionViewModel {
       changed = true;
       return true;
     } catch (exception) {
-      if (!disposed && request == revision) actionError = exception.toString();
+      if (!disposed && request == revision) {
+        actionError = formatUserError(exception, fallback: '删除帖子失败，请稍后重试');
+      }
       return false;
     } finally {
       if (!disposed && request == revision) {
@@ -219,7 +226,9 @@ class CommunityDetailViewModel extends SessionViewModel {
         changed = true;
       }
     } catch (exception) {
-      if (!disposed && request == revision) actionError = exception.toString();
+      if (!disposed && request == revision) {
+        actionError = formatUserError(exception, fallback: '操作失败，请稍后重试');
+      }
     } finally {
       if (!disposed && request == revision) {
         voting = false;
@@ -246,7 +255,9 @@ class CommunityDetailViewModel extends SessionViewModel {
         changed = true;
       }
     } catch (exception) {
-      if (!disposed && request == revision) actionError = exception.toString();
+      if (!disposed && request == revision) {
+        actionError = formatUserError(exception, fallback: '更新收藏状态失败，请稍后重试');
+      }
     } finally {
       if (!disposed && request == revision) {
         favoriting = false;

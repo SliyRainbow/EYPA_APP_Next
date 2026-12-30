@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import '../../core/auth/session_view_model.dart';
 import '../../core/downloads/download_service.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../domain/models/download_request.dart';
 
 class DownloadViewModel extends SessionViewModel {
@@ -38,7 +39,9 @@ class DownloadViewModel extends SessionViewModel {
     } on PlatformException {
       if (!disposed) error = '无法写入所选位置，请检查存储空间和权限';
     } catch (exception) {
-      if (!disposed) error = exception.toString();
+      if (!disposed) {
+        error = formatUserError(exception, fallback: '下载失败，请稍后重试');
+      }
     } finally {
       _ownsTransfer = false;
       if (!disposed) {

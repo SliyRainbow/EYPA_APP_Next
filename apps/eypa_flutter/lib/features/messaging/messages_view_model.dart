@@ -2,6 +2,7 @@ import 'dart:async';
 import '../../core/auth/session.dart';
 import '../../core/auth/session_view_model.dart';
 import '../../core/paging/paged_list_view_model.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../domain/models/message_summary.dart';
 import '../../domain/models/message_event.dart';
 import '../../domain/repositories/message_repository.dart';
@@ -202,7 +203,9 @@ class MessagesViewModel extends SessionViewModel {
       await notices.refresh();
       unawaited(refreshUnreadCounts());
     } catch (exception) {
-      if (!disposed && request == revision) error = exception.toString();
+      if (!disposed && request == revision) {
+        error = formatUserError(exception, fallback: '标记已读失败，请稍后重试');
+      }
     } finally {
       if (!disposed && request == revision) {
         marking = false;
