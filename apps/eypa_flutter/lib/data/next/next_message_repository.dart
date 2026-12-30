@@ -5,9 +5,11 @@ import '../../domain/models/message_event.dart';
 import '../../domain/models/message_summary.dart';
 import '../../domain/models/message_content.dart';
 import '../../domain/models/page_slice.dart';
+import '../../domain/models/user_center.dart';
 import '../../domain/repositories/message_repository.dart';
 import 'next_client.dart';
 import 'next_cursor_pager.dart';
+import 'next_media_uploader.dart';
 import 'next_message_connection.dart';
 import 'next_response.dart';
 import 'next_smilies.dart';
@@ -18,15 +20,23 @@ class NextMessageRepository
         MessageRepository,
         MessageCapabilities,
         ConversationReadRepository,
+        ConversationHideRepository,
+        MessageMediaRepository,
+        MessageRecallRepository,
         MessageSmileyRepository,
         UnreadMessageCountRepository,
         RealtimeMessageRepository {
-  NextMessageRepository(this.client, {NextMessageConnection? connection})
-    : connection = connection ?? NextMessageConnection(client) {
+  NextMessageRepository(
+    this.client, {
+    NextMessageConnection? connection,
+    NextMediaUploader? uploader,
+  }) : connection = connection ?? NextMessageConnection(client),
+       _uploader = uploader ?? NextMediaUploader(client) {
     _subscription = this.connection.events.listen(_onEvent);
   }
   final NextClient client;
   final NextMessageConnection connection;
+  final NextMediaUploader _uploader;
   @override
   List<SmileyCategory> get smileys => nextSmileyCategories;
   @override
@@ -156,7 +166,11 @@ class NextMessageRepository
           value[message.isMe ? 'receiverId' : 'senderId'],
         );
         _trackMessage(peerId, message.id);
-        _emit(MessageArrived(peerId, message));
+        if (message.isRecalled) {
+          _emit(MessageRecalled(peerId, message));
+        } else {
+          _emit(MessageArrived(peerId, message));
+        }
       case NextNotificationEvent(:final value):
         try {
           _emit(NotificationArrived(_decodeNotification(value)));
@@ -244,14 +258,30 @@ class NextMessageRepository
   }
 
   ChatMessage _message(JsonMap value) {
-    final text = plainText(value['content']);
+    final rawRecalledAt = '${value['recalledAt'] ?? ''}'.trim();
+    final recalledAt = rawRecalledAt.isEmpty ? null : rawRecalledAt;
+    final rawMediaId = value['mediaAssetId'];
+    final parsedMediaId = rawMediaId == null
+        ? null
+        : int.tryParse('$rawMediaId');
+    final mediaAssetId =
+        recalledAt == null && parsedMediaId != null && parsedMediaId > 0
+        ? parsedMediaId
+        : null;
+    final mediaUrl = mediaAssetId != null
+        ? '/api/v1/media/$mediaAssetId/content'
+        : null;
+    final text = recalledAt != null ? '' : plainText(value['content']);
     return ChatMessage(
       identifier(value['id']),
       text,
       '${value['createdAt'] ?? ''}',
       isMe: number(value['senderId']) == client.session.profile?.id,
       isRead: number(value['status']) == 2,
-      parts: nextMessageParts(text),
+      parts: text.isEmpty ? const [] : nextMessageParts(text),
+      mediaAssetId: mediaAssetId,
+      mediaUrl: mediaUrl,
+      recalledAt: recalledAt,
     );
   }
 
@@ -295,13 +325,68 @@ class NextMessageRepository
   }
 
   @override
-  Future<ChatMessage> send(int userId, String content) async {
-    if (content.trim().isEmpty || content.length > 2000) {
+  Future<ChatMessage> send(int userId, String content) =>
+      sendWithMedia(userId, content);
+
+  @override
+  Future<int> uploadPrivateImage(UploadableImage image) async {
+    final uploaded = await _uploader.uploadPrivateImage(image);
+    return uploaded.assetId;
+  }
+
+  @override
+  Future<ChatMessage> sendWithMedia(
+    int userId,
+    String content, {
+    int? mediaAssetId,
+  }) async {
+    final trimmed = content.trim();
+    final hasMedia = mediaAssetId != null && mediaAssetId > 0;
+    if (mediaAssetId != null && mediaAssetId <= 0) {
+      throw const ApiException('图片附件参数无效');
+    }
+    if ((!hasMedia && trimmed.isEmpty) || trimmed.length > 2000) {
       throw const ApiException('私信长度须为 1–2000 字');
     }
-    final sent = _message(await connection.send(userId, content));
+    final sent = _message(
+      await connection.send(userId, trimmed, mediaAssetId: mediaAssetId),
+    );
     _trackMessage(userId, sent.id);
     return sent;
+  }
+
+  @override
+  Future<ChatMessage> recallMessage(int messageId) async {
+    if (messageId <= 0) throw const ApiException('消息 ID 无效');
+    final owner = client.session.generation;
+    final raw = jsonObject(
+      await client.request(
+        'POST',
+        '/api/v1/messages/$messageId/recall',
+        requireLogin: true,
+      ),
+    );
+    final recalled = _message(raw);
+    if (owner == client.session.generation) {
+      final rawPeer = raw[recalled.isMe ? 'receiverId' : 'senderId'];
+      final peerId = int.tryParse('$rawPeer');
+      if (peerId != null && peerId > 0) {
+        _emit(MessageRecalled(peerId, recalled));
+      }
+    }
+    return recalled;
+  }
+
+  @override
+  Future<void> hideConversation(int otherUserId) async {
+    if (otherUserId <= 0) throw const ApiException('会话用户 ID 无效');
+    await client.request(
+      'DELETE',
+      '/api/v1/messages/conversations/$otherUserId',
+      requireLogin: true,
+    );
+    _syncGeneration();
+    _latestMessageIds.remove(otherUserId);
   }
 
   @override

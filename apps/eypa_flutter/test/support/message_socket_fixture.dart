@@ -67,6 +67,8 @@ class SocketFixture implements MessageSocket {
         'receiverId': value['receiverId'],
         'content': value['content'],
         'clientId': value['clientId'],
+        'type': value['mediaAssetId'] != null ? 2 : 1,
+        'mediaAssetId': ?value['mediaAssetId'],
         'status': 1,
         'createdAt': '2026-11-05T08:50:59.093140Z',
       });
