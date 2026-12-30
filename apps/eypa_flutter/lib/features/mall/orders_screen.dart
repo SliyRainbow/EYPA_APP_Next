@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/paging/paged_list_view_model.dart';
+import '../../core/utils/clipboard_utils.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../core/utils/formatters.dart';
 import '../../design_system/app_theme.dart';
@@ -241,6 +242,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
       OrderStatus.paid,
       OrderStatus.shipped,
       OrderStatus.fulfilled,
+      OrderStatus.cancelled,
+      OrderStatus.refunded,
     ];
     return Scaffold(
       appBar: AppBar(
@@ -453,6 +456,8 @@ class OrderDetailScreen extends StatefulWidget {
     required this.session,
     this.onApplyAfterSale,
     this.onOpenAfterSale,
+    this.onOpenProduct,
+    this.onOpenShop,
     this.onOpenCart,
     this.oauth,
     this.profiles,
@@ -466,6 +471,8 @@ class OrderDetailScreen extends StatefulWidget {
   final Session session;
   final Future<AfterSaleClaim?> Function(ShopOrder order)? onApplyAfterSale;
   final Future<void> Function(int afterSaleId)? onOpenAfterSale;
+  final void Function(StorefrontProduct summary)? onOpenProduct;
+  final void Function(int merchantId)? onOpenShop;
   final FutureOr<void> Function()? onOpenCart;
   final OAuthLauncher? oauth;
   final ProfileRepository? profiles;
@@ -722,6 +729,52 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
     _showSnack(await model.syncPayment(automatic: automatic));
   }
 
+  Future<void> _copyTrackingNo(String rawTrackingNo) async {
+    final trackingNo = rawTrackingNo.trim();
+    if (trackingNo.isEmpty) return;
+    await copyToClipboard(
+      trackingNo,
+      context: context,
+      feedbackMessage: '已复制快递单号',
+    );
+  }
+
+  Future<void> _openTrackingLookup(String rawTrackingNo) async {
+    final launcher = widget.oauth;
+    final trackingNo = rawTrackingNo.trim();
+    if (launcher == null || trackingNo.isEmpty) return;
+    final target = Uri.https('www.kuaidi100.com', '/chaxun', {
+      'nu': trackingNo,
+    });
+    final launchUri = OAuthLauncher.parseValidHttpsLaunchUrl(target.toString());
+    if (launchUri == null) {
+      _showSnack('物流查询链接无效');
+      return;
+    }
+    try {
+      await launcher.openBrowser(launchUri);
+    } catch (e) {
+      _showSnack(formatUserError(e, fallback: '无法打开物流查询页面，请稍后重试'));
+    }
+  }
+
+  void _openProduct(ShopOrder order, ShopOrderLine line) {
+    final productId = line.productId;
+    final callback = widget.onOpenProduct;
+    if (productId == null || productId <= 0 || callback == null) return;
+    callback(
+      StorefrontProduct(
+        id: productId,
+        title: line.productTitle,
+        coverUrl: line.imageUrl,
+        merchantId: order.merchantId,
+        merchantName: order.merchantName,
+        minPriceAmount: line.unitPriceAmount,
+        minPricePoints: line.unitPricePoints,
+      ),
+    );
+  }
+
   Future<void> _buyAgain(ShopOrder order) async {
     if (_reordering || model.busy || model.syncingPayment) return;
     if (widget.demo) {
@@ -853,10 +906,48 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
                               ),
                               const SizedBox(height: 4),
                               Text(order.shipment!.fullAddress),
-                              if (order.shipment!.trackingNo.isNotEmpty) ...[
+                              if (order.shipment!.trackingNo
+                                  .trim()
+                                  .isNotEmpty) ...[
                                 const Divider(height: 16),
                                 Text(
-                                  '物流：${order.shipment!.carrier} ${order.shipment!.trackingNo}',
+                                  order.shipment!.carrier.trim().isNotEmpty
+                                      ? '物流：${order.shipment!.carrier.trim()} ${order.shipment!.trackingNo.trim()}'
+                                      : '物流：${order.shipment!.trackingNo.trim()}',
+                                ),
+                                const SizedBox(height: 10),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    OutlinedButton.icon(
+                                      key: const ValueKey(
+                                        'order-tracking-copy',
+                                      ),
+                                      onPressed: () => _copyTrackingNo(
+                                        order.shipment!.trackingNo,
+                                      ),
+                                      icon: const Icon(
+                                        Icons.copy_outlined,
+                                        size: 16,
+                                      ),
+                                      label: const Text('复制单号'),
+                                    ),
+                                    if (widget.oauth != null)
+                                      OutlinedButton.icon(
+                                        key: const ValueKey(
+                                          'order-tracking-lookup',
+                                        ),
+                                        onPressed: () => _openTrackingLookup(
+                                          order.shipment!.trackingNo,
+                                        ),
+                                        icon: const Icon(
+                                          Icons.open_in_new_outlined,
+                                          size: 16,
+                                        ),
+                                        label: const Text('查询物流'),
+                                      ),
+                                  ],
                                 ),
                               ],
                             ],
@@ -872,10 +963,39 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              order.merchantName,
-                              style: theme.textTheme.titleMedium,
-                            ),
+                            if (order.merchantId > 0 &&
+                                widget.onOpenShop != null)
+                              InkWell(
+                                key: const ValueKey('order-merchant-header'),
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: () =>
+                                    widget.onOpenShop!(order.merchantId),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 2,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          order.merchantName,
+                                          style: theme.textTheme.titleMedium,
+                                        ),
+                                      ),
+                                      Icon(
+                                        Icons.chevron_right,
+                                        size: 20,
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
+                            else
+                              Text(
+                                order.merchantName,
+                                style: theme.textTheme.titleMedium,
+                              ),
                             const Divider(height: 18),
                             for (final line in order.lines)
                               Padding(
@@ -883,15 +1003,57 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Row(
-                                      children: [
-                                        Expanded(
-                                          child: Text(
-                                            '${line.productTitle}\n${line.skuName}',
+                                    InkWell(
+                                      key: ValueKey('order-line-${line.id}'),
+                                      borderRadius: BorderRadius.circular(10),
+                                      onTap:
+                                          line.productId != null &&
+                                              line.productId! > 0 &&
+                                              widget.onOpenProduct != null
+                                          ? () => _openProduct(order, line)
+                                          : null,
+                                      child: Row(
+                                        children: [
+                                          ClipRRect(
+                                            borderRadius: BorderRadius.circular(
+                                              8,
+                                            ),
+                                            child: SizedBox.square(
+                                              dimension: 44,
+                                              child:
+                                                  widget.images != null &&
+                                                      line.imageUrl
+                                                          .trim()
+                                                          .isNotEmpty
+                                                  ? MediaImage(
+                                                      source: line.imageUrl,
+                                                      cache: widget.images!,
+                                                    )
+                                                  : ColoredBox(
+                                                      color: scheme
+                                                          .surfaceContainerHighest,
+                                                      child: Center(
+                                                        child: Icon(
+                                                          Icons
+                                                              .inventory_2_outlined,
+                                                          size: 20,
+                                                          color: scheme
+                                                              .onSurfaceVariant,
+                                                        ),
+                                                      ),
+                                                    ),
+                                            ),
                                           ),
-                                        ),
-                                        Text('×${line.quantity}'),
-                                      ],
+                                          const SizedBox(width: 12),
+                                          Expanded(
+                                            child: Text(
+                                              '${line.productTitle}\n${line.skuName}',
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Text('×${line.quantity}'),
+                                        ],
+                                      ),
                                     ),
                                     if (model.evaluationForLine(line.id)
                                         case final evaluation?) ...[

@@ -725,6 +725,8 @@ class AppRouter {
       demo: dependencies.demo,
       onApplyAfterSale: (order) => applyAfterSale(context, order),
       onOpenAfterSale: (afterSaleId) => afterSaleDetail(context, afterSaleId),
+      onOpenProduct: (summary) => product(context, summary),
+      onOpenShop: (merchantId) => shopfront(context, merchantId),
     ),
   );
 
