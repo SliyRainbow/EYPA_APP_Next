@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/media/media_image_cache.dart';
@@ -9,11 +10,14 @@ import '../../design_system/components/user_avatar.dart';
 import '../../domain/models/message_content.dart';
 import '../../domain/models/message_summary.dart';
 import '../../domain/models/message_event.dart';
+import '../../domain/repositories/profile_repository.dart';
 import '../../platform/images/image_picker_service.dart';
 import 'chat_view_model.dart';
 import 'message_time.dart';
 import 'chat_message_text.dart';
 import 'smiley_picker.dart';
+
+enum _ChatHeaderAction { toggleBlock }
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
@@ -21,11 +25,15 @@ class ChatScreen extends StatefulWidget {
     required this.model,
     required this.title,
     required this.images,
+    this.profiles,
+    this.demo = false,
     this.imagePicker,
   });
   final ChatViewModel model;
   final String title;
   final MediaImageCache images;
+  final ProfileRepository? profiles;
+  final bool demo;
   final ImagePickerService? imagePicker;
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -36,7 +44,21 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   late int _identity;
   bool _foreground = true;
   bool _showSmileys = false;
+  bool _blocked = false;
+  bool _blockBusy = false;
+  int _blockLoadRevision = 0;
   final _inputFocus = FocusNode();
+
+  ProfileRepository? get _profiles => widget.profiles ?? widget.model.profiles;
+
+  bool get _isSelfChat =>
+      widget.model.session.profile?.id == widget.model.userId;
+
+  bool get _canManageBlock =>
+      widget.model.isLoggedIn &&
+      !widget.model.identityInvalid &&
+      !_isSelfChat &&
+      _profiles != null;
 
   void _toggleSmileys() {
     setState(() => _showSmileys = !_showSmileys);
@@ -87,9 +109,120 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void _identityChanged() {
     if (_identity == widget.model.session.generation) return;
     _identity = widget.model.session.generation;
+    _blockLoadRevision++;
     _draft.clear();
-    if (_showSmileys) setState(() => _showSmileys = false);
+    if (_showSmileys || _blocked || _blockBusy) {
+      setState(() {
+        _showSmileys = false;
+        _blocked = false;
+        _blockBusy = false;
+      });
+    }
     _inputFocus.unfocus();
+  }
+
+  Future<void> _loadBlockStatus() async {
+    final profiles = _profiles;
+    if (widget.demo || !_canManageBlock || profiles == null) return;
+    final owner = widget.model.session.generation;
+    final request = ++_blockLoadRevision;
+    try {
+      final value = await profiles.isBlocked(widget.model.userId);
+      if (!mounted ||
+          owner != widget.model.session.generation ||
+          request != _blockLoadRevision ||
+          widget.model.identityInvalid) {
+        return;
+      }
+      if (_blocked != value) {
+        setState(() => _blocked = value);
+      }
+    } catch (_) {
+      /* Block status lookup must not disrupt chat loading. */
+    }
+  }
+
+  Future<bool?> _confirmBlock() => showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('拉黑用户'),
+      content: Text(
+        '拉黑 ${widget.title} 后，双方将无法互相发送私信、关注、评论或提及对方，且会自动解除互相关注关系。你可以随时在聊天页、用户主页或隐私设置中解除拉黑。',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext, false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(dialogContext, true),
+          child: const Text('确认拉黑'),
+        ),
+      ],
+    ),
+  );
+
+  Future<void> _toggleBlock() async {
+    if (_blockBusy) return;
+    if (widget.demo) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('离线演示不执行账号操作')));
+      return;
+    }
+    final profiles = _profiles;
+    if (!widget.model.isLoggedIn) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('请先登录')));
+      return;
+    }
+    if (widget.model.identityInvalid || _isSelfChat || profiles == null) return;
+    final owner = widget.model.session.generation;
+    final nextBlocked = !_blocked;
+    if (nextBlocked) {
+      final confirmed = await _confirmBlock();
+      if (confirmed != true ||
+          !mounted ||
+          owner != widget.model.session.generation ||
+          widget.model.identityInvalid) {
+        return;
+      }
+    }
+    setState(() => _blockBusy = true);
+    try {
+      await profiles.setBlocked(widget.model.userId, nextBlocked);
+      if (!mounted ||
+          owner != widget.model.session.generation ||
+          widget.model.identityInvalid) {
+        return;
+      }
+      _blockLoadRevision++;
+      setState(() => _blocked = nextBlocked);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(nextBlocked ? '已拉黑该用户' : '已解除拉黑该用户')),
+      );
+    } catch (exception) {
+      if (!mounted ||
+          owner != widget.model.session.generation ||
+          widget.model.identityInvalid) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            formatUserError(
+              exception,
+              fallback: nextBlocked ? '拉黑用户失败，请稍后重试' : '解除拉黑失败，请稍后重试',
+            ),
+          ),
+        ),
+      );
+    } finally {
+      if (mounted && owner == widget.model.session.generation) {
+        setState(() => _blockBusy = false);
+      }
+    }
   }
 
   @override
@@ -106,6 +239,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     });
     widget.model.addListener(_identityChanged);
     widget.model.initialize();
+    unawaited(_loadBlockStatus());
     _scroll.addListener(() {
       _syncVisibility();
       if (_scroll.position.extentAfter < 300 &&
@@ -349,6 +483,92 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             ],
           ),
         ),
+        actions: [
+          ListenableBuilder(
+            listenable: widget.model,
+            builder: (_, _) {
+              if (!_canManageBlock) return const SizedBox.shrink();
+              return PopupMenuButton<_ChatHeaderAction>(
+                key: const ValueKey('chat-more-actions'),
+                tooltip: '更多操作',
+                enabled: !_blockBusy,
+                onSelected: (action) {
+                  if (action == _ChatHeaderAction.toggleBlock) {
+                    _toggleBlock();
+                  }
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem<_ChatHeaderAction>(
+                    value: _ChatHeaderAction.toggleBlock,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _blocked
+                              ? Icons.person_off_outlined
+                              : Icons.block_outlined,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(_blocked ? '解除拉黑' : '拉黑用户'),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ],
+        bottom: _blocked && _canManageBlock
+            ? PreferredSize(
+                preferredSize: Size.fromHeight(
+                  MediaQuery.textScalerOf(context).scale(20) + 24,
+                ),
+                child: Builder(
+                  builder: (context) {
+                    final theme = Theme.of(context);
+                    final scheme = theme.colorScheme;
+                    return Container(
+                      key: const ValueKey('chat-blocked-banner'),
+                      width: double.infinity,
+                      color: scheme.errorContainer,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 4,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.block_outlined,
+                            size: 18,
+                            color: scheme.onErrorContainer,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '已拉黑该用户，无法互相发送私信',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                color: scheme.onErrorContainer,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: _blockBusy ? null : _toggleBlock,
+                            style: TextButton.styleFrom(
+                              foregroundColor: scheme.onErrorContainer,
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            child: const Text('解除拉黑'),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              )
+            : null,
       ),
       body: SafeArea(
         top: false,
