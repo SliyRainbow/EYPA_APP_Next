@@ -4,6 +4,7 @@ import 'package:eypa/core/media/media_access_coordinator.dart';
 import 'package:eypa/core/media/media_gateway.dart';
 import 'package:eypa/core/network/api_client.dart';
 import 'package:eypa/data/next/next_resource_repository.dart';
+import 'package:eypa/data/next/resource_mapper.dart';
 import 'package:eypa/domain/models/content_section.dart';
 import 'package:eypa/domain/models/following_feed.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -601,6 +602,161 @@ void main() {
       expect(creators.single.works, 28);
       expect(creators.single.likes, 1420);
       expect(creators.single.following, isFalse);
+    },
+  );
+
+  test(
+    'decodeResource maps video subtitles with default track first, numbered duplicate labels, and preserved 字幕文件 attachments',
+    () {
+      final resource = decodeResource({
+        'id': '77',
+        'type': 'VIDEO',
+        'title': '星光短片',
+        'author': {'id': '2', 'displayName': '字幕组'},
+        'content': {
+          'kind': 'VIDEO',
+          'episodes': [
+            {
+              'id': '901',
+              'position': 0,
+              'title': '第 1 话',
+              'source': {
+                'id': '5001',
+                'url': 'https://media.example/video/ep1.mp4',
+                'durationMs': 120000,
+              },
+              'subtitles': [
+                {
+                  'id': '11',
+                  'languageTag': 'zh-CN',
+                  'label': '简体中文',
+                  'format': 'srt',
+                  'position': 2,
+                  'defaultSubtitle': false,
+                  'source': {
+                    'id': '6001',
+                    'url': 'https://media.example/subs/zh-2.srt',
+                    'byteSize': 1200,
+                  },
+                },
+                {
+                  'id': '12',
+                  'languageTag': 'zh-CN',
+                  'label': '简体中文',
+                  'format': 'vtt',
+                  'position': 3,
+                  'defaultSubtitle': true,
+                  'source': {
+                    'id': '6002',
+                    'url': 'https://media.example/subs/zh-default.vtt',
+                    'byteSize': 1500,
+                  },
+                },
+                {
+                  'id': '13',
+                  'languageTag': 'en',
+                  'label': '',
+                  'format': 'ASS',
+                  'position': 1,
+                  'defaultSubtitle': false,
+                  'source': {
+                    'id': '6003',
+                    'url': 'https://media.example/subs/en.ass',
+                    'byteSize': 2400,
+                  },
+                },
+                {
+                  'id': '14',
+                  'languageTag': 'ja',
+                  'label': '日文',
+                  'format': 'SUP',
+                  'position': 4,
+                  'defaultSubtitle': false,
+                  'source': {
+                    'id': '6004',
+                    'url': 'https://media.example/subs/ja.sup',
+                    'byteSize': 4800,
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      }, Uri.parse('https://next.example'));
+
+      expect(resource.episodes, hasLength(1));
+      final subtitles = resource.episodes.single.subtitles;
+      expect(subtitles, hasLength(3));
+      // Default track moved first despite position 3.
+      expect(subtitles[0].id, 12);
+      expect(subtitles[0].label, '简体中文');
+      expect(subtitles[0].format, 'VTT');
+      expect(subtitles[0].isDefault, isTrue);
+      expect(subtitles[0].source, 'eypa-asset:6002');
+      // Position 1 falls back to languageTag when label is blank.
+      expect(subtitles[1].id, 13);
+      expect(subtitles[1].label, 'en');
+      expect(subtitles[1].format, 'ASS');
+      // Duplicate label receives numeric suffix.
+      expect(subtitles[2].id, 11);
+      expect(subtitles[2].label, '简体中文 2');
+      expect(subtitles[2].format, 'SRT');
+
+      // Downloadable 字幕文件 attachments remain intact for all subtitle files.
+      final subAttachments = resource.attachments
+          .where((item) => item.groupLabel == '字幕文件')
+          .toList();
+      expect(subAttachments, hasLength(4));
+      expect(
+        subAttachments.map((item) => item.source),
+        containsAll([
+          'eypa-asset:6001',
+          'eypa-asset:6002',
+          'eypa-asset:6003',
+          'eypa-asset:6004',
+        ]),
+      );
+    },
+  );
+
+  test(
+    'fetchSubtitleText authorizes through MediaAccessCoordinator, caches per session generation, and leaves transport open',
+    () async {
+      final fixture = NextFixture((request) => const {});
+      final transport = _TrackingLyricsClient();
+      final coordinator = MediaAccessCoordinator(
+        _StubMediaGateway(),
+        fixture.session,
+        transport: transport,
+      );
+      addTearDown(() {
+        coordinator.dispose();
+        fixture.dispose();
+      });
+
+      final repository = NextResourceRepository(
+        fixture.client,
+        media: coordinator,
+      );
+
+      final first = await repository.fetchSubtitleText(
+        'https://media.example/subs/ep1.vtt',
+      );
+      final cached = await repository.fetchSubtitleText(
+        'https://media.example/subs/ep1.vtt',
+      );
+
+      expect(first, '[00:01.00]Lyric for /subs/ep1.vtt\n');
+      expect(cached, first);
+      expect(transport.requests, hasLength(1));
+      expect(transport.requests.single.headers['Cookie'], 'lease=lyrics');
+      expect(transport.closeCalls, 0);
+
+      // Session generation change invalidates cached subtitle entries.
+      await fixture.session.login('tester', 'password');
+      await repository.fetchSubtitleText('https://media.example/subs/ep1.vtt');
+      expect(transport.requests, hasLength(2));
+      expect(transport.closeCalls, 0);
     },
   );
 }

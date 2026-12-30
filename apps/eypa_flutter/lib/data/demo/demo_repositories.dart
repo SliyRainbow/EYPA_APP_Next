@@ -702,6 +702,8 @@ class DemoResourceRepository implements ResourceRepository {
   @override
   Future<String> fetchLyricsText(String source) async => '';
   @override
+  Future<String> fetchSubtitleText(String source) async => '';
+  @override
   Future<List<VideoDanmakuItem>> fetchEpisodeDanmaku(
     int episodeId, {
     int? fromMs,
