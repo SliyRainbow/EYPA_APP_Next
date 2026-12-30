@@ -1020,6 +1020,8 @@ class DemoCommunityRepository implements CommunityRepository {
   Future<CommunityFavoriteState> setTopicFavorite(int id, bool active) async =>
       _offline();
   @override
+  Future<String> uploadTopicImage(UploadableImage image) async => _offline();
+  @override
   Future<CommunityPost> createTopic(CreateForumTopic draft) async => _offline();
   @override
   Future<CommunityPost> updateTopic(int id, UpdateForumTopic patch) async =>
@@ -1084,7 +1086,10 @@ class DemoCommentRepository implements CommentRepository, CommentCapabilities {
     int postId,
     String content, {
     int parentId = 0,
+    List<String> images = const [],
   }) async => _offline();
+  @override
+  Future<String> uploadCommentImage(UploadableImage image) async => _offline();
   @override
   Future<Comment> edit(int commentId, String content) async => _offline();
   @override

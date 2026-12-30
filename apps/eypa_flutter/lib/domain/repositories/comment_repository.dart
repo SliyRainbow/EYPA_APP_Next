@@ -2,6 +2,7 @@ import '../models/comment.dart';
 import '../models/message_content.dart';
 import '../models/page_slice.dart';
 import '../models/resource.dart';
+import '../models/user_center.dart';
 
 abstract interface class CommentRepository {
   Future<PageSlice<Comment>> page(
@@ -11,7 +12,13 @@ abstract interface class CommentRepository {
     bool authorOnly = false,
   });
   Future<PageSlice<Comment>> childReplies(int postId, int parentId, int page);
-  Future<Comment> submit(int postId, String content, {int parentId = 0});
+  Future<Comment> submit(
+    int postId,
+    String content, {
+    int parentId = 0,
+    List<String> images = const [],
+  });
+  Future<String> uploadCommentImage(UploadableImage image);
   Future<Comment> edit(int commentId, String content);
   Future<void> delete(int commentId);
   Future<LikeState> toggleLike(int commentId);

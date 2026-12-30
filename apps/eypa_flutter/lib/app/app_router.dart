@@ -108,6 +108,7 @@ class AppRouter {
           summary.id,
           dependencies.session,
           profiles: dependencies.profiles,
+          imagePicker: dependencies.imagePicker,
         ),
         onAuthor: (id) => profile(context, id),
         onComments: (id) => comments(context, id),
@@ -200,6 +201,7 @@ class AppRouter {
       postId,
       dependencies.session,
       profiles: dependencies.profiles,
+      imagePicker: dependencies.imagePicker,
       forum: forum,
       canAcceptReplies: canAcceptReplies,
       onAcceptReply: onAcceptReply,
@@ -232,6 +234,7 @@ class AppRouter {
       dependencies.session,
       profiles: dependencies.profiles,
       smileyCategories: List.from(smileyCaps),
+      imagePicker: dependencies.imagePicker,
     );
     await _push(
       context,

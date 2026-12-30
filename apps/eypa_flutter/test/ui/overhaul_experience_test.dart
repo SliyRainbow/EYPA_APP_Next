@@ -592,6 +592,9 @@ class _StubImagePicker implements ImagePickerService {
     fileName: 'evidence.jpg',
     mimeType: 'image/jpeg',
   );
+
+  @override
+  Future<UploadableImage?> pickGalleryImage() => pickEvidenceImage();
 }
 
 class _RecordingUploadProfileRepo extends DemoProfileRepository {

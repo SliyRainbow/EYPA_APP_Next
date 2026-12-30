@@ -1,12 +1,34 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../../core/media/media_image_cache.dart';
 import '../../core/utils/error_formatter.dart';
+import '../../design_system/components/media_image.dart';
 import '../../domain/models/community_post.dart';
 import '../../domain/models/message_content.dart';
+import '../../domain/models/user_center.dart';
+import '../../platform/images/image_picker_service.dart';
 import '../messaging/smiley_picker.dart';
 
+enum _TopicImageStatus { uploading, uploaded, failed }
+
+class _TopicImageAttachment {
+  const _TopicImageAttachment({
+    required this.id,
+    required this.status,
+    this.url,
+    this.source,
+    this.error,
+  });
+
+  final String id;
+  final _TopicImageStatus status;
+  final String? url;
+  final UploadableImage? source;
+  final String? error;
+}
+
 /// Material 3 mobile forum topic composer supporting creation, optimistic-lock
-/// editing, discussion/question type, inline picture smileys, tags, and polls.
+/// editing, discussion/question type, inline picture smileys, images, tags, and polls.
 class TopicComposerScreen extends StatefulWidget {
   const TopicComposerScreen({
     super.key,
@@ -16,7 +38,12 @@ class TopicComposerScreen extends StatefulWidget {
     this.onUpdate,
     this.initialBoardSlug,
     this.smileyCategories = const [],
+    this.imagePicker,
+    this.onUploadImage,
+    this.imageCache,
   });
+
+  static const int maxImages = 6;
 
   final List<ForumBoard> boards;
   final Future<CommunityPost> Function(CreateForumTopic draft)? onSubmit;
@@ -24,6 +51,9 @@ class TopicComposerScreen extends StatefulWidget {
   final Future<CommunityPost> Function(UpdateForumTopic patch)? onUpdate;
   final String? initialBoardSlug;
   final List<SmileyCategory> smileyCategories;
+  final ImagePickerService? imagePicker;
+  final Future<String> Function(UploadableImage image)? onUploadImage;
+  final MediaImageCache? imageCache;
 
   bool get isEditing => editingPost != null;
 
@@ -51,12 +81,30 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
   bool _confirmingDiscard = false;
   String? _error;
   late final List<String> _tags;
+  late final List<_TopicImageAttachment> _attachments;
+  int _attachmentSeq = 0;
   late final String _initialTitle;
   late final String _initialBody;
   late final String _initialSubject;
   late final String _initialBoardSlug;
   late final bool _initialIsQuestion;
   late final List<String> _initialTags;
+  late final List<String> _initialImages;
+
+  bool get _canAttachImages =>
+      widget.imagePicker != null && widget.onUploadImage != null;
+
+  bool get _hasUploadingImages =>
+      _attachments.any((item) => item.status == _TopicImageStatus.uploading);
+
+  bool get _hasFailedImages =>
+      _attachments.any((item) => item.status == _TopicImageStatus.failed);
+
+  List<String> get _uploadedImageUrls => [
+    for (final item in _attachments)
+      if (item.status == _TopicImageStatus.uploaded && item.url != null)
+        item.url!,
+  ];
 
   List<ForumBoard> get _postableBoards =>
       widget.boards.where((item) => item.canPost).toList(growable: false);
@@ -66,7 +114,10 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
         _body.text != _initialBody ||
         _subjectInput.text != _initialSubject ||
         _tagInput.text.trim().isNotEmpty ||
-        !listEquals(_tags, _initialTags)) {
+        !listEquals(_tags, _initialTags) ||
+        _hasUploadingImages ||
+        _hasFailedImages ||
+        !listEquals(_uploadedImageUrls, _initialImages)) {
       return true;
     }
     if (!widget.isEditing) {
@@ -127,6 +178,9 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
     _initialBody = editing?.editableText ?? '';
     _initialSubject = editing?.topicSubject ?? '';
     _initialTags = List.unmodifiable(editing?.tags ?? const <String>[]);
+    _initialImages = List.unmodifiable(
+      editing?.editableImages ?? const <String>[],
+    );
     _initialIsQuestion = editing?.isQuestion ?? false;
 
     _title = TextEditingController(text: _initialTitle)
@@ -136,6 +190,14 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
       ..addListener(_syncDirty);
     _tagInput.addListener(_syncDirty);
     _tags = [..._initialTags];
+    _attachments = [
+      for (var i = 0; i < _initialImages.length; i++)
+        _TopicImageAttachment(
+          id: 'existing-$i',
+          status: _TopicImageStatus.uploaded,
+          url: _initialImages[i],
+        ),
+    ];
     _isQuestion = _initialIsQuestion;
 
     final available = _postableBoards;
@@ -174,6 +236,95 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
 
   void _insertSmiley(Smiley smiley) {
     insertSmileyIntoController(_body, smiley);
+  }
+
+  Future<void> _pickAndUploadImage() async {
+    if (!_canAttachImages ||
+        _submitting ||
+        _attachments.length >= TopicComposerScreen.maxImages) {
+      return;
+    }
+    try {
+      final picked = await widget.imagePicker!.pickGalleryImage();
+      if (!mounted || picked == null) return;
+      if (_attachments.length >= TopicComposerScreen.maxImages) return;
+      final id = 'upload-${++_attachmentSeq}';
+      setState(() {
+        _error = null;
+        _attachments.add(
+          _TopicImageAttachment(
+            id: id,
+            status: _TopicImageStatus.uploading,
+            source: picked,
+          ),
+        );
+      });
+      _syncDirty();
+      await _uploadAttachment(id, picked);
+    } catch (exception) {
+      if (mounted) {
+        setState(() {
+          _error = formatUserError(exception, fallback: '无法读取所选图片，请重试');
+        });
+      }
+    }
+  }
+
+  Future<void> _uploadAttachment(String id, UploadableImage image) async {
+    try {
+      final url = await widget.onUploadImage!(image);
+      if (!mounted) return;
+      final index = _attachments.indexWhere((item) => item.id == id);
+      if (index < 0) return;
+      setState(() {
+        _attachments[index] = _TopicImageAttachment(
+          id: id,
+          status: _TopicImageStatus.uploaded,
+          url: url,
+          source: image,
+        );
+      });
+      _syncDirty();
+    } catch (exception) {
+      if (!mounted) return;
+      final index = _attachments.indexWhere((item) => item.id == id);
+      if (index < 0) return;
+      setState(() {
+        _attachments[index] = _TopicImageAttachment(
+          id: id,
+          status: _TopicImageStatus.failed,
+          source: image,
+          error: formatUserError(exception, fallback: '图片上传失败，请重试'),
+        );
+      });
+      _syncDirty();
+    }
+  }
+
+  void _retryAttachment(String id) {
+    if (_submitting || !_canAttachImages) return;
+    final index = _attachments.indexWhere((item) => item.id == id);
+    if (index < 0) return;
+    final source = _attachments[index].source;
+    if (source == null) return;
+    setState(() {
+      _error = null;
+      _attachments[index] = _TopicImageAttachment(
+        id: id,
+        status: _TopicImageStatus.uploading,
+        source: source,
+      );
+    });
+    _syncDirty();
+    _uploadAttachment(id, source);
+  }
+
+  void _removeAttachment(String id) {
+    if (_submitting) return;
+    setState(() {
+      _attachments.removeWhere((item) => item.id == id);
+    });
+    _syncDirty();
   }
 
   void _addTag(String raw) {
@@ -217,8 +368,17 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
 
   Future<void> _publish() async {
     if (_submitting) return;
+    if (_hasUploadingImages) {
+      setState(() => _error = '图片正在上传中，请稍候');
+      return;
+    }
+    if (_hasFailedImages) {
+      setState(() => _error = '存在上传失败的图片，请重试或移除后再提交');
+      return;
+    }
     final title = _title.text.trim();
     final body = _body.text.trim();
+    final uploadedImages = _uploadedImageUrls;
     if (!widget.isEditing && _boardSlug.isEmpty) {
       setState(() => _error = '请选择发布板块');
       return;
@@ -227,7 +387,7 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
       setState(() => _error = '标题长度需在 2 到 120 字之间');
       return;
     }
-    if (body.isEmpty) {
+    if (body.isEmpty && uploadedImages.isEmpty) {
       setState(() => _error = '请填写帖子正文内容');
       return;
     }
@@ -274,6 +434,7 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
             content: body,
             subject: subject,
             tags: _tags,
+            images: uploadedImages,
             version: widget.editingPost!.version,
           ),
         );
@@ -287,6 +448,7 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
             subject: subject.isEmpty ? null : subject,
             poll: pollDraft,
             tags: _tags,
+            images: uploadedImages,
           ),
         );
       }
@@ -330,7 +492,9 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
             Padding(
               padding: const EdgeInsets.only(right: 12),
               child: FilledButton(
-                onPressed: _submitting ? null : _publish,
+                onPressed: (_submitting || _hasUploadingImages)
+                    ? null
+                    : _publish,
                 child: _submitting
                     ? const SizedBox.square(
                         dimension: 16,
@@ -460,8 +624,39 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    Row(
+                    if (_attachments.isNotEmpty) ...[
+                      _buildImageGrid(theme, scheme),
+                      const SizedBox(height: 12),
+                    ],
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
+                        if (_canAttachImages)
+                          OutlinedButton.icon(
+                            key: const ValueKey('topic-add-image-button'),
+                            onPressed:
+                                _submitting ||
+                                    _attachments.length >=
+                                        TopicComposerScreen.maxImages
+                                ? null
+                                : _pickAndUploadImage,
+                            icon: _hasUploadingImages
+                                ? const SizedBox.square(
+                                    dimension: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(
+                                    Icons.add_photo_alternate_outlined,
+                                    size: 18,
+                                  ),
+                            label: Text(
+                              '图片 (${_attachments.length}/${TopicComposerScreen.maxImages})',
+                            ),
+                          ),
                         if (widget.smileyCategories.isNotEmpty)
                           OutlinedButton.icon(
                             onPressed: _submitting
@@ -484,27 +679,25 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
                             ),
                             label: Text(_showSmileys ? '返回键盘' : '插入表情'),
                           ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: TextField(
-                            controller: _tagInput,
-                            enabled: !_submitting && _tags.length < 5,
-                            textInputAction: TextInputAction.done,
-                            onSubmitted: _addTag,
-                            decoration: InputDecoration(
-                              isDense: true,
-                              hintText: '添加标签 (${_tags.length}/5)',
-                              suffixIcon: IconButton(
-                                tooltip: '添加标签',
-                                onPressed: _submitting
-                                    ? null
-                                    : () => _addTag(_tagInput.text),
-                                icon: const Icon(Icons.add_rounded, size: 18),
-                              ),
-                            ),
-                          ),
-                        ),
                       ],
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: _tagInput,
+                      enabled: !_submitting && _tags.length < 5,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: _addTag,
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: '添加标签 (${_tags.length}/5)',
+                        suffixIcon: IconButton(
+                          tooltip: '添加标签',
+                          onPressed: _submitting
+                              ? null
+                              : () => _addTag(_tagInput.text),
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                        ),
+                      ),
                     ),
                     if (_tags.isNotEmpty) ...[
                       const SizedBox(height: 10),
@@ -551,6 +744,132 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildImageGrid(ThemeData theme, ColorScheme scheme) {
+    final failedMessages = [
+      for (final item in _attachments)
+        if (item.status == _TopicImageStatus.failed && item.error != null)
+          item.error!,
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final item in _attachments)
+              SizedBox(
+                key: ValueKey('topic-image-tile-${item.id}'),
+                width: 88,
+                height: 88,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: _buildAttachmentPreview(item, scheme),
+                    ),
+                    if (item.status == _TopicImageStatus.uploading)
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: ColoredBox(
+                          color: Colors.black.withValues(alpha: 0.45),
+                          child: const Center(
+                            child: SizedBox.square(
+                              dimension: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (item.status == _TopicImageStatus.failed)
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: ColoredBox(
+                          color: scheme.errorContainer.withValues(alpha: 0.85),
+                          child: Center(
+                            child: IconButton(
+                              key: ValueKey('topic-image-retry-${item.id}'),
+                              tooltip: '重试上传',
+                              onPressed: _submitting
+                                  ? null
+                                  : () => _retryAttachment(item.id),
+                              icon: Icon(
+                                Icons.refresh_rounded,
+                                color: scheme.onErrorContainer,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    Positioned(
+                      top: 2,
+                      right: 2,
+                      child: Material(
+                        color: Colors.black.withValues(alpha: 0.6),
+                        shape: const CircleBorder(),
+                        child: InkWell(
+                          key: ValueKey('topic-image-remove-${item.id}'),
+                          customBorder: const CircleBorder(),
+                          onTap: _submitting
+                              ? null
+                              : () => _removeAttachment(item.id),
+                          child: const Padding(
+                            padding: EdgeInsets.all(4),
+                            child: Icon(
+                              Icons.close_rounded,
+                              size: 14,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+        if (failedMessages.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text(
+            failedMessages.first,
+            style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildAttachmentPreview(
+    _TopicImageAttachment item,
+    ColorScheme scheme,
+  ) {
+    final bytes = item.source?.bytes;
+    if (bytes != null && bytes.isNotEmpty) {
+      return Image.memory(
+        bytes,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => ColoredBox(
+          color: scheme.surfaceContainerHighest,
+          child: Icon(Icons.image_outlined, color: scheme.onSurfaceVariant),
+        ),
+      );
+    }
+    final url = item.url;
+    final cache = widget.imageCache;
+    if (url != null && url.isNotEmpty && cache != null) {
+      return MediaImage(source: url, cache: cache, decodeWidth: 320);
+    }
+    return ColoredBox(
+      color: scheme.surfaceContainerHighest,
+      child: Icon(Icons.image_outlined, color: scheme.onSurfaceVariant),
     );
   }
 

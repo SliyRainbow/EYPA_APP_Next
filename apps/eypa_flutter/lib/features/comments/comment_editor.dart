@@ -117,7 +117,23 @@ class _CommentEditorState extends State<CommentEditor> {
   }
 
   Future<void> _send() async {
-    if (!_identityValid || widget.model.busy || _text.text.trim().isEmpty) {
+    final uploaded = widget.model.uploadedAttachmentUrls(
+      editing: widget.editing,
+      replying: widget.replying,
+    );
+    final hasUploading = widget.model.hasUploadingAttachments(
+      editing: widget.editing,
+      replying: widget.replying,
+    );
+    final hasFailed = widget.model.hasFailedAttachments(
+      editing: widget.editing,
+      replying: widget.replying,
+    );
+    if (!_identityValid ||
+        widget.model.busy ||
+        hasUploading ||
+        hasFailed ||
+        (_text.text.trim().isEmpty && uploaded.isEmpty)) {
       return;
     }
     setState(() => _attempted = true);
@@ -174,6 +190,158 @@ class _CommentEditorState extends State<CommentEditor> {
     ),
   );
 
+  Widget _attachmentStrip(
+    ThemeData theme,
+    List<CommentImageAttachment> attachments,
+  ) {
+    final scheme = theme.colorScheme;
+    final failedError = attachments
+        .where(
+          (item) =>
+              item.status == CommentAttachmentStatus.failed &&
+              item.error != null,
+        )
+        .map((item) => item.error!)
+        .firstOrNull;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            height: 68,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: attachments.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
+              itemBuilder: (_, index) {
+                final item = attachments[index];
+                final bytes = item.source?.bytes;
+                return SizedBox(
+                  key: ValueKey('comment-image-tile-${item.id}'),
+                  width: 68,
+                  height: 68,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: bytes != null && bytes.isNotEmpty
+                            ? Image.memory(
+                                bytes,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, _, _) => ColoredBox(
+                                  color: scheme.surfaceContainerHighest,
+                                  child: Icon(
+                                    Icons.image_outlined,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              )
+                            : ColoredBox(
+                                color: scheme.surfaceContainerHighest,
+                                child: Icon(
+                                  Icons.image_outlined,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                      ),
+                      if (item.status == CommentAttachmentStatus.uploading)
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: ColoredBox(
+                            color: Colors.black.withValues(alpha: 0.45),
+                            child: const Center(
+                              child: SizedBox.square(
+                                dimension: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (item.status == CommentAttachmentStatus.failed)
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: ColoredBox(
+                            color: scheme.errorContainer.withValues(
+                              alpha: 0.85,
+                            ),
+                            child: Center(
+                              child: IconButton(
+                                key: ValueKey('comment-image-retry-${item.id}'),
+                                tooltip: '重试上传',
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(),
+                                onPressed: widget.model.busy
+                                    ? null
+                                    : () => widget.model.retryAttachment(
+                                        item.id,
+                                        identityGeneration:
+                                            widget.identityGeneration,
+                                        editing: widget.editing,
+                                        replying: widget.replying,
+                                      ),
+                                icon: Icon(
+                                  Icons.refresh_rounded,
+                                  size: 20,
+                                  color: scheme.onErrorContainer,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      Positioned(
+                        top: 2,
+                        right: 2,
+                        child: Material(
+                          color: Colors.black.withValues(alpha: 0.6),
+                          shape: const CircleBorder(),
+                          child: InkWell(
+                            key: ValueKey('comment-image-remove-${item.id}'),
+                            customBorder: const CircleBorder(),
+                            onTap: widget.model.busy
+                                ? null
+                                : () => widget.model.removeAttachment(
+                                    item.id,
+                                    editing: widget.editing,
+                                    replying: widget.replying,
+                                  ),
+                            child: const Padding(
+                              padding: EdgeInsets.all(3),
+                              child: Icon(
+                                Icons.close_rounded,
+                                size: 13,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+          if (failedError != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                failedError,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _toolbar(ThemeData theme) => Padding(
     padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
     child: ValueListenableBuilder<TextEditingValue>(
@@ -182,6 +350,32 @@ class _CommentEditorState extends State<CommentEditor> {
         final count = value.text.characters.length;
         final limit = CommentsViewModel.maxContentLength;
         final hasSmileys = widget.model.smileyCategories.isNotEmpty;
+        final canAttachImages =
+            widget.editing == null && widget.model.canUploadImages;
+        final attachments = widget.model.draftAttachments(
+          editing: widget.editing,
+          replying: widget.replying,
+        );
+        final hasUploading = widget.model.hasUploadingAttachments(
+          editing: widget.editing,
+          replying: widget.replying,
+        );
+        final hasFailed = widget.model.hasFailedAttachments(
+          editing: widget.editing,
+          replying: widget.replying,
+        );
+        final hasUploadedImages = widget.model
+            .uploadedAttachmentUrls(
+              editing: widget.editing,
+              replying: widget.replying,
+            )
+            .isNotEmpty;
+        final canSubmit =
+            !widget.model.busy &&
+            !hasUploading &&
+            !hasFailed &&
+            (value.text.trim().isNotEmpty || hasUploadedImages) &&
+            count <= limit;
         return Row(
           children: [
             if (hasSmileys) ...[
@@ -209,6 +403,32 @@ class _CommentEditorState extends State<CommentEditor> {
               ),
               const SizedBox(width: 8),
             ],
+            if (canAttachImages) ...[
+              IconButton(
+                key: const ValueKey('comment-add-image-button'),
+                tooltip: '添加图片',
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                padding: EdgeInsets.zero,
+                onPressed:
+                    widget.model.busy ||
+                        attachments.length >=
+                            CommentsViewModel.maxAttachmentCount
+                    ? null
+                    : () => widget.model.pickAndUploadAttachment(
+                        identityGeneration: widget.identityGeneration,
+                        editing: widget.editing,
+                        replying: widget.replying,
+                      ),
+                icon: hasUploading
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.image_outlined, size: 21),
+              ),
+              const SizedBox(width: 8),
+            ],
             Expanded(
               child: Text(
                 '$count/$limit',
@@ -223,12 +443,7 @@ class _CommentEditorState extends State<CommentEditor> {
             ),
             const SizedBox(width: 16),
             FilledButton(
-              onPressed:
-                  widget.model.busy ||
-                      value.text.trim().isEmpty ||
-                      count > limit
-                  ? null
-                  : _send,
+              onPressed: canSubmit ? _send : null,
               child: widget.model.busy
                   ? SizedBox.square(
                       dimension: 20,
@@ -248,10 +463,21 @@ class _CommentEditorState extends State<CommentEditor> {
 
   Widget _composer(ThemeData theme, double maximumHeight) {
     final error = _attempted ? widget.model.error : null;
+    final attachments = widget.model.draftAttachments(
+      editing: widget.editing,
+      replying: widget.replying,
+    );
+    final hasAttachmentError = attachments.any(
+      (item) =>
+          item.status == CommentAttachmentStatus.failed && item.error != null,
+    );
     final scale = MediaQuery.textScalerOf(context);
     final replyHeight = widget.replying == null
         ? 0.0
         : scale.scale(13) * 1.4 + 20;
+    final attachmentHeight = attachments.isEmpty
+        ? 0.0
+        : 76.0 + (hasAttachmentError ? scale.scale(12) * 1.4 + 4 : 0.0);
     final errorHeight = error == null ? 0.0 : scale.scale(14) * 1.5 * 2 + 8;
     final smileyHeight =
         _showSmileys && widget.model.smileyCategories.isNotEmpty ? 196.0 : 0.0;
@@ -259,6 +485,7 @@ class _CommentEditorState extends State<CommentEditor> {
         224 +
         math.max(0, scale.scale(16) - 16) * 4 +
         replyHeight +
+        attachmentHeight +
         errorHeight +
         smileyHeight;
     final height = math.min(
@@ -294,7 +521,10 @@ class _CommentEditorState extends State<CommentEditor> {
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
-                        widget.replying!.text,
+                        widget.replying!.text.trim().isEmpty &&
+                                widget.replying!.images.isNotEmpty
+                            ? '[图片]'
+                            : widget.replying!.text,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodySmall?.copyWith(
@@ -341,6 +571,8 @@ class _CommentEditorState extends State<CommentEditor> {
                     ),
                   ),
                 ),
+                if (attachments.isNotEmpty)
+                  _attachmentStrip(theme, attachments),
                 if (error != null)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),

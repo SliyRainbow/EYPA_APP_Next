@@ -50,7 +50,12 @@ class CommentFixture extends DemoCommentRepository {
   }
 
   @override
-  Future<Comment> submit(int postId, String content, {int parentId = 0}) {
+  Future<Comment> submit(
+    int postId,
+    String content, {
+    int parentId = 0,
+    List<String> images = const [],
+  }) {
     submissions.add((postId: postId, parentId: parentId, text: content));
     return _result(content);
   }

@@ -191,7 +191,9 @@ class CreateForumTopic {
     this.subject,
     this.poll,
     Iterable<String> tags = const [],
-  }) : tags = List.unmodifiable(tags);
+    Iterable<String> images = const [],
+  }) : tags = List.unmodifiable(tags),
+       images = List.unmodifiable(images);
 
   final String boardSlug;
   final String title;
@@ -200,6 +202,7 @@ class CreateForumTopic {
   final String? subject;
   final ForumPollDraft? poll;
   final List<String> tags;
+  final List<String> images;
 }
 
 class UpdateForumTopic {
@@ -208,13 +211,16 @@ class UpdateForumTopic {
     this.content,
     this.subject,
     Iterable<String>? tags,
+    Iterable<String>? images,
     this.version,
-  }) : tags = tags == null ? null : List.unmodifiable(tags);
+  }) : tags = tags == null ? null : List.unmodifiable(tags),
+       images = images == null ? null : List.unmodifiable(images);
 
   final String? title;
   final String? content;
   final String? subject;
   final List<String>? tags;
+  final List<String>? images;
   final int? version;
 }
 
@@ -230,6 +236,8 @@ class CommunityPost {
     this.lastActive = '',
     this._editableText = '',
     this._resolveEditableText,
+    this._editableImages = const [],
+    this._resolveEditableImages,
     this.boardSlug = '',
     this.topicSubject = '',
     this.type = 'DISCUSSION',
@@ -256,6 +264,8 @@ class CommunityPost {
   final int? authorLevel, acceptedReplyId, version;
   final String title, author, avatar, body, _editableText;
   final String Function()? _resolveEditableText;
+  final List<String> _editableImages;
+  final List<String> Function()? _resolveEditableImages;
   final String plate, boardSlug, topicSubject, type, date, lastActive, cover;
   final ForumPoll? poll;
   final bool canReply, isSticky, isFeatured, solved, isFavorited;
@@ -263,6 +273,8 @@ class CommunityPost {
   final List<String> tags;
 
   String get editableText => _resolveEditableText?.call() ?? _editableText;
+  List<String> get editableImages =>
+      _resolveEditableImages?.call() ?? _editableImages;
   bool get isQuestion => type.toUpperCase() == 'QUESTION';
 
   CommunityPost copyWith({
@@ -279,6 +291,8 @@ class CommunityPost {
     body: body,
     editableText: _editableText,
     resolveEditableText: _resolveEditableText,
+    editableImages: _editableImages,
+    resolveEditableImages: _resolveEditableImages,
     plate: plate,
     boardSlug: boardSlug,
     topicSubject: topicSubject,
