@@ -1,5 +1,6 @@
 import '../models/community_post.dart';
 import '../models/page_slice.dart';
+import '../models/user_center.dart';
 
 abstract interface class CommunityRepository {
   Future<List<ForumBoard>> boards();
@@ -20,6 +21,7 @@ abstract interface class CommunityRepository {
   Future<List<CommunityPost>> relatedTopics(int topicId);
   Future<CommunityScore> vote(int id, {required bool positive});
   Future<CommunityFavoriteState> setTopicFavorite(int id, bool active);
+  Future<String> uploadTopicImage(UploadableImage image);
   Future<CommunityPost> createTopic(CreateForumTopic draft);
   Future<CommunityPost> updateTopic(int id, UpdateForumTopic patch);
   Future<void> deleteTopic(int id);

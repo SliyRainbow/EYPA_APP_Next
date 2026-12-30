@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../design_system/components/content_report_dialog.dart';
+import '../../design_system/components/media_image.dart';
 import '../../design_system/components/paged_list.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/smiley_rich_text.dart';
@@ -185,6 +186,51 @@ class _CommentsPanelState extends State<CommentsPanel> {
       ),
     ),
   );
+
+  void _openImageViewer(List<String> sources, int initialIndex) {
+    if (sources.isEmpty) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => _CommentImageViewerScreen(
+          sources: sources,
+          images: widget.images,
+          initialIndex: initialIndex,
+        ),
+      ),
+    );
+  }
+
+  Widget _commentImages(List<String> sources) {
+    final single = sources.length == 1;
+    final tileSize = single ? 140.0 : 88.0;
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (var i = 0; i < sources.length; i++)
+            GestureDetector(
+              key: ValueKey('comment-inline-image-$i'),
+              onTap: () => _openImageViewer(sources, i),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: SizedBox(
+                  width: tileSize,
+                  height: tileSize,
+                  child: MediaImage(
+                    source: sources[i],
+                    cache: widget.images,
+                    decodeWidth: 480,
+                    semanticLabel: '评论图片 ${i + 1}',
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
   Widget _badge(String label, Color bg, Color fg) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1),
@@ -383,16 +429,18 @@ class _CommentsPanelState extends State<CommentsPanel> {
                       ),
                     ),
                   ),
-                SmileyRichText(
-                  text: comment.text,
-                  parts: comment.parts,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontSize: 14.5,
-                    height: 1.45,
-                    color: scheme.onSurface,
+                if (comment.text.isNotEmpty)
+                  SmileyRichText(
+                    text: comment.text,
+                    parts: comment.parts,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontSize: 14.5,
+                      height: 1.45,
+                      color: scheme.onSurface,
+                    ),
+                    selectable: true,
                   ),
-                  selectable: true,
-                ),
+                if (comment.images.isNotEmpty) _commentImages(comment.images),
                 const SizedBox(height: 6),
                 // 3) Ergonomic single-line footer: Date + Reply on left, Like on right
                 Row(
@@ -546,7 +594,13 @@ class _CommentsPanelState extends State<CommentsPanel> {
                                             color: scheme.onSurfaceVariant,
                                           ),
                                         ),
-                                        TextSpan(text: child.text),
+                                        TextSpan(
+                                          text:
+                                              child.text.trim().isEmpty &&
+                                                  child.images.isNotEmpty
+                                              ? '[图片]'
+                                              : child.text,
+                                        ),
                                       ],
                                     ),
                                   ),
@@ -747,4 +801,63 @@ class _CommentsPanelState extends State<CommentsPanel> {
       );
     },
   );
+}
+
+class _CommentImageViewerScreen extends StatefulWidget {
+  const _CommentImageViewerScreen({
+    required this.sources,
+    required this.images,
+    required this.initialIndex,
+  });
+
+  final List<String> sources;
+  final MediaImageCache images;
+  final int initialIndex;
+
+  @override
+  State<_CommentImageViewerScreen> createState() =>
+      _CommentImageViewerScreenState();
+}
+
+class _CommentImageViewerScreenState extends State<_CommentImageViewerScreen> {
+  late int _index = widget.initialIndex.clamp(0, widget.sources.length - 1);
+  late final PageController _controller = PageController(initialPage: _index);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: Text('${_index + 1} / ${widget.sources.length}'),
+      ),
+      body: PageView.builder(
+        controller: _controller,
+        itemCount: widget.sources.length,
+        onPageChanged: (value) => setState(() => _index = value),
+        itemBuilder: (_, index) => InteractiveViewer(
+          minScale: 0.8,
+          maxScale: 4,
+          child: Center(
+            child: MediaImage(
+              source: widget.sources[index],
+              cache: widget.images,
+              fit: BoxFit.contain,
+              decodeWidth: 1600,
+              priority: index == _index
+                  ? ImageLoadPriority.foreground
+                  : ImageLoadPriority.background,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

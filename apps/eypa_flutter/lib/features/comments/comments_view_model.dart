@@ -7,9 +7,29 @@ import '../../core/utils/error_formatter.dart';
 import '../../domain/models/comment.dart';
 import '../../domain/models/message_content.dart';
 import '../../domain/models/resource.dart';
+import '../../domain/models/user_center.dart';
 import '../../domain/models/user_profile.dart';
 import '../../domain/repositories/comment_repository.dart';
 import '../../domain/repositories/profile_repository.dart';
+import '../../platform/images/image_picker_service.dart';
+
+enum CommentAttachmentStatus { uploading, uploaded, failed }
+
+class CommentImageAttachment {
+  const CommentImageAttachment({
+    required this.id,
+    required this.status,
+    this.url,
+    this.source,
+    this.error,
+  });
+
+  final String id;
+  final CommentAttachmentStatus status;
+  final String? url;
+  final UploadableImage? source;
+  final String? error;
+}
 
 class CommentsViewModel extends SessionViewModel {
   CommentsViewModel(
@@ -17,6 +37,7 @@ class CommentsViewModel extends SessionViewModel {
     this.postId,
     Session session, {
     this.profiles,
+    this.imagePicker,
     this.forum = false,
     this.articleAuthorId = 0,
     this.canAcceptReplies = false,
@@ -31,6 +52,7 @@ class CommentsViewModel extends SessionViewModel {
 
   final CommentRepository repository;
   final ProfileRepository? profiles;
+  final ImagePickerService? imagePicker;
   final int postId;
   final bool forum;
   int articleAuthorId;
@@ -60,6 +82,7 @@ class CommentsViewModel extends SessionViewModel {
   bool get canPin => capabilities?.canPin ?? true;
   bool get canFilterByAuthor => capabilities?.canFilterByAuthor ?? true;
   bool get canReport => profiles != null;
+  bool get canUploadImages => imagePicker != null;
   List<SmileyCategory> get smileyCategories =>
       capabilities?.smileyCategories ?? const [];
 
@@ -67,9 +90,12 @@ class CommentsViewModel extends SessionViewModel {
   CommentSort sort = CommentSort.recent;
   bool authorOnly = false, busy = false, pendingSubmitted = false;
   static const maxContentLength = 4000;
+  static const maxAttachmentCount = 6;
 
   // Per-page, per-account drafts; never persisted or shared between targets.
   final _drafts = <(int?, int?), String>{};
+  final _draftAttachments = <(int?, int?), List<CommentImageAttachment>>{};
+  int _attachmentSeq = 0;
   final _childPages = <int, int>{};
   Set<int> loadingChildParents = const {};
   bool _editorOpen = false;
@@ -85,6 +111,176 @@ class CommentsViewModel extends SessionViewModel {
 
   String draft({Comment? editing, Comment? replying}) =>
       _drafts[(editing?.id, replying?.id)] ?? editing?.rawText ?? '';
+
+  List<CommentImageAttachment> draftAttachments({
+    Comment? editing,
+    Comment? replying,
+  }) => List.unmodifiable(
+    _draftAttachments[(editing?.id, replying?.id)] ?? const [],
+  );
+
+  bool hasUploadingAttachments({Comment? editing, Comment? replying}) =>
+      (_draftAttachments[(editing?.id, replying?.id)] ?? const []).any(
+        (item) => item.status == CommentAttachmentStatus.uploading,
+      );
+
+  bool hasFailedAttachments({Comment? editing, Comment? replying}) =>
+      (_draftAttachments[(editing?.id, replying?.id)] ?? const []).any(
+        (item) => item.status == CommentAttachmentStatus.failed,
+      );
+
+  List<String> uploadedAttachmentUrls({
+    Comment? editing,
+    Comment? replying,
+  }) => [
+    for (final item
+        in _draftAttachments[(editing?.id, replying?.id)] ??
+            const <CommentImageAttachment>[])
+      if (item.status == CommentAttachmentStatus.uploaded && item.url != null)
+        item.url!,
+  ];
+
+  Future<void> pickAndUploadAttachment({
+    required int identityGeneration,
+    Comment? editing,
+    Comment? replying,
+  }) async {
+    final picker = imagePicker;
+    if (disposed ||
+        busy ||
+        picker == null ||
+        editing != null ||
+        !isLoggedIn ||
+        session.generation != identityGeneration) {
+      return;
+    }
+    final key = (editing?.id, replying?.id);
+    final current = _draftAttachments[key] ?? const [];
+    if (current.length >= maxAttachmentCount) {
+      error = '单条评论最多上传 $maxAttachmentCount 张图片';
+      notifyListeners();
+      return;
+    }
+    try {
+      final picked = await picker.pickGalleryImage();
+      if (disposed ||
+          !isLoggedIn ||
+          session.generation != identityGeneration ||
+          picked == null) {
+        return;
+      }
+      final list = _draftAttachments.putIfAbsent(
+        key,
+        () => <CommentImageAttachment>[],
+      );
+      if (list.length >= maxAttachmentCount) return;
+      final id = 'comment-img-${++_attachmentSeq}';
+      error = null;
+      list.add(
+        CommentImageAttachment(
+          id: id,
+          status: CommentAttachmentStatus.uploading,
+          source: picked,
+        ),
+      );
+      notifyListeners();
+      await _uploadAttachment(
+        key,
+        id,
+        picked,
+        identityGeneration: identityGeneration,
+      );
+    } catch (exception) {
+      if (!disposed && session.generation == identityGeneration) {
+        error = formatUserError(exception, fallback: '无法读取所选图片，请重试');
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> retryAttachment(
+    String id, {
+    required int identityGeneration,
+    Comment? editing,
+    Comment? replying,
+  }) async {
+    if (disposed ||
+        busy ||
+        !isLoggedIn ||
+        session.generation != identityGeneration) {
+      return;
+    }
+    final key = (editing?.id, replying?.id);
+    final list = _draftAttachments[key];
+    if (list == null) return;
+    final index = list.indexWhere((item) => item.id == id);
+    if (index < 0) return;
+    final source = list[index].source;
+    if (source == null) return;
+    error = null;
+    list[index] = CommentImageAttachment(
+      id: id,
+      status: CommentAttachmentStatus.uploading,
+      source: source,
+    );
+    notifyListeners();
+    await _uploadAttachment(
+      key,
+      id,
+      source,
+      identityGeneration: identityGeneration,
+    );
+  }
+
+  void removeAttachment(String id, {Comment? editing, Comment? replying}) {
+    if (disposed || busy) return;
+    final key = (editing?.id, replying?.id);
+    final list = _draftAttachments[key];
+    if (list == null) return;
+    list.removeWhere((item) => item.id == id);
+    if (list.isEmpty) _draftAttachments.remove(key);
+    notifyListeners();
+  }
+
+  Future<void> _uploadAttachment(
+    (int?, int?) key,
+    String id,
+    UploadableImage image, {
+    required int identityGeneration,
+  }) async {
+    try {
+      final url = await repository.uploadCommentImage(image);
+      if (disposed || !isLoggedIn || session.generation != identityGeneration) {
+        return;
+      }
+      final list = _draftAttachments[key];
+      if (list == null) return;
+      final index = list.indexWhere((item) => item.id == id);
+      if (index < 0) return;
+      list[index] = CommentImageAttachment(
+        id: id,
+        status: CommentAttachmentStatus.uploaded,
+        url: url,
+        source: image,
+      );
+      notifyListeners();
+    } catch (exception) {
+      if (disposed || !isLoggedIn || session.generation != identityGeneration) {
+        return;
+      }
+      final list = _draftAttachments[key];
+      if (list == null) return;
+      final index = list.indexWhere((item) => item.id == id);
+      if (index < 0) return;
+      list[index] = CommentImageAttachment(
+        id: id,
+        status: CommentAttachmentStatus.failed,
+        source: image,
+        error: formatUserError(exception, fallback: '图片上传失败，请重试'),
+      );
+      notifyListeners();
+    }
+  }
 
   void rememberDraft(
     String text, {
@@ -161,7 +357,22 @@ class CommentsViewModel extends SessionViewModel {
   Future<bool> save(String text, {Comment? editing, Comment? replying}) async {
     if (busy || disposed) return false;
     if (editing != null && !canEdit) return false;
-    if (text.trim().isEmpty) {
+    if (editing == null &&
+        hasUploadingAttachments(editing: editing, replying: replying)) {
+      error = '图片正在上传中，请稍候';
+      notifyListeners();
+      return false;
+    }
+    if (editing == null &&
+        hasFailedAttachments(editing: editing, replying: replying)) {
+      error = '存在上传失败的图片，请重试或移除后再发送';
+      notifyListeners();
+      return false;
+    }
+    final attachedImages = editing == null
+        ? uploadedAttachmentUrls(editing: editing, replying: replying)
+        : const <String>[];
+    if (text.trim().isEmpty && attachedImages.isEmpty) {
       error = '请填写评论内容';
       notifyListeners();
       return false;
@@ -180,11 +391,14 @@ class CommentsViewModel extends SessionViewModel {
           postId,
           text,
           parentId: replying?.id ?? 0,
+          images: attachedImages,
         );
       }
       if (isCurrent()) {
         pendingSubmitted = created?.pending == true;
-        _drafts.remove((editing?.id, replying?.id));
+        final key = (editing?.id, replying?.id);
+        _drafts.remove(key);
+        _draftAttachments.remove(key);
         _childPages.clear();
         await comments.refresh();
       }
@@ -298,6 +512,7 @@ class CommentsViewModel extends SessionViewModel {
     editedAt: value.editedAt,
     remainingReplies: remainingReplies ?? value.remainingReplies,
     parts: value.parts,
+    images: value.images,
     children: children ?? value.children,
   );
 
@@ -333,6 +548,7 @@ class CommentsViewModel extends SessionViewModel {
   @override
   void onIdentityChanged() {
     _drafts.clear();
+    _draftAttachments.clear();
     _childPages.clear();
     loadingChildParents = const {};
     pendingSubmitted = false;
@@ -345,6 +561,7 @@ class CommentsViewModel extends SessionViewModel {
   @override
   void dispose() {
     _drafts.clear();
+    _draftAttachments.clear();
     _childPages.clear();
     comments.dispose();
     super.dispose();

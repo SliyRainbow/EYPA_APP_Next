@@ -5,17 +5,23 @@ import '../../domain/models/comment.dart';
 import '../../domain/models/message_content.dart';
 import '../../domain/models/page_slice.dart';
 import '../../domain/models/resource.dart';
+import '../../domain/models/user_center.dart';
 import '../../domain/repositories/comment_repository.dart';
 import 'next_client.dart';
 import 'next_cursor_pager.dart';
+import 'next_html_images.dart';
+import 'next_media_uploader.dart';
 import 'next_response.dart';
 import 'next_smilies.dart';
 import 'next_smiley_catalog.dart';
 
 class NextCommentRepository implements CommentRepository, CommentCapabilities {
-  NextCommentRepository(this.client, {this.forum = false});
+  NextCommentRepository(this.client, {this.forum = false})
+    : _uploader = NextMediaUploader(client);
   final NextClient client;
+  final NextMediaUploader _uploader;
   final bool forum;
+  static const int maxCommentImages = 6;
   final _cursor = NextCursorPager<Comment>();
   final _childCursor = NextCursorPager<Comment>();
   final _initialChildCursors = <String, String>{};
@@ -46,17 +52,19 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
     _childCursor.clear();
   }
 
-  /// Extracts readable plain text while preserving catalogued `/smilies/{cat}/{file}`
-  /// image tags as `[g=分类/文件]` shortcodes so inline smileys render identically to web.
-  String _extractCommentText(dynamic rawHtml) {
+  /// Extracts readable plain text and safe non-smiley `<img>` URLs while
+  /// preserving catalogued `/smilies/{cat}/{file}` image tags as `[g=分类/文件]`
+  /// shortcodes so inline smileys render identically to web.
+  ({String text, List<String> images}) _extractCommentContent(dynamic rawHtml) {
     final source = '${rawHtml ?? ''}';
-    if (source.isEmpty) return '';
+    if (source.isEmpty) return (text: '', images: const []);
     final fragment = html.parseFragment(source);
     nextReplaceHtmlSmileyImages(fragment);
+    final images = extractNextHtmlImageUrls(fragment);
     for (final br in fragment.querySelectorAll('br')) {
       br.replaceWith(html.parseFragment('\n'));
     }
-    return (fragment.text ?? '').trim();
+    return (text: (fragment.text ?? '').trim(), images: images);
   }
 
   Comment _decode(JsonMap value, int postId, {int parent = 0}) {
@@ -70,7 +78,10 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
                   (value['contentHtml'] as String).trim().isNotEmpty)
               ? value['contentHtml']
               : value['content']);
-    final content = masked ? '此内容不可查看' : _extractCommentText(rawHtmlOrText);
+    final extracted = masked
+        ? (text: '此内容不可查看', images: const <String>[])
+        : _extractCommentContent(rawHtmlOrText);
+    final content = extracted.text;
     final parts = masked ? const <MessagePart>[] : nextMessageParts(content);
     final rawFloor = value['floorNo'];
     final floorNo = rawFloor == null ? null : int.tryParse('$rawFloor');
@@ -111,6 +122,7 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
       likes: number(forum ? value['likeCount'] : value['likes']),
       isLiked: value['liked'] == true,
       parts: parts,
+      images: extracted.images,
       children: decodedChildren,
     );
     _comments[id] = (postId, comment);
@@ -189,12 +201,47 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
   }
 
   @override
-  Future<Comment> submit(int postId, String content, {int parentId = 0}) async {
+  Future<String> uploadCommentImage(UploadableImage image) async {
+    final url = await _uploader.uploadPublicImage(image);
+    if (!isSafeNextImageUrl(url)) {
+      throw const ApiException('服务器返回了无效的图片地址');
+    }
+    return url;
+  }
+
+  @override
+  Future<Comment> submit(
+    int postId,
+    String content, {
+    int parentId = 0,
+    List<String> images = const [],
+  }) async {
     _checkGeneration();
     final owner = client.session.generation;
-    final safeText = const HtmlEscape(
-      HtmlEscapeMode.element,
-    ).convert(content).replaceAll('\n', '<br>');
+    if (images.length > maxCommentImages) {
+      throw const ApiException('单条评论最多上传 6 张图片');
+    }
+    final validImages = <String>[];
+    for (final raw in images) {
+      final url = raw.trim();
+      if (url.isEmpty) continue;
+      if (!isSafeNextImageUrl(url)) {
+        throw const ApiException('包含无效的图片地址');
+      }
+      validImages.add(url);
+    }
+    final trimmed = content.trim();
+    if (trimmed.isEmpty && validImages.isEmpty) {
+      throw const ApiException('请填写评论内容');
+    }
+    final htmlBuffer = StringBuffer();
+    if (trimmed.isNotEmpty) {
+      final safeText = const HtmlEscape(
+        HtmlEscapeMode.element,
+      ).convert(content).replaceAll('\n', '<br>');
+      htmlBuffer.write('<p>$safeText</p>');
+    }
+    htmlBuffer.write(serializeNextHtmlImageTags(validImages));
     final target = parentId > 0 ? _comments[parentId]?.$2 : null;
     final rootParentId = target != null && target.parentId > 0
         ? target.parentId
@@ -208,7 +255,7 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
       _base(postId),
       requireLogin: true,
       body: {
-        'content': '<p>$safeText</p>',
+        'content': htmlBuffer.toString(),
         if (rootParentId > 0)
           (forum ? 'parentReplyId' : 'parentId'): '$rootParentId',
         if (rootParentId > 0 && replyToUserId != null)
@@ -227,14 +274,19 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
   Future<Comment> edit(int commentId, String content) async {
     final owner = client.session.generation;
     final entry = _entry(commentId);
-    final safeText = const HtmlEscape(
-      HtmlEscapeMode.element,
-    ).convert(content).replaceAll('\n', '<br>');
+    final htmlBuffer = StringBuffer();
+    if (content.trim().isNotEmpty) {
+      final safeText = const HtmlEscape(
+        HtmlEscapeMode.element,
+      ).convert(content).replaceAll('\n', '<br>');
+      htmlBuffer.write('<p>$safeText</p>');
+    }
+    htmlBuffer.write(serializeNextHtmlImageTags(entry.$2.images));
     final data = await client.request(
       'PATCH',
       '${_base(entry.$1)}/$commentId',
       requireLogin: true,
-      body: {'content': '<p>$safeText</p>'},
+      body: {'content': htmlBuffer.toString()},
     );
     if (owner != client.session.generation) {
       throw const ApiException('登录状态已改变');
@@ -296,6 +348,7 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
               likes: prev.likes,
               isLiked: prev.isLiked,
               parts: prev.parts,
+              images: prev.images,
               children: prev.children,
               remainingReplies: prev.remainingReplies,
             ),
@@ -373,6 +426,7 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
         likes: state.count,
         isLiked: state.isLiked,
         parts: comment.parts,
+        images: comment.images,
         children: comment.children,
         remainingReplies: comment.remainingReplies,
       ),

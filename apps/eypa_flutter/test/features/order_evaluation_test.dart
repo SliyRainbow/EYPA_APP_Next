@@ -95,6 +95,9 @@ class _TestReviewImagePicker implements ImagePickerService {
     fileName: 'review.png',
     mimeType: 'image/png',
   );
+
+  @override
+  Future<UploadableImage?> pickGalleryImage() => pickEvidenceImage();
 }
 
 class _SeededEvaluationCommerce extends DemoCommerceRepository {

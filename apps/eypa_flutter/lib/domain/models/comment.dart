@@ -25,8 +25,10 @@ class Comment {
     this.editedAt = '',
     this.remainingReplies = 0,
     Iterable<MessagePart> parts = const [],
+    Iterable<String> images = const [],
     Iterable<Comment> children = const [],
   }) : parts = List.unmodifiable(parts),
+       images = List.unmodifiable(images),
        children = List.unmodifiable(children);
 
   final int id, authorId, parentId, likes, remainingReplies;
@@ -34,5 +36,6 @@ class Comment {
   final String author, avatar, text, date, rawText, replyTo, editedAt;
   final bool isLiked, isSticky, isHighlighted, isAccepted, pending, authorGuest;
   final List<MessagePart> parts;
+  final List<String> images;
   final List<Comment> children;
 }

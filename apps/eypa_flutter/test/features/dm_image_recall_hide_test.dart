@@ -44,6 +44,12 @@ class _FakeImagePicker implements ImagePickerService {
   }
 
   @override
+  Future<UploadableImage?> pickGalleryImage() async {
+    pickCount++;
+    return image;
+  }
+
+  @override
   Future<UploadableImage?> pickProfileImage(ProfileImageSlot slot) async =>
       image;
 }

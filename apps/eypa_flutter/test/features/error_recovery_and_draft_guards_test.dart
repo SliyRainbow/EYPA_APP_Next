@@ -235,6 +235,9 @@ class _OnePixelPicker implements ImagePickerService {
   @override
   Future<UploadableImage?> pickProfileImage(ProfileImageSlot slot) async =>
       null;
+
+  @override
+  Future<UploadableImage?> pickGalleryImage() => pickEvidenceImage();
 }
 
 void main() {

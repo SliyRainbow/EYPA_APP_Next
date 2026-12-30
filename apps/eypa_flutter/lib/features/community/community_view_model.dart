@@ -5,23 +5,28 @@ import '../../core/utils/error_formatter.dart';
 import '../../domain/models/community_post.dart';
 import '../../domain/models/message_content.dart';
 import '../../domain/models/page_slice.dart';
+import '../../domain/models/user_center.dart';
 import '../../domain/repositories/community_repository.dart';
+import '../../platform/images/image_picker_service.dart';
 
 class CommunityViewModel extends PagedListViewModel<CommunityPost> {
   CommunityViewModel(
     CommunityRepository repository, {
     Session? session,
     List<SmileyCategory> smileyCategories = const [],
+    ImagePickerService? imagePicker,
   }) : this._(
          _CommunityQuery(repository),
          session: session,
          smileyCategories: smileyCategories,
+         imagePicker: imagePicker,
        );
 
   CommunityViewModel._(
     this._query, {
     this.session,
     this.smileyCategories = const [],
+    this.imagePicker,
   }) : super(_query.fetch, (post) => post.id) {
     _owner = session?.generation;
     session?.addListener(_identityChanged);
@@ -44,8 +49,12 @@ class CommunityViewModel extends PagedListViewModel<CommunityPost> {
   final _CommunityQuery _query;
   final Session? session;
   final List<SmileyCategory> smileyCategories;
+  final ImagePickerService? imagePicker;
 
   CommunityRepository get repository => _query.repository;
+
+  Future<String> uploadTopicImage(UploadableImage image) =>
+      _query.repository.uploadTopicImage(image);
   List<ForumBoard> boards = const [];
   List<ForumHighlight> highlights = const [];
   List<ForumSubject> subjects = const [];

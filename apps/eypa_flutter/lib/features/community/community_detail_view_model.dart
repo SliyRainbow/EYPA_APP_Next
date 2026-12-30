@@ -4,9 +4,11 @@ import '../../core/auth/session_view_model.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../domain/models/community_post.dart';
 import '../../domain/models/message_content.dart';
+import '../../domain/models/user_center.dart';
 import '../../domain/models/user_profile.dart';
 import '../../domain/repositories/community_repository.dart';
 import '../../domain/repositories/profile_repository.dart';
+import '../../platform/images/image_picker_service.dart';
 
 class CommunityDetailViewModel extends SessionViewModel {
   CommunityDetailViewModel(
@@ -15,11 +17,13 @@ class CommunityDetailViewModel extends SessionViewModel {
     Session session, {
     this.profiles,
     this.smileyCategories = const [],
+    this.imagePicker,
   }) : super(session);
 
   final CommunityRepository repository;
   final ProfileRepository? profiles;
   final List<SmileyCategory> smileyCategories;
+  final ImagePickerService? imagePicker;
   final CommunityPost summary;
   CommunityPost? post;
   CommunityScore? score;
@@ -153,6 +157,9 @@ class CommunityDetailViewModel extends SessionViewModel {
       }
     }
   }
+
+  Future<String> uploadTopicImage(UploadableImage image) =>
+      repository.uploadTopicImage(image);
 
   Future<CommunityPost> updateTopic(UpdateForumTopic patch) async {
     final token = revision;

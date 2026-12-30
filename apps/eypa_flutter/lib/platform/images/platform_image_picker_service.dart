@@ -18,7 +18,11 @@ class PlatformImagePickerService implements ImagePickerService {
   @override
   Future<UploadableImage?> pickEvidenceImage() => _pickSlot('evidence');
 
-  Future<UploadableImage?> _pickSlot(String slot) async {
+  @override
+  Future<UploadableImage?> pickGalleryImage() =>
+      _pickSlot('evidence', fileName: 'gallery.jpg');
+
+  Future<UploadableImage?> _pickSlot(String slot, {String? fileName}) async {
     try {
       final bytes = await _channel.invokeMethod<Uint8List>('pickImage', {
         'slot': slot,
@@ -26,7 +30,7 @@ class PlatformImagePickerService implements ImagePickerService {
       if (bytes == null || bytes.isEmpty) return null;
       return UploadableImage(
         bytes: bytes,
-        fileName: '$slot.jpg',
+        fileName: fileName ?? '$slot.jpg',
         mimeType: 'image/jpeg',
       );
     } on MissingPluginException {

@@ -101,6 +101,7 @@ class _AppShellState extends State<AppShell> {
           services.community,
           session: services.session,
           smileyCategories: List.from(smileyCaps),
+          imagePicker: services.imagePicker,
         );
         return CommunityScreen(
           model: community,

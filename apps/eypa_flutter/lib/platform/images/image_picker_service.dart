@@ -12,6 +12,11 @@ abstract interface class ImagePickerService {
   /// item defects remain intact, downscaling only overly large edges, and
   /// returns JPEG bytes (`null` when the user cancels selection).
   Future<UploadableImage?> pickEvidenceImage();
+
+  /// Opens the platform photo picker without cropping for community posts and
+  /// comments, downscaling only overly large edges, and returns image bytes
+  /// (`null` when the user cancels selection).
+  Future<UploadableImage?> pickGalleryImage();
 }
 
 class UnsupportedImagePickerService implements ImagePickerService {
@@ -23,4 +28,7 @@ class UnsupportedImagePickerService implements ImagePickerService {
 
   @override
   Future<UploadableImage?> pickEvidenceImage() async => null;
+
+  @override
+  Future<UploadableImage?> pickGalleryImage() async => null;
 }

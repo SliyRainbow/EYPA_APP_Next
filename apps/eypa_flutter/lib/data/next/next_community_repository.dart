@@ -3,10 +3,13 @@ import 'package:html/parser.dart' as html;
 import '../../core/network/api_client.dart';
 import '../../domain/models/community_post.dart';
 import '../../domain/models/page_slice.dart';
+import '../../domain/models/user_center.dart';
 import '../../domain/repositories/community_repository.dart';
 import 'next_client.dart';
 import 'next_enum_codec.dart';
 import 'next_cursor_pager.dart';
+import 'next_html_images.dart';
+import 'next_media_uploader.dart';
 import 'next_response.dart';
 import 'next_smilies.dart';
 
@@ -14,11 +17,15 @@ class NextCommunityRepository implements CommunityRepository {
   NextCommunityRepository(
     this.client, {
     String Function(String rawHtml)? editablePlainText,
-  }) : _parseEditableText = editablePlainText ?? parseEditablePlainText;
+  }) : _parseEditableText = editablePlainText ?? parseEditablePlainText,
+       _uploader = NextMediaUploader(client);
 
   final NextClient client;
+  final NextMediaUploader _uploader;
   final String Function(String rawHtml) _parseEditableText;
   final _cursor = NextCursorPager<CommunityPost>();
+
+  static const int maxTopicImages = 6;
 
   static final _brTagPattern = RegExp(r'<br\s*/?>', caseSensitive: false);
   static final _paragraphBreakPattern = RegExp(
@@ -28,6 +35,15 @@ class NextCommunityRepository implements CommunityRepository {
 
   static String parseEditablePlainText(String rawHtml) =>
       _editablePlainText(rawHtml);
+
+  static List<String> parseEditableImages(String rawHtml) {
+    if (rawHtml.trim().isEmpty || !rawHtml.toLowerCase().contains('<img')) {
+      return const [];
+    }
+    final fragment = html.parseFragment(rawHtml);
+    nextReplaceHtmlSmileyImages(fragment);
+    return extractNextHtmlImageUrls(fragment);
+  }
 
   static String _editablePlainText(String rawHtml) {
     if (rawHtml.trim().isEmpty) return '';
@@ -39,13 +55,39 @@ class NextCommunityRepository implements CommunityRepository {
     return (fragment.text ?? '').trim();
   }
 
-  static String _paragraphsToHtml(String rawBody) => rawBody
-      .split(RegExp(r'\n{2,}'))
-      .map(
-        (block) =>
-            '<p>${const HtmlEscape(HtmlEscapeMode.element).convert(block).replaceAll('\n', '<br>')}</p>',
-      )
-      .join();
+  static List<String> _validateTopicImages(List<String> images) {
+    if (images.length > maxTopicImages) {
+      throw const ApiException('最多上传 6 张图片');
+    }
+    final valid = <String>[];
+    for (final raw in images) {
+      final url = raw.trim();
+      if (url.isEmpty) continue;
+      if (!isSafeNextImageUrl(url)) {
+        throw const ApiException('包含无效的图片地址');
+      }
+      valid.add(url);
+    }
+    return valid;
+  }
+
+  static String _paragraphsToHtml(
+    String rawBody, {
+    List<String> images = const [],
+  }) {
+    final trimmed = rawBody.trim();
+    final textHtml = trimmed.isEmpty
+        ? ''
+        : trimmed
+              .split(RegExp(r'\n{2,}'))
+              .map(
+                (block) =>
+                    '<p>${const HtmlEscape(HtmlEscapeMode.element).convert(block).replaceAll('\n', '<br>')}</p>',
+              )
+              .join();
+    final imageHtml = serializeNextHtmlImageTags(images);
+    return '$textHtml$imageHtml';
+  }
 
   ForumPoll? _decodePoll(dynamic raw) {
     if (raw is! Map) return null;
@@ -119,6 +161,10 @@ class NextCommunityRepository implements CommunityRepository {
     final resolveEditableText = rawHtml.trim().isEmpty
         ? null
         : () => cachedEditableText ??= _parseEditableText(rawHtml);
+    List<String>? cachedEditableImages;
+    final resolveEditableImages = rawHtml.trim().isEmpty
+        ? null
+        : () => cachedEditableImages ??= parseEditableImages(rawHtml);
     return CommunityPost(
       id: identifier(value['id']),
       title: plainText(value['title']),
@@ -131,6 +177,7 @@ class NextCommunityRepository implements CommunityRepository {
       body: nextExpandHtmlSmilies(rawHtml),
       editableText: '',
       resolveEditableText: resolveEditableText,
+      resolveEditableImages: resolveEditableImages,
       plate: plainText(value['boardName']),
       boardSlug: '${value['boardSlug'] ?? ''}',
       topicSubject: topicSubject,
@@ -370,16 +417,26 @@ class NextCommunityRepository implements CommunityRepository {
   }
 
   @override
+  Future<String> uploadTopicImage(UploadableImage image) async {
+    final url = await _uploader.uploadPublicImage(image);
+    if (!isSafeNextImageUrl(url)) {
+      throw const ApiException('服务器返回了无效的图片地址');
+    }
+    return url;
+  }
+
+  @override
   Future<CommunityPost> createTopic(CreateForumTopic draft) async {
     final title = draft.title.trim();
     if (title.length < 2 || title.length > 120) {
       throw const ApiException('帖子标题需在 2 到 120 个字符之间');
     }
     final rawBody = draft.content.trim();
-    if (rawBody.isEmpty) {
+    final validImages = _validateTopicImages(draft.images);
+    if (rawBody.isEmpty && validImages.isEmpty) {
       throw const ApiException('请填写帖子正文内容');
     }
-    final paragraphs = _paragraphsToHtml(rawBody);
+    final paragraphs = _paragraphsToHtml(rawBody, images: validImages);
     final cleanTags = draft.tags
         .map((tag) => tag.trim())
         .where((tag) => tag.isNotEmpty && tag.length <= 24)
@@ -431,7 +488,13 @@ class NextCommunityRepository implements CommunityRepository {
       throw const ApiException('帖子标题需在 2 到 120 个字符之间');
     }
     final content = patch.content?.trim();
-    if (content != null && content.isEmpty) {
+    final validImages = patch.images == null
+        ? null
+        : _validateTopicImages(patch.images!);
+    final hasContentUpdate = content != null || validImages != null;
+    if (hasContentUpdate &&
+        (content == null || content.isEmpty) &&
+        (validImages == null || validImages.isEmpty)) {
       throw const ApiException('请填写帖子正文内容');
     }
     final cleanTags = patch.tags
@@ -448,7 +511,11 @@ class NextCommunityRepository implements CommunityRepository {
         requireLogin: true,
         body: {
           'title': ?title,
-          if (content != null) 'content': _paragraphsToHtml(content),
+          if (hasContentUpdate)
+            'content': _paragraphsToHtml(
+              content ?? '',
+              images: validImages ?? const [],
+            ),
           'topic': ?subject,
           'tags': ?cleanTags,
           'version': ?patch.version,

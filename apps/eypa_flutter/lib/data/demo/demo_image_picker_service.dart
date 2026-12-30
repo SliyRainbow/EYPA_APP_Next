@@ -90,4 +90,11 @@ class DemoImagePickerService implements ImagePickerService {
     fileName: 'demo-evidence.png',
     mimeType: 'image/png',
   );
+
+  @override
+  Future<UploadableImage?> pickGalleryImage() async => UploadableImage(
+    bytes: _samplePng,
+    fileName: 'demo-gallery.png',
+    mimeType: 'image/png',
+  );
 }

@@ -97,6 +97,9 @@ class _TestEvidencePicker implements ImagePickerService {
     fileName: 'evidence.png',
     mimeType: 'image/png',
   );
+
+  @override
+  Future<UploadableImage?> pickGalleryImage() => pickEvidenceImage();
 }
 
 Future<void> _scrollAndReveal(WidgetTester tester, Finder finder) async {
