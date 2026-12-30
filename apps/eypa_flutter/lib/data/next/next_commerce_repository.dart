@@ -728,20 +728,30 @@ class NextCommerceRepository implements CommerceRepository {
   }
 
   @override
-  Future<PageSlice<ShopOrder>> orders(int page, {OrderStatus? status}) async =>
-      numberedPage(
-        await client.request(
-          'GET',
-          '/api/v1/commerce/orders',
-          requireLogin: true,
-          query: {
-            'page': '$page',
-            'size': '20',
-            if (status != null) 'status': status.wireValue,
-          },
-        ),
-        _decodeOrder,
-      );
+  Future<PageSlice<ShopOrder>> orders(
+    int page, {
+    OrderStatus? status,
+    String? keyword,
+  }) async {
+    final trimmed = keyword?.trim() ?? '';
+    final normalizedKeyword = trimmed.isEmpty
+        ? null
+        : (trimmed.length > 80 ? trimmed.substring(0, 80) : trimmed);
+    return numberedPage(
+      await client.request(
+        'GET',
+        '/api/v1/commerce/orders',
+        requireLogin: true,
+        query: {
+          'page': '$page',
+          'size': '20',
+          'status': ?status?.wireValue,
+          'keyword': ?normalizedKeyword,
+        },
+      ),
+      _decodeOrder,
+    );
+  }
 
   @override
   Future<ShopOrder> orderDetail(int orderId) async {

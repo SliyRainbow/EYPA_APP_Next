@@ -45,7 +45,11 @@ abstract interface class CommerceRepository {
     int? addressId,
     required List<OrderQuote> quotes,
   });
-  Future<PageSlice<ShopOrder>> orders(int page, {OrderStatus? status});
+  Future<PageSlice<ShopOrder>> orders(
+    int page, {
+    OrderStatus? status,
+    String? keyword,
+  });
   Future<ShopOrder> orderDetail(int orderId);
   Future<ShopOrder> payOrderWithWallet(int orderId, {required bool usePoints});
   Future<List<OnlinePaymentChannel>> paymentChannels();
