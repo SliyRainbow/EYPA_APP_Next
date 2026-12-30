@@ -45,8 +45,11 @@ class _MultiMerchantCheckoutCommerce extends DemoCommerceRepository {
   Future<List<ShippingAddress>> addresses() async => _defaultAddresses;
 
   @override
-  Future<PageSlice<ShopOrder>> orders(int page, {OrderStatus? status}) async =>
-      PageSlice(page == 1 ? seedOrders : const [], false);
+  Future<PageSlice<ShopOrder>> orders(
+    int page, {
+    OrderStatus? status,
+    String? keyword,
+  }) async => PageSlice(page == 1 ? seedOrders : const [], false);
 
   @override
   Future<ShopOrder> orderDetail(int orderId) async =>

@@ -1829,10 +1829,25 @@ class DemoCommerceRepository implements CommerceRepository {
   }
 
   @override
-  Future<PageSlice<ShopOrder>> orders(int page, {OrderStatus? status}) async {
+  Future<PageSlice<ShopOrder>> orders(
+    int page, {
+    OrderStatus? status,
+    String? keyword,
+  }) async {
     if (page > 1) return PageSlice(const [], false);
+    final query = (keyword?.trim() ?? '').toLowerCase();
     final items = _demoOrders
-        .where((o) => status == null || o.status == status)
+        .where((o) {
+          if (status != null && o.status != status) return false;
+          if (query.isEmpty) return true;
+          return o.orderNo.toLowerCase().contains(query) ||
+              o.merchantName.toLowerCase().contains(query) ||
+              o.lines.any(
+                (line) =>
+                    line.productTitle.toLowerCase().contains(query) ||
+                    line.skuName.toLowerCase().contains(query),
+              );
+        })
         .toList(growable: false);
     return PageSlice(items, false);
   }
