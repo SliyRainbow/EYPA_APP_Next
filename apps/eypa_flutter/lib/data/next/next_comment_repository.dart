@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html;
 import '../../core/network/api_client.dart';
 import '../../domain/models/comment.dart';
@@ -22,6 +24,8 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
   final NextMediaUploader _uploader;
   final bool forum;
   static const int maxCommentImages = 6;
+  static final _imgTagPattern = RegExp(r'<img', caseSensitive: false);
+  static final _brTagPattern = RegExp(r'<br', caseSensitive: false);
   final _cursor = NextCursorPager<Comment>();
   final _childCursor = NextCursorPager<Comment>();
   final _initialChildCursors = <String, String>{};
@@ -55,14 +59,47 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
   /// Extracts readable plain text and safe non-smiley `<img>` URLs while
   /// preserving catalogued `/smilies/{cat}/{file}` image tags as `[g=分类/文件]`
   /// shortcodes so inline smileys render identically to web.
-  ({String text, List<String> images}) _extractCommentContent(dynamic rawHtml) {
-    final source = '${rawHtml ?? ''}';
-    if (source.isEmpty) return (text: '', images: const []);
+  @visibleForTesting
+  static ({String text, List<String> images}) extractCommentContent(
+    dynamic rawHtml,
+  ) {
+    final source = rawHtml == null
+        ? ''
+        : (rawHtml is String ? rawHtml : '$rawHtml');
+    if (source.isEmpty) return (text: '', images: const <String>[]);
+    var needsHtmlParse = false;
+    var hasLessThan = false;
+    for (var i = 0; i < source.length; i++) {
+      final codeUnit = source.codeUnitAt(i);
+      if (codeUnit == 0x3C) {
+        // '<'
+        needsHtmlParse = true;
+        hasLessThan = true;
+        break;
+      }
+      if (codeUnit == 0x26 || // '&'
+          codeUnit == 0x0D || // '\r'
+          codeUnit == 0x00) {
+        needsHtmlParse = true;
+      }
+    }
+    if (!needsHtmlParse) {
+      return (text: source.trim(), images: const <String>[]);
+    }
     final fragment = html.parseFragment(source);
-    nextReplaceHtmlSmileyImages(fragment);
-    final images = extractNextHtmlImageUrls(fragment);
-    for (final br in fragment.querySelectorAll('br')) {
-      br.replaceWith(html.parseFragment('\n'));
+    if (!hasLessThan) {
+      return (text: (fragment.text ?? '').trim(), images: const <String>[]);
+    }
+    if (source.contains('/smilies/')) {
+      nextReplaceHtmlSmileyImages(fragment);
+    }
+    final images = _imgTagPattern.hasMatch(source)
+        ? extractNextHtmlImageUrls(fragment)
+        : const <String>[];
+    if (_brTagPattern.hasMatch(source)) {
+      for (final br in fragment.querySelectorAll('br')) {
+        br.replaceWith(dom.Text('\n'));
+      }
     }
     return (text: (fragment.text ?? '').trim(), images: images);
   }
@@ -80,7 +117,7 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
               : value['content']);
     final extracted = masked
         ? (text: '此内容不可查看', images: const <String>[])
-        : _extractCommentContent(rawHtmlOrText);
+        : extractCommentContent(rawHtmlOrText);
     final content = extracted.text;
     final parts = masked ? const <MessagePart>[] : nextMessageParts(content);
     final rawFloor = value['floorNo'];

@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:eypa/data/next/next_comment_repository.dart';
 import 'package:eypa/data/next/next_community_repository.dart';
+import 'package:eypa/data/next/next_html_images.dart';
 import 'package:eypa/data/next/next_message_repository.dart';
 import 'package:eypa/data/next/next_smiley_catalog.dart';
 import 'package:eypa/data/next/next_smilies.dart';
@@ -9,6 +10,20 @@ import 'package:eypa/domain/models/message_content.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:html/parser.dart' as html;
 import '../support/next_fixture.dart';
+
+({String text, List<String> images}) _baselineExtractCommentContent(
+  dynamic rawHtml,
+) {
+  final source = '${rawHtml ?? ''}';
+  if (source.isEmpty) return (text: '', images: const <String>[]);
+  final fragment = html.parseFragment(source);
+  nextReplaceHtmlSmileyImages(fragment);
+  final images = extractNextHtmlImageUrls(fragment);
+  for (final br in fragment.querySelectorAll('br')) {
+    br.replaceWith(html.parseFragment('\n'));
+  }
+  return (text: (fragment.text ?? '').trim(), images: images);
+}
 
 void main() {
   test('all catalog entries resolve to bundled files and canonical codes', () {
@@ -305,6 +320,191 @@ void main() {
       expect(lazyParseCalls, 20);
       expect(lazyWatch.elapsedMicroseconds, greaterThanOrEqualTo(0));
       expect(eagerWatch.elapsedMicroseconds, greaterThanOrEqualTo(0));
+    },
+  );
+
+  test(
+    'NextCommentRepository.extractCommentContent matches baseline across plain text, entities, control chars, tags, smilies, and inline images',
+    () {
+      final cases = <Object?>[
+        null,
+        '',
+        '   ',
+        '  \n\t  ',
+        0,
+        42,
+        true,
+        'plain ascii comment 123',
+        '  leading and trailing whitespace  ',
+        '小马宝莉：友谊是魔法！',
+        'punctuation > "quotes" \'single\' / \\ [] {} () !@#%^*_+-=;:,.?',
+        'emoji 🦄✨🎉 and surrogate pair 𝄞',
+        'line1\nline2\tindented',
+        'literal /smilies/经典/weixiao.gif without angle brackets',
+        'Tom &amp; Jerry',
+        '1 &lt; 2 &gt; 0 &quot;ok&quot; &#39;yes&#39;',
+        'numeric hex &#x1F600; and dec &#169; and nbsp &nbsp; end',
+        'bare ampersand A & B &unknown;',
+        '&lt;br&gt; and &lt;img src="https://example.com/a.png"&gt;',
+        'windows\r\nnewline\r\nsecond',
+        'classic\rcarriage\rreturn',
+        'mixed\r\nline1\nline2\rline3',
+        '\u0000',
+        'before\u0000after',
+        '  &amp; spaced\r\nwith\u0000control  ',
+        '<p>简单段落评论</p>',
+        '<p>第一段</p><p>第二段</p>',
+        '<div><b>bold</b> and <i>italic</i> &amp; text</div>',
+        '<p>a<br>b<BR/>c<Br />d<br/>e</p>',
+        'line1<br>line2<br>line3<br>line4<br>line5',
+        '<p>表情 <img src="/smilies/%E7%BB%8F%E5%85%B8/weixiao.gif"> '
+            '<img src="/smilies/%E0%A4%A/broken.gif">'
+            '<img src="/smilies/%ZZ/invalid.gif">'
+            '<img src="/smilies/%E5%B0%8F%E9%A9%AC/aj.gif">'
+            '<img src="/smilies/经典/weixiao.gif?v=1"></p>',
+        '<p>配图<img src="https://cdn.example.com/a.png"></p>'
+            '<p><IMG SRC="/api/v1/media/photo-1.webp" alt="p"></p>',
+        '<p>混合<br>'
+            '<img src="/smilies/%E7%BB%8F%E5%85%B8/weixiao.gif">'
+            '<img src="https://cdn.example.com/pic1.jpg">'
+            '<img src="javascript:alert(1)">'
+            '<img src="//evil.example/a.png">'
+            '<img src="/api/v1/media/../secret.png">'
+            '<IMG SRC="https://cdn.example.com/pic2.png">'
+            '<BR/>结尾 &amp; 换行\r\n\u0000</p>',
+      ];
+
+      for (final input in cases) {
+        final actual = NextCommentRepository.extractCommentContent(input);
+        final expected = _baselineExtractCommentContent(input);
+        expect(
+          actual.text,
+          expected.text,
+          reason: 'text mismatch for input: ${input.runtimeType} "$input"',
+        );
+        expect(
+          actual.images,
+          expected.images,
+          reason: 'images mismatch for input: ${input.runtimeType} "$input"',
+        );
+      }
+
+      // Verify exact parity for every single ASCII code unit 0x00..0x7F.
+      for (var code = 0; code < 0x80; code++) {
+        final ch = String.fromCharCode(code);
+        final wrapped = 'a${ch}b';
+        for (final sample in [ch, wrapped]) {
+          final actual = NextCommentRepository.extractCommentContent(sample);
+          final expected = _baselineExtractCommentContent(sample);
+          expect(
+            actual.text,
+            expected.text,
+            reason:
+                'text mismatch for ASCII code unit 0x${code.toRadixString(16)}',
+          );
+          expect(
+            actual.images,
+            expected.images,
+            reason:
+                'images mismatch for ASCII code unit 0x${code.toRadixString(16)}',
+          );
+        }
+      }
+
+      // Spot-check expected extracted inline images and smiley shortcodes.
+      final mixed = NextCommentRepository.extractCommentContent(
+        '<p>你好<BR/>'
+        '<img src="/smilies/%E7%BB%8F%E5%85%B8/weixiao.gif">'
+        '<IMG SRC="https://cdn.example.com/1.png">'
+        '<img src="/api/v1/media/2.webp">'
+        '<img src="javascript:alert(1)">'
+        '</p>',
+      );
+      expect(mixed.text, '你好\n[g=经典/weixiao.gif]');
+      expect(mixed.images, [
+        'https://cdn.example.com/1.png',
+        '/api/v1/media/2.webp',
+      ]);
+    },
+  );
+
+  test(
+    'NextCommentRepository.extractCommentContent microbenchmark improves plain-text and multi-<br> comment batches',
+    () {
+      final plainBatch = List<String>.generate(
+        500,
+        (i) => '  第 ${i + 1} 条纯文本评论：画风太赞了！Twilight Sparkle #${i % 41}  ',
+        growable: false,
+      );
+      final multiBrBatch = List<String>.generate(
+        200,
+        (i) => '<p>第 ${i + 1} 条多行评论<br>第二行内容<br>第三行内容<BR/>第四行内容<br>第五行内容</p>',
+        growable: false,
+      );
+
+      // Warm up both paths so JIT compilation does not skew timings.
+      var sink = 0;
+      for (var w = 0; w < 3; w++) {
+        for (final s in plainBatch) {
+          sink += NextCommentRepository.extractCommentContent(s).text.length;
+          sink += _baselineExtractCommentContent(s).text.length;
+        }
+        for (final s in multiBrBatch) {
+          sink += NextCommentRepository.extractCommentContent(s).text.length;
+          sink += _baselineExtractCommentContent(s).text.length;
+        }
+      }
+
+      const plainIterations = 10;
+      final plainFastSw = Stopwatch()..start();
+      for (var i = 0; i < plainIterations; i++) {
+        for (final s in plainBatch) {
+          sink += NextCommentRepository.extractCommentContent(s).text.length;
+        }
+      }
+      plainFastSw.stop();
+
+      final plainBaselineSw = Stopwatch()..start();
+      for (var i = 0; i < plainIterations; i++) {
+        for (final s in plainBatch) {
+          sink += _baselineExtractCommentContent(s).text.length;
+        }
+      }
+      plainBaselineSw.stop();
+
+      const brIterations = 5;
+      final brFastSw = Stopwatch()..start();
+      for (var i = 0; i < brIterations; i++) {
+        for (final s in multiBrBatch) {
+          sink += NextCommentRepository.extractCommentContent(s).text.length;
+        }
+      }
+      brFastSw.stop();
+
+      final brBaselineSw = Stopwatch()..start();
+      for (var i = 0; i < brIterations; i++) {
+        for (final s in multiBrBatch) {
+          sink += _baselineExtractCommentContent(s).text.length;
+        }
+      }
+      brBaselineSw.stop();
+
+      expect(sink, greaterThan(0));
+      expect(
+        plainFastSw.elapsedMicroseconds * 5,
+        lessThan(plainBaselineSw.elapsedMicroseconds),
+        reason:
+            'Expected plain-text fast path (${plainFastSw.elapsedMicroseconds}us) '
+            'to be at least 5x faster than baseline '
+            '(${plainBaselineSw.elapsedMicroseconds}us)',
+      );
+      expect(
+        brFastSw.elapsedMicroseconds,
+        lessThan(brBaselineSw.elapsedMicroseconds),
+        reason:
+            'Expected multi-<br> fast path (${brFastSw.elapsedMicroseconds}us) '
+            'to be faster than baseline (${brBaselineSw.elapsedMicroseconds}us)',
+      );
     },
   );
 }
