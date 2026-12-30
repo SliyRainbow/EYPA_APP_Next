@@ -95,6 +95,26 @@ class CheckoutViewModel extends SessionViewModel {
     return saved;
   }
 
+  Future<void> refreshAddresses() async {
+    if (!editable) return;
+    final token = revision;
+    try {
+      final locations = await repository.addresses();
+      if (token != revision || !editable) return;
+      addresses = List.unmodifiable(locations);
+      final currentId = selectedAddressId;
+      if (currentId == null || !addresses.any((a) => a.id == currentId)) {
+        selectedAddressId =
+            (addresses.where((a) => a.defaultAddress).firstOrNull ??
+                    addresses.firstOrNull)
+                ?.id;
+      }
+      notifyListeners();
+    } catch (_) {
+      /* Preserve existing checkout state if address refresh fails transiently. */
+    }
+  }
+
   Future<List<CheckoutReceipt>?> submit() async {
     if (disposed ||
         invalid ||

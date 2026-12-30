@@ -314,6 +314,182 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
     _showSnack(await model.perform(action));
   }
 
+  Future<void> _confirmAndPerform(OrderAction action) async {
+    final order = model.order;
+    if (order == null || model.busy || model.syncingPayment) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => ListenableBuilder(
+        listenable: model,
+        builder: (context, _) {
+          final theme = Theme.of(context);
+          final scheme = theme.colorScheme;
+          final balanceText = model.walletBalanceText;
+          final pointsText = model.walletPointsText;
+
+          final (
+            String title,
+            Widget content,
+            String cancelLabel,
+            String confirmLabel,
+          ) = switch (action) {
+            OrderAction.cancel => (
+              '确认取消订单',
+              Text('取消后订单将关闭，确定要取消订单 ${order.orderNo} 吗？'),
+              '暂不取消',
+              '确认取消',
+            ),
+            OrderAction.payBalance => (
+              '确认余额支付',
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '应付金额：¥${order.totalAmount}',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '当前钱包余额：${balanceText.isNotEmpty ? '¥$balanceText' : '暂未获取'}',
+                  ),
+                  if (model.hasInsufficientBalance) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.errorContainer,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        '当前余额不足，可能无法完成支付',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onErrorContainer,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  Text(
+                    '确认后将从您的账户余额中直接扣除应付金额。',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+              '取消',
+              '确认支付',
+            ),
+            OrderAction.payPoints => (
+              '确认积分支付',
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '应付积分：${order.totalPoints} 积分',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '当前可用积分：${pointsText.isNotEmpty ? '$pointsText 积分' : '暂未获取'}',
+                  ),
+                  if (model.hasInsufficientPoints) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.errorContainer,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        '当前积分不足，可能无法完成支付',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onErrorContainer,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  Text(
+                    '确认后将从您的账户积分中直接扣除应付积分。',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+              '取消',
+              '确认支付',
+            ),
+            OrderAction.confirm => (
+              '确认收货',
+              const Text('请确认您已收到订单商品且状态完好，确认收货后订单将标记为已完成。'),
+              '取消',
+              '确认收货',
+            ),
+          };
+
+          return AlertDialog(
+            title: Text(title),
+            content: content,
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: Text(cancelLabel),
+              ),
+              FilledButton(
+                onPressed: model.busy
+                    ? null
+                    : () => Navigator.pop(dialogContext, true),
+                child: Text(confirmLabel),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (confirmed == true && mounted) {
+      await _perform(action);
+    }
+  }
+
+  Widget _actionButtonChild(
+    OrderAction action,
+    String label, {
+    Color? spinnerColor,
+  }) {
+    if (model.activeAction != action) {
+      return Text(label);
+    }
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox.square(
+          dimension: 18,
+          child: CircularProgressIndicator(strokeWidth: 2, color: spinnerColor),
+        ),
+        const SizedBox(width: 8),
+        Text(label),
+      ],
+    );
+  }
+
   Future<void> _payOnline() async {
     _showSnack(await model.payOnline());
   }
@@ -616,8 +792,11 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
                           OutlinedButton(
                             onPressed: actionDisabled
                                 ? null
-                                : () => _perform(OrderAction.cancel),
-                            child: const Text('取消订单'),
+                                : () => _confirmAndPerform(OrderAction.cancel),
+                            child: _actionButtonChild(
+                              OrderAction.cancel,
+                              '取消订单',
+                            ),
                           ),
                         if (model.canApplyAfterSale &&
                             widget.onApplyAfterSale != null)
@@ -642,22 +821,36 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
                           FilledButton.tonal(
                             onPressed: actionDisabled
                                 ? null
-                                : () => _perform(OrderAction.payPoints),
-                            child: const Text('积分支付'),
+                                : () =>
+                                      _confirmAndPerform(OrderAction.payPoints),
+                            child: _actionButtonChild(
+                              OrderAction.payPoints,
+                              '积分支付',
+                            ),
                           ),
                         if (order.canPay && order.isCashPayable)
                           FilledButton(
                             onPressed: actionDisabled
                                 ? null
-                                : () => _perform(OrderAction.payBalance),
-                            child: const Text('余额支付'),
+                                : () => _confirmAndPerform(
+                                    OrderAction.payBalance,
+                                  ),
+                            child: _actionButtonChild(
+                              OrderAction.payBalance,
+                              '余额支付',
+                              spinnerColor: scheme.onPrimary,
+                            ),
                           ),
                         if (order.canConfirmReceipt)
                           FilledButton(
                             onPressed: actionDisabled
                                 ? null
-                                : () => _perform(OrderAction.confirm),
-                            child: const Text('确认收货'),
+                                : () => _confirmAndPerform(OrderAction.confirm),
+                            child: _actionButtonChild(
+                              OrderAction.confirm,
+                              '确认收货',
+                              spinnerColor: scheme.onPrimary,
+                            ),
                           ),
                       ],
                     ),

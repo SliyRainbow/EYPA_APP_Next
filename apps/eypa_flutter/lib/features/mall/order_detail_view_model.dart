@@ -1,6 +1,7 @@
 import 'dart:async';
 import '../../core/auth/session_view_model.dart';
 import '../../domain/models/commerce.dart';
+import '../../domain/models/user_profile.dart';
 import '../../domain/repositories/commerce_repository.dart';
 import '../../domain/repositories/profile_repository.dart';
 import '../../platform/oauth/oauth_launcher.dart';
@@ -30,6 +31,8 @@ class OrderDetailViewModel extends SessionViewModel {
   final bool demo;
 
   ShopOrder? order;
+  UserProfile? profile;
+  OrderAction? activeAction;
   List<AfterSaleClaim> claims = const [];
   Map<int, MyOrderEvaluation> evaluationsByLineId = const {};
   List<OnlinePaymentChannel> channels = const [];
@@ -40,6 +43,35 @@ class OrderDetailViewModel extends SessionViewModel {
       awaitingOnlinePayment = false,
       invalid = false;
   String? error;
+
+  String get walletBalanceText {
+    final loaded = profile?.balance.trim() ?? '';
+    if (loaded.isNotEmpty) return loaded;
+    return session.profile?.balance.trim() ?? '';
+  }
+
+  String get walletPointsText {
+    final loaded = profile?.points.trim() ?? '';
+    if (loaded.isNotEmpty) return loaded;
+    return session.profile?.points.trim() ?? '';
+  }
+
+  bool get hasInsufficientBalance {
+    final current = order;
+    if (current == null) return false;
+    final required = double.tryParse(current.totalAmount.trim());
+    final balance = double.tryParse(walletBalanceText);
+    if (required == null || balance == null) return false;
+    return (balance * 100).round() < (required * 100).round();
+  }
+
+  bool get hasInsufficientPoints {
+    final current = order;
+    if (current == null) return false;
+    final points = num.tryParse(walletPointsText);
+    if (points == null) return false;
+    return points < current.totalPoints;
+  }
 
   MyOrderEvaluation? evaluationForLine(int lineId) =>
       evaluationsByLineId[lineId];
@@ -67,6 +99,8 @@ class OrderDetailViewModel extends SessionViewModel {
     if (demo) return;
     invalid = true;
     order = null;
+    profile = null;
+    activeAction = null;
     claims = const [];
     evaluationsByLineId = const {};
     channels = const [];
@@ -92,6 +126,17 @@ class OrderDetailViewModel extends SessionViewModel {
     notifyListeners();
     try {
       final result = await repository.orderDetail(orderId);
+      if (token != revision) return;
+      if (profiles != null && isLoggedIn) {
+        try {
+          final loadedProfile = await profiles!.getMyProfile();
+          if (token == revision) {
+            profile = loadedProfile;
+          }
+        } catch (_) {
+          /* Wallet balance preview is best-effort alongside order details. */
+        }
+      }
       if (token != revision) return;
       List<AfterSaleClaim> loadedClaims = const [];
       try {
@@ -163,6 +208,7 @@ class OrderDetailViewModel extends SessionViewModel {
     if (!allowed) return null;
     final token = revision;
     busy = true;
+    activeAction = action;
     notifyListeners();
     try {
       final result = await switch (action) {
@@ -202,6 +248,7 @@ class OrderDetailViewModel extends SessionViewModel {
     } finally {
       if (token == revision) {
         busy = false;
+        activeAction = null;
         notifyListeners();
       }
     }
@@ -377,7 +424,9 @@ class OrderDetailViewModel extends SessionViewModel {
     try {
       final refreshed = await repo.getMyProfile();
       if (token == revision) {
+        profile = refreshed;
         session.syncProfile(refreshed);
+        notifyListeners();
       }
     } catch (_) {
       /* Profile balance refresh is best-effort after settlement. */
