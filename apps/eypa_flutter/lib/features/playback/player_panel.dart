@@ -6,6 +6,8 @@ import '../../domain/models/resource.dart';
 import '../../platform/playback/playback_adapter.dart';
 import 'danmaku_control_pill.dart';
 import 'danmaku_overlay.dart';
+import 'subtitle_overlay.dart';
+import 'subtitle_parser.dart';
 
 enum VideoFitMode {
   contain('适应'),
@@ -38,6 +40,12 @@ class _LivePlayerProps {
     required this.danmakuItems,
     required this.danmakuEnabled,
     required this.danmakuSettings,
+    required this.subtitleTracks,
+    required this.activeSubtitleTrackId,
+    required this.subtitleCues,
+    required this.subtitleOffset,
+    required this.subtitleLoading,
+    required this.subtitleNotice,
     required this.autoPlayNext,
     required this.watchingCount,
     required this.onSelectEpisode,
@@ -45,6 +53,8 @@ class _LivePlayerProps {
     required this.onToggleDanmaku,
     required this.onComposeDanmaku,
     required this.onOpenDanmakuSettings,
+    required this.onSelectSubtitleTrack,
+    required this.onChangeSubtitleOffset,
     required this.onReport,
   });
 
@@ -55,6 +65,12 @@ class _LivePlayerProps {
   final List<VideoDanmakuItem> danmakuItems;
   final bool danmakuEnabled;
   final DanmakuSettings danmakuSettings;
+  final List<VideoSubtitleTrack> subtitleTracks;
+  final int? activeSubtitleTrackId;
+  final List<SubtitleCue> subtitleCues;
+  final Duration subtitleOffset;
+  final bool subtitleLoading;
+  final String? subtitleNotice;
   final bool autoPlayNext;
   final int watchingCount;
   final ValueChanged<int>? onSelectEpisode;
@@ -62,6 +78,8 @@ class _LivePlayerProps {
   final VoidCallback? onToggleDanmaku;
   final VoidCallback? onComposeDanmaku;
   final VoidCallback? onOpenDanmakuSettings;
+  final ValueChanged<int?>? onSelectSubtitleTrack;
+  final ValueChanged<Duration>? onChangeSubtitleOffset;
   final VoidCallback? onReport;
 }
 
@@ -85,6 +103,14 @@ class PlayerPanel extends StatefulWidget {
     this.onToggleDanmaku,
     this.onComposeDanmaku,
     this.onOpenDanmakuSettings,
+    this.subtitleTracks = const [],
+    this.activeSubtitleTrackId,
+    this.subtitleCues = const [],
+    this.subtitleOffset = Duration.zero,
+    this.subtitleLoading = false,
+    this.subtitleNotice,
+    this.onSelectSubtitleTrack,
+    this.onChangeSubtitleOffset,
     this.resumeKey,
     this.resolveResumePosition,
     this.onSaveResumePosition,
@@ -112,6 +138,14 @@ class PlayerPanel extends StatefulWidget {
   final VoidCallback? onToggleDanmaku;
   final VoidCallback? onComposeDanmaku;
   final VoidCallback? onOpenDanmakuSettings;
+  final List<VideoSubtitleTrack> subtitleTracks;
+  final int? activeSubtitleTrackId;
+  final List<SubtitleCue> subtitleCues;
+  final Duration subtitleOffset;
+  final bool subtitleLoading;
+  final String? subtitleNotice;
+  final ValueChanged<int?>? onSelectSubtitleTrack;
+  final ValueChanged<Duration>? onChangeSubtitleOffset;
   final String? resumeKey;
   final Duration? Function(Duration duration)? resolveResumePosition;
   final void Function(Duration position, Duration duration)?
@@ -157,6 +191,12 @@ class _PlayerPanelState extends State<PlayerPanel> {
     danmakuItems: widget.danmakuItems,
     danmakuEnabled: widget.danmakuEnabled,
     danmakuSettings: widget.danmakuSettings,
+    subtitleTracks: widget.subtitleTracks,
+    activeSubtitleTrackId: widget.activeSubtitleTrackId,
+    subtitleCues: widget.subtitleCues,
+    subtitleOffset: widget.subtitleOffset,
+    subtitleLoading: widget.subtitleLoading,
+    subtitleNotice: widget.subtitleNotice,
     autoPlayNext: widget.autoPlayNext,
     watchingCount: widget.watchingCount,
     onSelectEpisode: widget.onSelectEpisode,
@@ -164,6 +204,8 @@ class _PlayerPanelState extends State<PlayerPanel> {
     onToggleDanmaku: widget.onToggleDanmaku,
     onComposeDanmaku: widget.onComposeDanmaku,
     onOpenDanmakuSettings: widget.onOpenDanmakuSettings,
+    onSelectSubtitleTrack: widget.onSelectSubtitleTrack,
+    onChangeSubtitleOffset: widget.onChangeSubtitleOffset,
     onReport: widget.onReport,
   );
 
@@ -185,7 +227,9 @@ class _PlayerPanelState extends State<PlayerPanel> {
       widget.player.addListener(_onPlayerTick);
       _wasPlaying = widget.player.playing;
     }
-    _liveProps.value = _snapshotFromWidget();
+    scheduleMicrotask(() {
+      if (mounted) _liveProps.value = _snapshotFromWidget();
+    });
     if (oldWidget.autoPlayNext && !widget.autoPlayNext) {
       _cancelAutoplay(dismiss: false);
     }
@@ -642,7 +686,7 @@ class _StagePlayerSnapshot {
   );
 }
 
-enum _SideDrawerKind { none, speed, episodes, settings }
+enum _SideDrawerKind { none, speed, episodes, subtitles, settings }
 
 class _VideoStageCore extends StatefulWidget {
   const _VideoStageCore({
@@ -710,16 +754,21 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
 
   String? _hudText;
   IconData? _hudIcon;
+  String? _visibleSubtitleNotice;
+  String? _lastSubtitleNotice;
   Timer? _hideControls;
   Timer? _hudTimer;
+  Timer? _subtitleNoticeTimer;
 
   @override
   void initState() {
     super.initState();
     widget.player.addListener(_playbackChanged);
+    widget.liveProps.addListener(_livePropsChanged);
     if (widget.player.volume > 0.01) {
       _lastNonZeroVolume = widget.player.volume;
     }
+    _syncSubtitleNotice(widget.liveProps.value.subtitleNotice);
   }
 
   @override
@@ -737,16 +786,57 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
       widget.player.addListener(_playbackChanged);
       _stageSnapshot.value = _StagePlayerSnapshot.fromPlayer(widget.player);
     }
+    if (oldWidget.liveProps != widget.liveProps) {
+      oldWidget.liveProps.removeListener(_livePropsChanged);
+      widget.liveProps.addListener(_livePropsChanged);
+      _syncSubtitleNotice(widget.liveProps.value.subtitleNotice);
+    }
   }
 
   @override
   void dispose() {
     _hideControls?.cancel();
     _hudTimer?.cancel();
+    _subtitleNoticeTimer?.cancel();
     widget.player.removeListener(_playbackChanged);
+    widget.liveProps.removeListener(_livePropsChanged);
     _stageSnapshot.dispose();
     _dragPositionMs.dispose();
     super.dispose();
+  }
+
+  void _livePropsChanged() {
+    final props = widget.liveProps.value;
+    if (_drawer == _SideDrawerKind.subtitles && props.subtitleTracks.isEmpty) {
+      if (mounted) setState(() => _drawer = _SideDrawerKind.none);
+    }
+    _syncSubtitleNotice(props.subtitleNotice);
+  }
+
+  void _syncSubtitleNotice(String? notice) {
+    final trimmed = notice?.trim();
+    final normalized = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+    if (normalized == _lastSubtitleNotice) return;
+    _lastSubtitleNotice = normalized;
+    _subtitleNoticeTimer?.cancel();
+    if (normalized == null) {
+      if (_visibleSubtitleNotice != null && mounted) {
+        setState(() => _visibleSubtitleNotice = null);
+      } else {
+        _visibleSubtitleNotice = null;
+      }
+      return;
+    }
+    if (mounted) {
+      setState(() => _visibleSubtitleNotice = normalized);
+    } else {
+      _visibleSubtitleNotice = normalized;
+    }
+    _subtitleNoticeTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) {
+        setState(() => _visibleSubtitleNotice = null);
+      }
+    });
   }
 
   void _playbackChanged() {
@@ -807,6 +897,13 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
         ? speed.toStringAsFixed(1)
         : speed.toString().replaceAll(RegExp(r'0+$'), '');
     return '${fixed}x';
+  }
+
+  static String _subtitleOffsetLabel(Duration offset) {
+    final seconds = offset.inMilliseconds / 1000.0;
+    if (seconds.abs() < 0.05) return '0.0s';
+    final sign = seconds > 0 ? '+' : '';
+    return '$sign${seconds.toStringAsFixed(1)}s';
   }
 
   void _seekRelative(int deltaSeconds) {
@@ -944,6 +1041,172 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
     }
     _hideControls?.cancel();
     setState(() => _drawer = _SideDrawerKind.episodes);
+  }
+
+  void _openSubtitlePicker(_LivePlayerProps props) {
+    if (props.subtitleTracks.isEmpty) return;
+    _hideControls?.cancel();
+    if (widget.isFullscreen) {
+      setState(() => _drawer = _SideDrawerKind.subtitles);
+      return;
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetCtx) => ListenableBuilder(
+        listenable: widget.liveProps,
+        builder: (context, _) {
+          final currentProps = widget.liveProps.value;
+          final tracks = currentProps.subtitleTracks;
+          final activeId = currentProps.activeSubtitleTrackId;
+          final offset = currentProps.subtitleOffset;
+          final theme = Theme.of(context);
+          final scheme = theme.colorScheme;
+          return SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text('字幕', style: theme.textTheme.titleMedium),
+                      const Spacer(),
+                      if (currentProps.subtitleLoading)
+                        const SizedBox.square(
+                          dimension: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  ListTile(
+                    key: const ValueKey('subtitle-option-off'),
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    title: Text(
+                      '关闭字幕',
+                      style: TextStyle(
+                        fontWeight: activeId == null
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                        color: activeId == null ? scheme.primary : null,
+                      ),
+                    ),
+                    trailing: activeId == null
+                        ? Icon(
+                            Icons.check_rounded,
+                            color: scheme.primary,
+                            size: 18,
+                          )
+                        : null,
+                    onTap: () {
+                      currentProps.onSelectSubtitleTrack?.call(null);
+                      Navigator.pop(sheetCtx);
+                      _scheduleHide();
+                    },
+                  ),
+                  for (final track in tracks)
+                    ListTile(
+                      key: ValueKey('subtitle-option-${track.id}'),
+                      dense: true,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      title: Text(
+                        track.label,
+                        style: TextStyle(
+                          fontWeight: activeId == track.id
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: activeId == track.id ? scheme.primary : null,
+                        ),
+                      ),
+                      trailing: activeId == track.id
+                          ? Icon(
+                              Icons.check_rounded,
+                              color: scheme.primary,
+                              size: 18,
+                            )
+                          : null,
+                      onTap: () {
+                        currentProps.onSelectSubtitleTrack?.call(track.id);
+                        Navigator.pop(sheetCtx);
+                        _scheduleHide();
+                      },
+                    ),
+                  if (currentProps.onChangeSubtitleOffset != null) ...[
+                    const Divider(height: 20),
+                    Row(
+                      children: [
+                        Text('时间偏移', style: theme.textTheme.labelLarge),
+                        const Spacer(),
+                        if (offset != Duration.zero)
+                          TextButton(
+                            key: const ValueKey('subtitle-offset-reset'),
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            onPressed: () => currentProps.onChangeSubtitleOffset
+                                ?.call(Duration.zero),
+                            child: const Text('重置'),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        OutlinedButton(
+                          key: const ValueKey('subtitle-offset-minus'),
+                          style: OutlinedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed: () =>
+                              currentProps.onChangeSubtitleOffset?.call(
+                                offset - const Duration(milliseconds: 500),
+                              ),
+                          child: const Text('-0.5s'),
+                        ),
+                        Expanded(
+                          child: Text(
+                            _subtitleOffsetLabel(offset),
+                            key: const ValueKey('subtitle-offset-value'),
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
+                        OutlinedButton(
+                          key: const ValueKey('subtitle-offset-plus'),
+                          style: OutlinedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed: () =>
+                              currentProps.onChangeSubtitleOffset?.call(
+                                offset + const Duration(milliseconds: 500),
+                              ),
+                          child: const Text('+0.5s'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   Widget _buildVideoFrame(
@@ -1348,6 +1611,36 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                       icon: const Icon(Icons.skip_next_rounded, size: 21),
                     ),
                   Expanded(child: _buildSeekRow(player)),
+                  if (!widget.audioOnly && props.subtitleTracks.isNotEmpty) ...[
+                    const SizedBox(width: 2),
+                    Semantics(
+                      button: true,
+                      label: '字幕',
+                      child: Tooltip(
+                        message: '字幕',
+                        child: InkWell(
+                          key: const ValueKey('video-subtitle-button'),
+                          borderRadius: BorderRadius.circular(6),
+                          onTap: () => _openSubtitlePicker(props),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 5,
+                            ),
+                            child: Icon(
+                              props.activeSubtitleTrackId != null
+                                  ? Icons.closed_caption_rounded
+                                  : Icons.closed_caption_off_rounded,
+                              size: 19,
+                              color: props.activeSubtitleTrackId != null
+                                  ? const Color(0xFFD0BCFF)
+                                  : Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                   if (!widget.audioOnly && wideEnoughForSpeed) ...[
                     const SizedBox(width: 4),
                     Semantics(
@@ -1535,6 +1828,25 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                         child: Text(
                           '选集 (${props.activeEpisodeIndex + 1}/${props.episodes.length})',
                           style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    if (props.subtitleTracks.isNotEmpty)
+                      TextButton(
+                        key: const ValueKey('fullscreen-subtitle-button'),
+                        style: TextButton.styleFrom(
+                          foregroundColor: props.activeSubtitleTrackId != null
+                              ? const Color(0xFFD0BCFF)
+                              : Colors.white,
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                        ),
+                        onPressed: () => _openSubtitlePicker(props),
+                        child: const Text(
+                          '字幕',
+                          style: TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w700,
                           ),
@@ -1750,6 +2062,181 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                 );
               },
             ),
+            _SideDrawerKind.subtitles => Material(
+              type: MaterialType.transparency,
+              child: ListView(
+                padding: const EdgeInsets.symmetric(
+                  vertical: 16,
+                  horizontal: 12,
+                ),
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(8, 0, 8, 10),
+                    child: Text(
+                      '字幕',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  ListTile(
+                    key: const ValueKey('fullscreen-subtitle-option-off'),
+                    dense: true,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    title: Text(
+                      '关闭字幕',
+                      style: TextStyle(
+                        color: props.activeSubtitleTrackId == null
+                            ? const Color(0xFFD0BCFF)
+                            : Colors.white,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    trailing: props.activeSubtitleTrackId == null
+                        ? const Icon(
+                            Icons.check_rounded,
+                            color: Color(0xFFD0BCFF),
+                            size: 18,
+                          )
+                        : null,
+                    onTap: () {
+                      props.onSelectSubtitleTrack?.call(null);
+                      setState(() => _drawer = _SideDrawerKind.none);
+                      _scheduleHide();
+                    },
+                  ),
+                  for (final track in props.subtitleTracks)
+                    ListTile(
+                      key: ValueKey('fullscreen-subtitle-option-${track.id}'),
+                      dense: true,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      title: Text(
+                        track.label,
+                        style: TextStyle(
+                          color: props.activeSubtitleTrackId == track.id
+                              ? const Color(0xFFD0BCFF)
+                              : Colors.white,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      trailing: props.activeSubtitleTrackId == track.id
+                          ? const Icon(
+                              Icons.check_rounded,
+                              color: Color(0xFFD0BCFF),
+                              size: 18,
+                            )
+                          : null,
+                      onTap: () {
+                        props.onSelectSubtitleTrack?.call(track.id);
+                        setState(() => _drawer = _SideDrawerKind.none);
+                        _scheduleHide();
+                      },
+                    ),
+                  if (props.onChangeSubtitleOffset != null) ...[
+                    const Divider(color: Colors.white12, height: 22),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Row(
+                        children: [
+                          const Text(
+                            '时间偏移',
+                            style: TextStyle(
+                              color: Colors.white70,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                          const Spacer(),
+                          if (props.subtitleOffset != Duration.zero)
+                            TextButton(
+                              key: const ValueKey(
+                                'fullscreen-subtitle-offset-reset',
+                              ),
+                              style: TextButton.styleFrom(
+                                foregroundColor: const Color(0xFFD0BCFF),
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                ),
+                              ),
+                              onPressed: () => props.onChangeSubtitleOffset
+                                  ?.call(Duration.zero),
+                              child: const Text(
+                                '重置',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Row(
+                        children: [
+                          OutlinedButton(
+                            key: const ValueKey(
+                              'fullscreen-subtitle-offset-minus',
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Colors.white,
+                              side: const BorderSide(color: Colors.white24),
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
+                            ),
+                            onPressed: () => props.onChangeSubtitleOffset?.call(
+                              props.subtitleOffset -
+                                  const Duration(milliseconds: 500),
+                            ),
+                            child: const Text('-0.5s'),
+                          ),
+                          Expanded(
+                            child: Text(
+                              _subtitleOffsetLabel(props.subtitleOffset),
+                              key: const ValueKey(
+                                'fullscreen-subtitle-offset-value',
+                              ),
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                          ),
+                          OutlinedButton(
+                            key: const ValueKey(
+                              'fullscreen-subtitle-offset-plus',
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Colors.white,
+                              side: const BorderSide(color: Colors.white24),
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
+                            ),
+                            onPressed: () => props.onChangeSubtitleOffset?.call(
+                              props.subtitleOffset +
+                                  const Duration(milliseconds: 500),
+                            ),
+                            child: const Text('+0.5s'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
             _SideDrawerKind.settings => ListView(
               padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 14),
               children: [
@@ -1833,6 +2320,21 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                       ),
                     )
                   : _buildVideoFrame(player, snapshot.aspectRatio, fit),
+            if (!widget.audioOnly &&
+                props.subtitleCues.isNotEmpty &&
+                snapshot.initialized &&
+                snapshot.error == null)
+              Positioned.fill(
+                child: SubtitleOverlay(
+                  player: player,
+                  cues: props.subtitleCues,
+                  offset: props.subtitleOffset,
+                  bottomPadding: (!_locked && showControls)
+                      ? (widget.isFullscreen ? 98 : 54)
+                      : (widget.isFullscreen ? 24 : 12),
+                  isFullscreen: widget.isFullscreen,
+                ),
+              ),
             if (!widget.audioOnly &&
                 props.danmakuEnabled &&
                 props.danmakuItems.isNotEmpty &&
@@ -2192,6 +2694,38 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                 },
               ),
             ),
+            if (_visibleSubtitleNotice != null)
+              Positioned(
+                left: 12,
+                right: 12,
+                top: widget.isFullscreen ? 58 : 44,
+                child: IgnorePointer(
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: Container(
+                      key: const ValueKey('video-subtitle-notice'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xCC141218),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        _visibleSubtitleNotice!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             if (widget.isFullscreen)
               _buildFullscreenSideDrawer(props, snapshot),
           ],

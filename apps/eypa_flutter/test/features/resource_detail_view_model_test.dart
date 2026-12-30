@@ -403,4 +403,163 @@ void main() {
       expect(watch.elapsedMilliseconds, lessThan(210));
     },
   );
+
+  test(
+    'video subtitles auto-select default track, preserve language or Off across episodes, cancel stale fetches, and surface non-blocking errors',
+    () async {
+      final repo = _SubtitleTestRepo();
+      final session = Session(AccountFixture(), MemoryTokenStore());
+      final summary = Resource(
+        id: 88,
+        title: '字幕测试视频',
+        cover: '',
+        author: '字幕组',
+        authorId: 2,
+        avatar: '',
+        kind: ResourceKind.video,
+      );
+      final model = ResourceDetailViewModel(
+        repo,
+        summary,
+        session,
+        profiles: DemoProfileRepository(),
+      );
+      addTearDown(() {
+        model.dispose();
+        session.dispose();
+      });
+
+      await model.load();
+      // Auto-selects ep1 default track (id 102, zh-CN).
+      expect(model.activeSubtitleTrackId, 102);
+      expect(model.subtitleLoading, isTrue);
+
+      repo.subtitleGates['eypa-asset:102']!.complete('''
+WEBVTT
+
+00:01.000 --> 00:03.000
+你好世界
+''');
+      await Future<void>.delayed(Duration.zero);
+      expect(model.subtitleLoading, isFalse);
+      expect(model.subtitleCues, hasLength(1));
+      expect(model.subtitleCues.single.text, '你好世界');
+      expect(model.subtitleNotice, isNull);
+
+      // Switch to English track (id 101) and adjust offset.
+      final enSelect = model.selectSubtitleTrack(101);
+      repo.subtitleGates['eypa-asset:101']!.complete('''
+1
+00:01,000 --> 00:03,000
+Hello world
+''');
+      await enSelect;
+      expect(model.activeSubtitleTrackId, 101);
+      expect(model.subtitleCues.single.text, 'Hello world');
+
+      model.setSubtitleOffset(const Duration(milliseconds: 500));
+      expect(model.subtitleOffset, const Duration(milliseconds: 500));
+
+      // Switch to episode 2 -> matches preferred language 'en' (id 201),
+      // then switch back to episode 1 before ep2 fetch completes -> stale ep2 ignored.
+      model.selectEpisode(1);
+      expect(model.activeSubtitleTrackId, 201);
+      final staleEp2Gate = repo.subtitleGates['eypa-asset:201']!;
+
+      model.selectEpisode(0);
+      expect(model.activeSubtitleTrackId, 101);
+      staleEp2Gate.complete('''
+WEBVTT
+
+00:01.000 --> 00:03.000
+Stale episode 2 caption
+''');
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        model.subtitleCues.where((c) => c.text.contains('Stale')),
+        isEmpty,
+      );
+
+      // Complete current ep1 fetch with an error -> non-blocking notice set.
+      repo.subtitleGates['eypa-asset:101']!.completeError(Exception('boom'));
+      await Future<void>.delayed(Duration.zero);
+      expect(model.subtitleCues, isEmpty);
+      expect(model.subtitleNotice, isNotNull);
+
+      // Turning subtitles Off clears cues and stays Off on episode switch.
+      await model.selectSubtitleTrack(null);
+      expect(model.activeSubtitleTrackId, isNull);
+      expect(model.subtitleCues, isEmpty);
+      model.selectEpisode(1);
+      expect(model.activeSubtitleTrackId, isNull);
+    },
+  );
+}
+
+class _SubtitleTestRepo extends DemoResourceRepository {
+  final Map<String, Completer<String>> subtitleGates = {};
+
+  @override
+  Future<Resource> detail(int id) async => Resource(
+    id: id,
+    title: '字幕测试视频',
+    cover: '',
+    author: '字幕组',
+    authorId: 2,
+    avatar: '',
+    kind: ResourceKind.video,
+    episodes: [
+      Episode(
+        '第 1 集',
+        'https://media.example/ep1.mp4',
+        id: 1,
+        subtitles: const [
+          VideoSubtitleTrack(
+            id: 102,
+            languageTag: 'zh-CN',
+            label: '中文',
+            format: 'VTT',
+            source: 'eypa-asset:102',
+            isDefault: true,
+          ),
+          VideoSubtitleTrack(
+            id: 101,
+            languageTag: 'en',
+            label: 'English',
+            format: 'SRT',
+            source: 'eypa-asset:101',
+          ),
+        ],
+      ),
+      Episode(
+        '第 2 集',
+        'https://media.example/ep2.mp4',
+        id: 2,
+        subtitles: const [
+          VideoSubtitleTrack(
+            id: 202,
+            languageTag: 'zh-CN',
+            label: '中文',
+            format: 'VTT',
+            source: 'eypa-asset:202',
+            isDefault: true,
+          ),
+          VideoSubtitleTrack(
+            id: 201,
+            languageTag: 'en',
+            label: 'English',
+            format: 'VTT',
+            source: 'eypa-asset:201',
+          ),
+        ],
+      ),
+    ],
+  );
+
+  @override
+  Future<String> fetchSubtitleText(String source) {
+    final gate = Completer<String>();
+    subtitleGates[source] = gate;
+    return gate.future;
+  }
 }

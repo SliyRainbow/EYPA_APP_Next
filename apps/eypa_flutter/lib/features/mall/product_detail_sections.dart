@@ -1,6 +1,8 @@
 import 'dart:async';
+
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
+
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../design_system/components/media_image.dart';
@@ -982,6 +984,8 @@ class _ProductEvaluationsSheet extends StatefulWidget {
 
 class _ProductEvaluationsSheetState extends State<_ProductEvaluationsSheet> {
   final List<ProductEvaluationItem> _items = [];
+  ProductEvaluationFilter _filter = ProductEvaluationFilter.all;
+  int _requestSeq = 0;
   int _page = 0;
   bool _hasMore = true;
   bool _loading = false;
@@ -994,8 +998,22 @@ class _ProductEvaluationsSheetState extends State<_ProductEvaluationsSheet> {
     unawaited(_loadNext(reset: true));
   }
 
+  void _selectFilter(ProductEvaluationFilter filter) {
+    if (_filter == filter) return;
+    setState(() {
+      _filter = filter;
+      _items.clear();
+      _page = 0;
+      _hasMore = true;
+      _error = null;
+    });
+    unawaited(_loadNext(reset: true));
+  }
+
   Future<void> _loadNext({bool reset = false}) async {
-    if (_loading || (!reset && !_hasMore)) return;
+    if (!reset && (_loading || !_hasMore)) return;
+    final seq = ++_requestSeq;
+    final filter = _filter;
     setState(() {
       _loading = true;
       _error = null;
@@ -1005,8 +1023,9 @@ class _ProductEvaluationsSheetState extends State<_ProductEvaluationsSheet> {
       final slice = await widget.repository.evaluations(
         widget.productId,
         nextPage,
+        filter: filter,
       );
-      if (!mounted) return;
+      if (!mounted || seq != _requestSeq) return;
       setState(() {
         if (reset) _items.clear();
         _items.addAll(slice.items);
@@ -1015,13 +1034,25 @@ class _ProductEvaluationsSheetState extends State<_ProductEvaluationsSheet> {
         _loading = false;
       });
     } catch (exception) {
-      if (!mounted) return;
+      if (!mounted || seq != _requestSeq) return;
       setState(() {
         _error = formatUserError(exception, fallback: '加载商品评价失败，请稍后重试');
         _loading = false;
       });
     }
   }
+
+  String _chipLabel(
+    ProductEvaluationFilter filter,
+    ProductEvaluationSummary? summary,
+  ) {
+    if (summary == null) return filter.label;
+    return '${filter.label} (${summary.countFor(filter)})';
+  }
+
+  String get _emptyMessage => _filter == ProductEvaluationFilter.all
+      ? '暂无商品评价'
+      : '暂无${_filter.label}评价';
 
   @override
   Widget build(BuildContext context) {
@@ -1040,7 +1071,7 @@ class _ProductEvaluationsSheetState extends State<_ProductEvaluationsSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 2, 20, 12),
+            padding: const EdgeInsets.fromLTRB(20, 2, 20, 10),
             child: Row(
               children: [
                 Expanded(
@@ -1076,6 +1107,30 @@ class _ProductEvaluationsSheetState extends State<_ProductEvaluationsSheet> {
               ],
             ),
           ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+            child: Row(
+              children: [
+                for (final filter in ProductEvaluationFilter.values)
+                  Padding(
+                    padding: EdgeInsets.only(
+                      right: filter == ProductEvaluationFilter.values.last
+                          ? 0
+                          : 8,
+                    ),
+                    child: ChoiceChip(
+                      key: ValueKey('evaluation-filter-${filter.apiValue}'),
+                      visualDensity: VisualDensity.compact,
+                      showCheckmark: false,
+                      label: Text(_chipLabel(filter, summary)),
+                      selected: _filter == filter,
+                      onSelected: (_) => _selectFilter(filter),
+                    ),
+                  ),
+              ],
+            ),
+          ),
           Divider(
             height: 1,
             color: scheme.outlineVariant.withValues(alpha: 0.4),
@@ -1085,6 +1140,11 @@ class _ProductEvaluationsSheetState extends State<_ProductEvaluationsSheet> {
                 ? StatePanel(
                     message: _error!,
                     action: () => _loadNext(reset: true),
+                  )
+                : _items.isEmpty && !_loading
+                ? StatePanel(
+                    icon: Icons.rate_review_outlined,
+                    message: _emptyMessage,
                   )
                 : NotificationListener<ScrollNotification>(
                     onNotification: (notification) {

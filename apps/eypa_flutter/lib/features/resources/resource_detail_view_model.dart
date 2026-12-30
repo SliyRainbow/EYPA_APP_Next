@@ -14,6 +14,7 @@ import '../../domain/repositories/literature_repository.dart';
 import '../../domain/repositories/profile_repository.dart';
 import '../../domain/repositories/resource_repository.dart';
 import '../../domain/repositories/user_center_repository.dart';
+import '../playback/subtitle_parser.dart';
 
 /// Parsed timestamped LRC lyric line sorted chronologically.
 class LrcLine {
@@ -79,6 +80,15 @@ class ResourceDetailViewModel extends SessionViewModel {
   bool lyricsLoading = false;
   List<LrcLine> lrcLines = const [];
   int _lyricsRevision = 0;
+
+  List<SubtitleCue> subtitleCues = const [];
+  int? activeSubtitleTrackId;
+  Duration subtitleOffset = Duration.zero;
+  bool subtitleLoading = false;
+  String? subtitleNotice;
+  int _subtitleRevision = 0;
+  bool _subtitleExplicitlyOff = false;
+  String? _preferredSubtitleLanguageTag;
 
   Map<int, RevealedGameLink> revealedLinks = const {};
   Set<int> revealingLinkIds = const {};
@@ -161,6 +171,15 @@ class ResourceDetailViewModel extends SessionViewModel {
     return null;
   }
 
+  List<VideoSubtitleTrack> get activeSubtitleTracks {
+    if (resource.kind != ResourceKind.video ||
+        episode < 0 ||
+        episode >= resource.episodes.length) {
+      return const [];
+    }
+    return resource.episodes[episode].subtitles;
+  }
+
   Future<void> load({bool discardCurrent = false}) async {
     if (disposed) return;
     if (discardCurrent) {
@@ -188,6 +207,11 @@ class ResourceDetailViewModel extends SessionViewModel {
       lyricsText = null;
       lyricsLoading = false;
       lrcLines = const [];
+      _subtitleRevision++;
+      subtitleCues = const [];
+      activeSubtitleTrackId = null;
+      subtitleLoading = false;
+      subtitleNotice = null;
       revealedLinks = const {};
       revealingLinkIds = const {};
       _disposeEpisodeRoom();
@@ -239,6 +263,7 @@ class ResourceDetailViewModel extends SessionViewModel {
         unawaited(loadLyrics());
       } else if (resource.kind == ResourceKind.video) {
         unawaited(loadEpisodeDanmaku());
+        unawaited(loadEpisodeSubtitles());
       }
       if (isLoggedIn && userCenter != null && resource.id > 0) {
         unawaited(_recordHistorySafe(resource.id));
@@ -722,8 +747,112 @@ class ResourceDetailViewModel extends SessionViewModel {
       unawaited(loadLyrics());
     } else if (resource.kind == ResourceKind.video) {
       unawaited(loadEpisodeDanmaku());
+      unawaited(loadEpisodeSubtitles());
     }
     notifyListeners();
+  }
+
+  Future<void> loadEpisodeSubtitles() async {
+    if (disposed) return;
+    final token = ++_subtitleRevision;
+    final tracks = activeSubtitleTracks;
+    subtitleCues = const [];
+    subtitleNotice = null;
+    subtitleLoading = false;
+    if (tracks.isEmpty || _subtitleExplicitlyOff) {
+      activeSubtitleTrackId = null;
+      notifyListeners();
+      return;
+    }
+    VideoSubtitleTrack? chosen;
+    final preferredLang = _preferredSubtitleLanguageTag;
+    if (preferredLang != null && preferredLang.isNotEmpty) {
+      for (final track in tracks) {
+        if (track.languageTag.trim().toLowerCase() == preferredLang) {
+          chosen = track;
+          break;
+        }
+      }
+    }
+    chosen ??= tracks.firstWhere(
+      (track) => track.isDefault,
+      orElse: () => tracks.first,
+    );
+    activeSubtitleTrackId = chosen.id;
+    await _fetchAndParseSubtitle(chosen, token);
+  }
+
+  Future<void> selectSubtitleTrack(int? trackId) async {
+    if (disposed) return;
+    final token = ++_subtitleRevision;
+    subtitleNotice = null;
+    if (trackId == null) {
+      _subtitleExplicitlyOff = true;
+      activeSubtitleTrackId = null;
+      subtitleCues = const [];
+      subtitleLoading = false;
+      notifyListeners();
+      return;
+    }
+    VideoSubtitleTrack? chosen;
+    for (final track in activeSubtitleTracks) {
+      if (track.id == trackId) {
+        chosen = track;
+        break;
+      }
+    }
+    if (chosen == null) return;
+    _subtitleExplicitlyOff = false;
+    activeSubtitleTrackId = chosen.id;
+    final lang = chosen.languageTag.trim().toLowerCase();
+    if (lang.isNotEmpty) {
+      _preferredSubtitleLanguageTag = lang;
+    }
+    await _fetchAndParseSubtitle(chosen, token);
+  }
+
+  void setSubtitleOffset(Duration offset) {
+    if (disposed) return;
+    final clampedMs = offset.inMilliseconds.clamp(-30000, 30000);
+    final next = Duration(milliseconds: clampedMs);
+    if (subtitleOffset == next) return;
+    subtitleOffset = next;
+    notifyListeners();
+  }
+
+  Future<void> _fetchAndParseSubtitle(
+    VideoSubtitleTrack track,
+    int token,
+  ) async {
+    if (track.source.trim().isEmpty) {
+      subtitleCues = const [];
+      subtitleLoading = false;
+      subtitleNotice = '字幕源不可用';
+      notifyListeners();
+      return;
+    }
+    subtitleLoading = true;
+    subtitleCues = const [];
+    subtitleNotice = null;
+    notifyListeners();
+    try {
+      final raw = await repository.fetchSubtitleText(track.source);
+      if (disposed || token != _subtitleRevision) return;
+      final parsed = SubtitleParser.parse(raw, format: track.format);
+      subtitleCues = parsed;
+      if (parsed.isEmpty) {
+        subtitleNotice = '字幕内容为空或格式不受支持';
+      }
+    } catch (exception) {
+      if (disposed || token != _subtitleRevision) return;
+      subtitleCues = const [];
+      subtitleNotice = formatUserError(exception, fallback: '字幕加载失败');
+    } finally {
+      if (!disposed && token == _subtitleRevision) {
+        subtitleLoading = false;
+        notifyListeners();
+      }
+    }
   }
 
   void toggleDanmakuEnabled() {
@@ -1031,6 +1160,7 @@ class ResourceDetailViewModel extends SessionViewModel {
 
   @override
   void dispose() {
+    _subtitleRevision++;
     _disposeEpisodeRoom();
     inlineChapter = null;
     _chapterPending = null;

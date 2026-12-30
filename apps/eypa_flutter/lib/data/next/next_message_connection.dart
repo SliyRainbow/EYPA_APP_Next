@@ -334,11 +334,14 @@ class NextMessageConnection {
     connection.lastSent = DateTime.now();
   }
 
-  Future<JsonMap> send(int userId, String content) async {
+  Future<JsonMap> send(int userId, String content, {int? mediaAssetId}) async {
+    final trimmed = content.trim();
+    final hasMedia = mediaAssetId != null && mediaAssetId > 0;
     if (userId <= 0 ||
         userId == client.session.profile?.id ||
-        content.trim().isEmpty ||
-        content.trim().length > 2000) {
+        (mediaAssetId != null && mediaAssetId <= 0) ||
+        (!hasMedia && trimmed.isEmpty) ||
+        trimmed.length > 2000) {
       throw const ApiException('请检查接收用户与私信内容（1–2000 字）');
     }
     final owner = client.session.generation;
@@ -354,6 +357,7 @@ class NextMessageConnection {
         'app-${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(0x7fffffff)}';
     final pending = _PendingSend(userId);
     _pending[clientId] = pending;
+    final mediaAssetIdText = mediaAssetId?.toString();
     try {
       _write(
         connection,
@@ -365,8 +369,9 @@ class NextMessageConnection {
           },
           jsonEncode({
             'receiverId': '$userId',
-            'content': content.trim(),
+            'content': trimmed,
             'clientId': clientId,
+            'mediaAssetId': ?mediaAssetIdText,
           }),
         ),
       );

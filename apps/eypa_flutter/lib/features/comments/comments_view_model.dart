@@ -18,6 +18,7 @@ class CommentsViewModel extends SessionViewModel {
     Session session, {
     this.profiles,
     this.forum = false,
+    this.articleAuthorId = 0,
     this.canAcceptReplies = false,
     this.onAcceptReply,
   }) : super(session) {
@@ -32,8 +33,24 @@ class CommentsViewModel extends SessionViewModel {
   final ProfileRepository? profiles;
   final int postId;
   final bool forum;
+  int articleAuthorId;
   bool canAcceptReplies;
   final Future<void> Function(int replyId)? onAcceptReply;
+
+  void setArticleAuthorId(int value, {bool notify = true}) {
+    if (articleAuthorId == value) return;
+    articleAuthorId = value;
+    if (notify && !disposed) notifyListeners();
+  }
+
+  bool get isArticleAuthor =>
+      isLoggedIn &&
+      !forum &&
+      articleAuthorId > 0 &&
+      articleAuthorId == session.profile?.id;
+
+  bool canPinComment(Comment comment) =>
+      canPin && isArticleAuthor && comment.parentId == 0 && !comment.pending;
 
   CommentCapabilities? get capabilities => repository is CommentCapabilities
       ? repository as CommentCapabilities
@@ -213,11 +230,21 @@ class CommentsViewModel extends SessionViewModel {
     );
   }
 
-  Future<bool> toggleSticky(Comment comment) => !canPin
+  Future<bool> toggleSticky(Comment comment) => !canPinComment(comment)
       ? Future.value(false)
       : _mutate((isCurrent) async {
-          await repository.toggleSticky(comment.id);
-          if (isCurrent()) await comments.refresh();
+          final pinned = await repository.toggleSticky(comment.id);
+          if (!isCurrent()) return;
+          for (final item in comments.items) {
+            if (item.id == comment.id) {
+              if (item.isSticky != pinned) {
+                comments.replaceItem(_copy(item, isSticky: pinned));
+              }
+            } else if (pinned && item.isSticky) {
+              comments.replaceItem(_copy(item, isSticky: false));
+            }
+          }
+          await comments.refresh();
         });
 
   Future<bool> like(Comment comment) => _mutate((isCurrent) async {
@@ -246,6 +273,7 @@ class CommentsViewModel extends SessionViewModel {
   Comment _copy(
     Comment value, {
     LikeState? like,
+    bool? isSticky,
     List<Comment>? children,
     int? remainingReplies,
   }) => Comment(
@@ -261,12 +289,13 @@ class CommentsViewModel extends SessionViewModel {
     rawText: value.rawText,
     likes: like?.count ?? value.likes,
     isLiked: like?.isLiked ?? value.isLiked,
-    isSticky: value.isSticky,
+    isSticky: isSticky ?? value.isSticky,
     isHighlighted: value.isHighlighted,
     isAccepted: value.isAccepted,
     pending: value.pending,
     floorNo: value.floorNo,
     replyTo: value.replyTo,
+    editedAt: value.editedAt,
     remainingReplies: remainingReplies ?? value.remainingReplies,
     parts: value.parts,
     children: children ?? value.children,

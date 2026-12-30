@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import '../../app/app_settings.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../design_system/components/media_image.dart';
 import '../../platform/playback/playback_adapter.dart';
@@ -28,9 +29,13 @@ class MusicPlayerPanel extends StatefulWidget {
     this.lyricsLoading = false,
     this.onPrevious,
     this.onNext,
+    this.onWrapToFirst,
     this.onOpenQueue,
     this.onReport,
     this.reattachedSource,
+    this.repeatMode = MusicRepeatMode.off,
+    this.autoPlayNext = false,
+    this.onRepeatModeChanged,
   });
 
   final PlaybackAdapter player;
@@ -45,9 +50,13 @@ class MusicPlayerPanel extends StatefulWidget {
   final bool lyricsLoading;
   final VoidCallback? onPrevious;
   final VoidCallback? onNext;
+  final VoidCallback? onWrapToFirst;
   final VoidCallback? onOpenQueue;
   final VoidCallback? onReport;
   final String? reattachedSource;
+  final MusicRepeatMode repeatMode;
+  final bool autoPlayNext;
+  final ValueChanged<MusicRepeatMode>? onRepeatModeChanged;
 
   @override
   State<MusicPlayerPanel> createState() => _MusicPlayerPanelState();
@@ -71,6 +80,9 @@ class _MusicPlayerPanelState extends State<MusicPlayerPanel> {
   bool _userScrolling = false;
   Timer? _resumeFollowTimer;
   String? _pendingReattachSource;
+  int _trackRevision = 0;
+  int _completedRevision = -1;
+  bool _pendingAutoPlayAfterOpen = false;
 
   bool _isAlreadyOpenFor(String source) {
     if (source.isEmpty ||
@@ -93,10 +105,11 @@ class _MusicPlayerPanelState extends State<MusicPlayerPanel> {
   void initState() {
     super.initState();
     _pendingReattachSource = widget.reattachedSource;
+    _syncLooping();
     widget.player.addListener(_onPlayback);
     _resetLyrics();
     if (widget.source.isNotEmpty && !_isAlreadyOpenFor(widget.source)) {
-      unawaited(widget.player.open(widget.source));
+      _openTrack(widget.source, autoPlay: false);
     }
   }
 
@@ -108,6 +121,11 @@ class _MusicPlayerPanelState extends State<MusicPlayerPanel> {
       widget.player.addListener(_onPlayback);
       _pendingReattachSource = widget.reattachedSource;
     }
+    if (oldWidget.repeatMode != widget.repeatMode ||
+        oldWidget.player != widget.player) {
+      _controls = _controlState;
+      _syncLooping();
+    }
     if (oldWidget.lrcLines != widget.lrcLines ||
         oldWidget.source != widget.source ||
         oldWidget.player != widget.player) {
@@ -115,14 +133,105 @@ class _MusicPlayerPanelState extends State<MusicPlayerPanel> {
     }
     if (oldWidget.source != widget.source ||
         oldWidget.player != widget.player) {
+      final autoPlay = _pendingAutoPlayAfterOpen;
+      _pendingAutoPlayAfterOpen = false;
+      _trackRevision++;
+      _completedRevision = -1;
       _dragPosition = null;
       _lastScrolledLine = -2;
       _pendingInstantCenter = true;
       _userScrolling = false;
       _resumeFollowTimer?.cancel();
       if (widget.source.isNotEmpty && !_isAlreadyOpenFor(widget.source)) {
-        unawaited(widget.player.open(widget.source));
+        _openTrack(widget.source, autoPlay: autoPlay);
       }
+    }
+  }
+
+  void _syncLooping() {
+    final shouldLoop = widget.repeatMode == MusicRepeatMode.one;
+    if (widget.player.looping != shouldLoop) {
+      unawaited(widget.player.setLooping(shouldLoop));
+    }
+  }
+
+  void _openTrack(String source, {required bool autoPlay}) {
+    final rev = _trackRevision;
+    unawaited(
+      widget.player.open(source).then((_) {
+        if (!mounted || rev != _trackRevision) return;
+        final player = widget.player;
+        if (autoPlay &&
+            player.initialized &&
+            player.error == null &&
+            !player.playing) {
+          unawaited(player.play());
+        }
+      }),
+    );
+  }
+
+  Future<void> _restartCurrentTrack() async {
+    final rev = _trackRevision;
+    final player = widget.player;
+    await player.seek(Duration.zero);
+    if (!mounted ||
+        rev != _trackRevision ||
+        !identical(widget.player, player)) {
+      return;
+    }
+    if (player.initialized && player.error == null && !player.playing) {
+      await player.play();
+    }
+  }
+
+  void _cycleRepeatMode() {
+    final next = widget.repeatMode.next;
+    unawaited(widget.player.setLooping(next == MusicRepeatMode.one));
+    widget.onRepeatModeChanged?.call(next);
+  }
+
+  void _checkTrackCompletion() {
+    final player = widget.player;
+    final dur = player.duration;
+    final pos = player.position;
+    final atEnd =
+        player.initialized &&
+        player.error == null &&
+        !player.looping &&
+        dur >= const Duration(seconds: 1) &&
+        pos >= dur - const Duration(milliseconds: 350) &&
+        (!player.playing || pos >= dur);
+
+    if (!atEnd) {
+      if (dur > const Duration(seconds: 2) &&
+          pos < dur - const Duration(seconds: 2)) {
+        _completedRevision = -1;
+      }
+      return;
+    }
+
+    if (_completedRevision == _trackRevision) return;
+
+    switch (widget.repeatMode) {
+      case MusicRepeatMode.one:
+        return;
+      case MusicRepeatMode.all:
+        _completedRevision = _trackRevision;
+        if (widget.onNext != null) {
+          _pendingAutoPlayAfterOpen = true;
+          widget.onNext!();
+        } else if (widget.onWrapToFirst != null) {
+          _pendingAutoPlayAfterOpen = true;
+          widget.onWrapToFirst!();
+        } else {
+          unawaited(_restartCurrentTrack());
+        }
+      case MusicRepeatMode.off:
+        if (!widget.autoPlayNext || widget.onNext == null) return;
+        _completedRevision = _trackRevision;
+        _pendingAutoPlayAfterOpen = true;
+        widget.onNext!();
     }
   }
 
@@ -136,6 +245,8 @@ class _MusicPlayerPanelState extends State<MusicPlayerPanel> {
   }
 
   void _onPlayback() {
+    if (!mounted) return;
+    _checkTrackCompletion();
     final current = _activeLrcIndex(widget.player.position);
     if (current == _activeIndex && _controls == _controlState) return;
     setState(() {
@@ -885,6 +996,23 @@ class _MusicPlayerPanelState extends State<MusicPlayerPanel> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
+              IconButton(
+                key: const ValueKey('music-repeat-mode-button'),
+                visualDensity: VisualDensity.compact,
+                tooltip: widget.repeatMode.label,
+                onPressed: widget.onRepeatModeChanged != null
+                    ? _cycleRepeatMode
+                    : null,
+                icon: Icon(
+                  widget.repeatMode == MusicRepeatMode.one
+                      ? Icons.repeat_one_rounded
+                      : Icons.repeat_rounded,
+                  size: 21,
+                  color: widget.repeatMode == MusicRepeatMode.off
+                      ? scheme.onSurfaceVariant.withValues(alpha: 0.65)
+                      : scheme.primary,
+                ),
+              ),
               IconButton(
                 visualDensity: VisualDensity.compact,
                 tooltip: '快退 10 秒',

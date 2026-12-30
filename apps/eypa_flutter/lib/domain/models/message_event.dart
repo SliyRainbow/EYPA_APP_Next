@@ -17,6 +17,12 @@ class MessageArrived extends MessageEvent {
   final ChatMessage message;
 }
 
+class MessageRecalled extends MessageEvent {
+  const MessageRecalled(this.userId, this.message);
+  final int userId;
+  final ChatMessage message;
+}
+
 class NotificationArrived extends MessageEvent {
   const NotificationArrived(this.notification);
   final MessageSummary notification;
