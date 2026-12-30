@@ -3,6 +3,7 @@ import 'package:eypa/core/media/media_image_cache.dart';
 import 'package:eypa/design_system/components/media_image.dart';
 import 'package:eypa/features/resources/resource_gallery_pager.dart';
 import 'package:eypa/features/resources/gallery_screen.dart';
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -306,11 +307,234 @@ void main() {
       );
       await tester.pumpWidget(viewer(['asset:assets/demo/gallery.webp']));
       await tester.pumpAndSettle();
+      final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+      expect(scaffold.backgroundColor, Colors.black);
+      expect(scaffold.extendBodyBehindAppBar, isTrue);
       expect(find.text('1 / 1'), findsOneWidget);
       await tester.pumpWidget(viewer([]));
       await tester.pumpAndSettle();
       expect(find.text('0 / 0'), findsOneWidget);
       expect(find.text('暂无图片'), findsOneWidget);
+      final emptyTheme = Theme.of(tester.element(find.text('暂无图片')));
+      expect(emptyTheme.brightness, Brightness.dark);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  testWidgets(
+    'double-tap toggles focal-point zoom, clamps edge taps, gates pager physics, and does not toggle chrome',
+    (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final fixture = MediaFixture();
+      final images = MediaImageCache(fixture.access, fixture.session);
+      addTearDown(() {
+        images.dispose();
+        fixture.dispose();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: GalleryScreen(
+            sources: const [
+              'asset:assets/demo/gallery.webp',
+              'asset:assets/demo/gallery.webp',
+            ],
+            images: images,
+            onSave: (_) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final viewer = tester.widget<InteractiveViewer>(
+        find.byType(InteractiveViewer),
+      );
+      final controller = viewer.transformationController!;
+      expect(viewer.minScale, 1.0);
+      expect(viewer.maxScale, 4.0);
+      expect(controller.value.getMaxScaleOnAxis(), closeTo(1.0, 0.001));
+      expect(
+        tester.widget<PageView>(find.byType(PageView)).physics,
+        isA<PageScrollPhysics>(),
+      );
+
+      final chromeOpacityFinder = find.ancestor(
+        of: find.byType(AppBar),
+        matching: find.byType(AnimatedOpacity),
+      );
+      expect(tester.widget<AnimatedOpacity>(chromeOpacityFinder).opacity, 1.0);
+
+      // Double-tap near the bottom-right edge to verify focal-point zoom and clamping.
+      const edgePoint = Offset(395, 795);
+      await tester.tapAt(edgePoint);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(edgePoint);
+      await tester.pumpAndSettle();
+
+      expect(controller.value.getMaxScaleOnAxis(), closeTo(2.5, 0.001));
+      final translation = controller.value.getTranslation();
+      expect(translation.x, inInclusiveRange(-600.0, 0.0));
+      expect(translation.y, inInclusiveRange(-1200.0, 0.0));
+      expect(
+        tester.widget<PageView>(find.byType(PageView)).physics,
+        isA<NeverScrollableScrollPhysics>(),
+      );
+      // Double-tap must not trigger single-tap chrome toggle.
+      expect(tester.widget<AnimatedOpacity>(chromeOpacityFinder).opacity, 1.0);
+
+      // Second double-tap resets back to 1.0x and restores PageScrollPhysics.
+      await tester.tapAt(edgePoint);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(edgePoint);
+      await tester.pumpAndSettle();
+
+      expect(controller.value, equals(Matrix4.identity()));
+      expect(
+        tester.widget<PageView>(find.byType(PageView)).physics,
+        isA<PageScrollPhysics>(),
+      );
+      expect(tester.widget<AnimatedOpacity>(chromeOpacityFinder).opacity, 1.0);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  testWidgets(
+    'page change and source updates reset zoom state and restore pager physics',
+    (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final fixture = MediaFixture();
+      final images = MediaImageCache(fixture.access, fixture.session);
+      addTearDown(() {
+        images.dispose();
+        fixture.dispose();
+      });
+      Widget buildGallery(List<String> sources) => MaterialApp(
+        home: GalleryScreen(sources: sources, images: images, onSave: (_) {}),
+      );
+      await tester.pumpWidget(
+        buildGallery(const [
+          'asset:assets/demo/gallery.webp',
+          'asset:assets/demo/gallery.webp',
+        ]),
+      );
+      await tester.pumpAndSettle();
+
+      final controller = tester
+          .widget<InteractiveViewer>(find.byType(InteractiveViewer))
+          .transformationController!;
+      const center = Offset(200, 400);
+      await tester.tapAt(center);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(center);
+      await tester.pumpAndSettle();
+
+      expect(controller.value.getMaxScaleOnAxis(), closeTo(2.5, 0.001));
+      expect(
+        tester.widget<PageView>(find.byType(PageView)).physics,
+        isA<NeverScrollableScrollPhysics>(),
+      );
+
+      // Programmatic page change triggers onPageChanged and resets zoom.
+      tester.widget<PageView>(find.byType(PageView)).controller!.jumpToPage(1);
+      await tester.pumpAndSettle();
+
+      expect(find.text('2 / 2'), findsOneWidget);
+      expect(controller.value, equals(Matrix4.identity()));
+      expect(
+        tester.widget<PageView>(find.byType(PageView)).physics,
+        isA<PageScrollPhysics>(),
+      );
+
+      // Zoom again, then update sources to verify didUpdateWidget resets zoom.
+      await tester.tapAt(center);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(center);
+      await tester.pumpAndSettle();
+      expect(controller.value.getMaxScaleOnAxis(), closeTo(2.5, 0.001));
+
+      await tester.pumpWidget(
+        buildGallery(const ['asset:assets/demo/gallery.webp']),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('1 / 1'), findsOneWidget);
+      expect(controller.value, equals(Matrix4.identity()));
+      expect(
+        tester.widget<PageView>(find.byType(PageView)).physics,
+        isA<PageScrollPhysics>(),
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  testWidgets(
+    'single tap toggles translucent chrome visibility and pointer interception',
+    (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final fixture = MediaFixture();
+      final images = MediaImageCache(fixture.access, fixture.session);
+      String? saved;
+      addTearDown(() {
+        images.dispose();
+        fixture.dispose();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: GalleryScreen(
+            sources: const ['asset:assets/demo/gallery.webp'],
+            images: images,
+            onSave: (source) => saved = source,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final chromeOpacityFinder = find.ancestor(
+        of: find.byType(AppBar),
+        matching: find.byType(AnimatedOpacity),
+      );
+      final chromeIgnoreFinder = find.ancestor(
+        of: find.byType(AppBar),
+        matching: find.byType(IgnorePointer),
+      );
+
+      expect(tester.widget<AnimatedOpacity>(chromeOpacityFinder).opacity, 1.0);
+      expect(
+        tester.widget<IgnorePointer>(chromeIgnoreFinder.first).ignoring,
+        isFalse,
+      );
+
+      // Single tap hides overlay chrome.
+      await tester.tapAt(const Offset(200, 400));
+      await tester.pump(kDoubleTapTimeout);
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<AnimatedOpacity>(chromeOpacityFinder).opacity, 0.0);
+      expect(
+        tester.widget<IgnorePointer>(chromeIgnoreFinder.first).ignoring,
+        isTrue,
+      );
+
+      // Single tap shows overlay chrome again and save button remains wired.
+      await tester.tapAt(const Offset(200, 400));
+      await tester.pump(kDoubleTapTimeout);
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<AnimatedOpacity>(chromeOpacityFinder).opacity, 1.0);
+      expect(
+        tester.widget<IgnorePointer>(chromeIgnoreFinder.first).ignoring,
+        isFalse,
+      );
+      await tester.tap(find.byTooltip('保存图片'));
+      await tester.pump();
+      expect(saved, 'asset:assets/demo/gallery.webp');
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
