@@ -31,6 +31,7 @@ class NextResourceRepository
   final _details = <String, Future<Resource>>{};
   final _reactions = <int, Resource>{};
   final _lyricsCache = <String, String>{};
+  final _subtitleCache = <String, String>{};
   List<TaxonomyTerm>? _taxonomyCache;
 
   Resource _decode(JsonMap value, {String? reason}) =>
@@ -852,6 +853,39 @@ class NextResourceRepository
   }
 
   @override
+  Future<String> fetchSubtitleText(String source) async {
+    final key = '${client.session.generation}:$source';
+    final cached = _subtitleCache[key];
+    if (cached != null) return cached;
+    final coordinator = media;
+    if (coordinator == null || source.isEmpty) return '';
+    final owner = client.session.generation;
+    final authorized = await coordinator.authorize(source);
+    _checkOwner(owner);
+    final request = http.Request('GET', authorized.uri)
+      ..followRedirects = false
+      ..headers.addAll(authorized.headers);
+    final response = await sendHttpRequest(
+      coordinator.transport,
+      request,
+    ).timeout(const Duration(seconds: 20));
+    final bytes = await readBounded(
+      response.stream,
+      2 * 1024 * 1024,
+    ).timeout(const Duration(seconds: 20));
+    if (response.statusCode != 200) {
+      throw ApiException('字幕暂时无法加载', statusCode: response.statusCode);
+    }
+    _checkOwner(owner);
+    final decoded = utf8.decode(bytes, allowMalformed: true);
+    _subtitleCache[key] = decoded;
+    while (_subtitleCache.length > 24) {
+      _subtitleCache.remove(_subtitleCache.keys.first);
+    }
+    return decoded;
+  }
+
+  @override
   Future<List<VideoDanmakuItem>> fetchEpisodeDanmaku(
     int episodeId, {
     int? fromMs,
@@ -1235,6 +1269,7 @@ class NextResourceRepository
     _details.clear();
     _reactions.clear();
     _lyricsCache.clear();
+    _subtitleCache.clear();
     _taxonomyCache = null;
     _cursor.clear();
     _followingCursor.clear();

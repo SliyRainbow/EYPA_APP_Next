@@ -885,6 +885,15 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
                         onToggleDanmaku: model.toggleDanmakuEnabled,
                         onComposeDanmaku: _openDanmakuComposer,
                         onOpenDanmakuSettings: _openDanmakuSettings,
+                        subtitleTracks: model.activeSubtitleTracks,
+                        activeSubtitleTrackId: model.activeSubtitleTrackId,
+                        subtitleCues: model.subtitleCues,
+                        subtitleOffset: model.subtitleOffset,
+                        subtitleLoading: model.subtitleLoading,
+                        subtitleNotice: model.subtitleNotice,
+                        onSelectSubtitleTrack: (trackId) =>
+                            unawaited(model.selectSubtitleTrack(trackId)),
+                        onChangeSubtitleOffset: model.setSubtitleOffset,
                         resumeKey: _resumeKeyFor(resource, model.episode),
                         resolveResumePosition: (duration) =>
                             _settings.resumePositionFor(
