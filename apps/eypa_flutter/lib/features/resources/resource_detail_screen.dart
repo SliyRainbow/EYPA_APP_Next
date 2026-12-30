@@ -309,6 +309,8 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
               widget.model.resource.episodes,
               widget.model.episode,
               resource: widget.model.resource,
+              repeatMode: _settings.musicRepeatMode,
+              autoPlayNext: _settings.autoPlayNextEpisode,
             ) ==
             true;
     if (_sessionAttached) {
@@ -847,6 +849,9 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
                 lrcLines: model.lrcLines,
                 lyricsText: model.lyricsText,
                 lyricsLoading: model.lyricsLoading,
+                repeatMode: _settings.musicRepeatMode,
+                autoPlayNext: _settings.autoPlayNextEpisode,
+                onRepeatModeChanged: _settings.setMusicRepeatMode,
                 onPrevious: resource.episodes.length > 1 && model.episode > 0
                     ? () => model.selectEpisode(model.episode - 1)
                     : null,
@@ -854,6 +859,9 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
                     resource.episodes.length > 1 &&
                         model.episode + 1 < resource.episodes.length
                     ? () => model.selectEpisode(model.episode + 1)
+                    : null,
+                onWrapToFirst: resource.episodes.length > 1
+                    ? () => model.selectEpisode(0)
                     : null,
                 onOpenQueue: resource.episodes.length > 1
                     ? _selectEpisode
