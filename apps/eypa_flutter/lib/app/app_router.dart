@@ -76,6 +76,7 @@ class AppRouter {
   }
 
   Future<bool> resource(BuildContext context, Resource summary) async {
+    final reattached = dependencies.backgroundMusic.takePlayerFor(summary.id);
     final model = ResourceDetailViewModel(
       dependencies.resources,
       summary,
@@ -86,10 +87,11 @@ class AppRouter {
       userCenter: dependencies.userCenter,
       videoRoomGateway: dependencies.videoRooms,
       initialDanmakuEnabled: dependencies.settings.defaultDanmakuEnabled,
+      initialEpisode: reattached?.episode ?? 0,
     );
-    final player = dependencies.createPlayer(
-      music: summary.kind == ResourceKind.music,
-    );
+    final player =
+        reattached?.player ??
+        dependencies.createPlayer(music: summary.kind == ResourceKind.music);
     await _push(
       context,
       ResourceDetailScreen(
@@ -100,6 +102,7 @@ class AppRouter {
         settings: dependencies.settings,
         images: dependencies.images,
         player: player,
+        reattachedSource: reattached?.source,
         comments: CommentsViewModel(
           dependencies.comments,
           summary.id,

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
+import '../../design_system/components/state_panel.dart';
 import '../../design_system/components/user_avatar.dart';
 import '../../domain/models/message_content.dart';
 import '../../domain/models/message_summary.dart';
@@ -238,6 +239,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                         listenable: widget.model.messages,
                         builder: (context, _) {
                           final list = widget.model.messages;
+                          final retryAction = widget.model.initialized
+                              ? list.loadNext
+                              : widget.model.initialize;
+                          if (list.items.isEmpty &&
+                              !list.loading &&
+                              list.error != null) {
+                            return StatePanel(
+                              message: list.error!,
+                              icon: Icons.error_outline_rounded,
+                              action: retryAction,
+                            );
+                          }
                           return ListView.separated(
                             controller: _scroll,
                             reverse: true,
@@ -254,18 +267,24 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                   child: CircularProgressIndicator(),
                                 );
                               }
+                              if (list.error != null) {
+                                return StatePanel(
+                                  message: list.error!,
+                                  icon: Icons.error_outline_rounded,
+                                  action: retryAction,
+                                );
+                              }
                               return Center(
                                 child: TextButton(
                                   onPressed: list.hasMore
                                       ? list.loadNext
                                       : null,
                                   child: Text(
-                                    list.error ??
-                                        (list.items.isEmpty
-                                            ? '开始你们的对话'
-                                            : list.hasMore
-                                            ? '加载更早消息'
-                                            : '没有更早的消息'),
+                                    list.items.isEmpty
+                                        ? '开始你们的对话'
+                                        : list.hasMore
+                                        ? '加载更早消息'
+                                        : '没有更早的消息',
                                   ),
                                 ),
                               );

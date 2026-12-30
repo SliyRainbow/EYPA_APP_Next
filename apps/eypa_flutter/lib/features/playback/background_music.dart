@@ -4,24 +4,65 @@ import '../../domain/models/resource.dart';
 import '../../platform/playback/media_session_service.dart';
 import '../../platform/playback/playback_adapter.dart';
 
+/// Detached active music player returned to a reopened detail route.
+typedef ReattachedMusicPlayer = ({
+  PlaybackAdapter player,
+  int episode,
+  String? source,
+});
+
 /// Owns at most one music player after its detail route is removed.
 /// Keeps no page, BuildContext, transport grant or view model.
 class BackgroundMusic extends ChangeNotifier {
   BackgroundMusic(this._service);
   final MediaSessionService _service;
   PlaybackAdapter? _player;
+  Resource? _resource;
   List<Episode> _tracks = const [];
   int _index = 0, _revision = 0;
   MediaSessionMetadata? _metadata;
+  String? _error;
   (bool, bool, int)? _lastState;
   int _lastPosition = 0;
   final _clock = Stopwatch();
   bool _closed = false;
   bool _queued = false;
+
   bool get active => _player != null;
+  Resource? get resource => _resource;
   String get title => _metadata?.title ?? '';
+  String get artist => _metadata?.artist ?? '';
+  String get album => _metadata?.album ?? '';
+  String get cover => _resource?.cover ?? '';
+  int get trackIndex => _index;
   bool get playing => _player?.playing ?? false;
+  bool get hasPrevious => _index > 0;
   bool get hasNext => _index + 1 < _tracks.length;
+  String? get error => _error;
+  Listenable? get playbackListenable => _player;
+
+  Duration get position => _player?.position ?? Duration.zero;
+
+  Duration get duration {
+    final playerDuration = _player?.duration ?? Duration.zero;
+    if (playerDuration > Duration.zero) return playerDuration;
+    final metaMs = _metadata?.durationMs ?? 0;
+    if (metaMs > 0) return Duration(milliseconds: metaMs);
+    if (_index >= 0 && _index < _tracks.length) {
+      final trackMs = _tracks[_index].durationMs ?? 0;
+      if (trackMs > 0) return Duration(milliseconds: trackMs);
+    }
+    return Duration.zero;
+  }
+
+  double get progress {
+    final total = duration.inMilliseconds;
+    if (total <= 0) return 0;
+    return (position.inMilliseconds / total).clamp(0.0, 1.0);
+  }
+
+  bool hasPlayerFor(int resourceId) =>
+      _player != null && _resource?.id == resourceId;
 
   // Handoff happens during route disposal. Avoid dirtying the shell while
   // Flutter is finalizing the element tree.
@@ -42,8 +83,9 @@ class BackgroundMusic extends ChangeNotifier {
     PlaybackAdapter player,
     MediaSessionMetadata metadata,
     List<Episode> queue,
-    int index,
-  ) {
+    int index, {
+    Resource? resource,
+  }) {
     if (_closed ||
         metadata.isVideo ||
         !player.playing ||
@@ -53,10 +95,12 @@ class BackgroundMusic extends ChangeNotifier {
       return false;
     }
     stop();
+    _resource = resource;
     _tracks = List.unmodifiable(queue);
     _index = index;
     _player = player;
     _metadata = metadata;
+    _error = null;
     _service.attachOwner(
       this,
       MediaSessionCommandHandler(
@@ -64,7 +108,7 @@ class BackgroundMusic extends ChangeNotifier {
         onPause: () => unawaited(player.pause()),
         onToggle: toggle,
         onSeek: (value) => unawaited(player.seek(value)),
-        onPrevious: () => unawaited(_select(_index - 1)),
+        onPrevious: previous,
         onNext: next,
         onStop: stop,
         isHandoff: true,
@@ -76,8 +120,59 @@ class BackgroundMusic extends ChangeNotifier {
     return true;
   }
 
+  /// Detaches background ownership for [resourceId] without disposing the
+  /// active [PlaybackAdapter], so [ResourceDetailScreen] can reattach cleanly.
+  ReattachedMusicPlayer? takePlayerFor(int resourceId) {
+    final player = _player;
+    final currentResource = _resource;
+    if (player == null ||
+        currentResource == null ||
+        currentResource.id != resourceId) {
+      return null;
+    }
+    final episodeIndex = _index;
+    final activeSource = (episodeIndex >= 0 && episodeIndex < _tracks.length)
+        ? _tracks[episodeIndex].url
+        : player.currentSource;
+    _revision++;
+    _player = null;
+    _resource = null;
+    _metadata = null;
+    _tracks = const [];
+    _index = 0;
+    _error = null;
+    _lastState = null;
+    _clock.stop();
+    _service.detachOwner(this);
+    player.removeListener(_sync);
+    _changed();
+    return (player: player, episode: episodeIndex, source: activeSource);
+  }
+
   void toggle() => unawaited(_player?.toggle());
+  void previous() => unawaited(_select(_index - 1));
   void next() => unawaited(_select(_index + 1));
+
+  Future<void> retry() async {
+    final player = _player;
+    if (_closed || player == null || _index < 0 || _index >= _tracks.length) {
+      return;
+    }
+    final track = _tracks[_index];
+    if (track.url.isEmpty) return;
+    final token = ++_revision;
+    _error = null;
+    _lastState = null;
+    _changed();
+    await player.open(track.url);
+    if (_closed || token != _revision || !identical(_player, player)) return;
+    if (player.error != null) {
+      _error = player.error;
+      _changed();
+      return;
+    }
+    if (player.initialized) await player.play();
+  }
 
   Future<void> _select(int index) async {
     final player = _player;
@@ -89,6 +184,7 @@ class BackgroundMusic extends ChangeNotifier {
     if (track.url.isEmpty) return;
     final token = ++_revision;
     _index = index;
+    _error = null;
     final metadata = MediaSessionMetadata(
       assetId:
           '${old.assetId.split(':').first}:${track.id > 0 ? track.id : index}',
@@ -105,25 +201,37 @@ class BackgroundMusic extends ChangeNotifier {
     unawaited(_service.updateMetadata(this, metadata));
     _changed();
     await player.open(track.url);
-    if (token == _revision && player.initialized) await player.play();
+    if (_closed || token != _revision || !identical(_player, player)) return;
+    if (player.error != null) {
+      _error = player.error;
+      _changed();
+      return;
+    }
+    if (player.initialized) await player.play();
   }
 
   void _sync() {
     final player = _player;
     if (player == null) return;
+    final playerError = player.error;
+    if (playerError != null) {
+      if (_error != playerError) {
+        _error = playerError;
+        _clock.stop();
+        _changed();
+      }
+      return;
+    }
+    if (_error != null) {
+      _error = null;
+      _changed();
+    }
     final pos = player.position.inMilliseconds;
     final state = (
       player.playing,
       player.buffering,
       player.duration.inMilliseconds,
     );
-    if (player.error != null) {
-      final token = _revision;
-      scheduleMicrotask(() {
-        if (token == _revision) stop();
-      });
-      return;
-    }
     final elapsed = _clock.elapsedMilliseconds;
     final estimated = _lastPosition + ((_lastState?.$1 ?? false) ? elapsed : 0);
     if (state == _lastState &&
@@ -155,8 +263,11 @@ class BackgroundMusic extends ChangeNotifier {
     if (player == null) return;
     _revision++;
     _player = null;
+    _resource = null;
     _metadata = null;
     _tracks = const [];
+    _index = 0;
+    _error = null;
     _lastState = null;
     _clock.stop();
     _service.detachOwner(this);

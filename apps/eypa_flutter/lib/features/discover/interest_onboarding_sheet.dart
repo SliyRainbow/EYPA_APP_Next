@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../domain/models/recommendation_preferences.dart';
 
 class InterestOnboardingSheet extends StatefulWidget {
@@ -49,7 +50,7 @@ class _InterestOnboardingSheetState extends State<InterestOnboardingSheet> {
       if (!mounted) return;
       setState(() {
         _submitting = false;
-        _error = exception.toString();
+        _error = formatUserError(exception, fallback: '保存兴趣偏好失败，请稍后重试');
       });
     }
   }
@@ -67,7 +68,7 @@ class _InterestOnboardingSheetState extends State<InterestOnboardingSheet> {
       if (!mounted) return;
       setState(() {
         _submitting = false;
-        _error = exception.toString();
+        _error = formatUserError(exception, fallback: '操作失败，请稍后重试');
       });
     }
   }

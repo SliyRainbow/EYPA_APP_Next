@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/utils/error_formatter.dart';
 import '../../domain/models/commerce.dart';
 
 class AddressEditorSheet extends StatefulWidget {
@@ -90,7 +91,7 @@ class _AddressEditorSheetState extends State<AddressEditorSheet> {
     } catch (exception) {
       if (mounted) {
         setState(() {
-          _error = exception.toString();
+          _error = formatUserError(exception, fallback: '保存收货地址失败，请稍后重试');
           _saving = false;
         });
       }

@@ -32,6 +32,7 @@ class VideoPlayerAdapter extends PlaybackAdapter {
   late int _generation;
   VideoPlayerController? _controller;
   PlaybackSource? _source;
+  String? _currentSource;
   int _revision = 0;
   bool _disposed = false;
   double _preferredSpeed = 1.0;
@@ -65,6 +66,8 @@ class VideoPlayerAdapter extends PlaybackAdapter {
   double get volume => _controller?.value.volume ?? _preferredVolume;
   @override
   bool get looping => _controller?.value.isLooping ?? _preferredLooping;
+  @override
+  String? get currentSource => _currentSource;
   static String _platformErrorMessage(PlatformException error) {
     final text = '${error.code} ${error.message ?? ''} ${error.details ?? ''}'
         .toLowerCase();
@@ -101,6 +104,7 @@ class VideoPlayerAdapter extends PlaybackAdapter {
       return;
     }
     onOpen?.call(this);
+    _currentSource = source;
     final resumeBackgroundLoads = deferBackgroundLoads?.call();
     _resumeBackgroundLoads = resumeBackgroundLoads;
     _error = null;
@@ -286,6 +290,7 @@ class VideoPlayerAdapter extends PlaybackAdapter {
     final route = _source;
     _controller = null;
     _source = null;
+    _currentSource = null;
     final cancelled = _cancelOpen;
     _cancelOpen = null;
     cancelled?.complete();

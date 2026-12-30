@@ -26,7 +26,10 @@ class MallViewModel extends PagedListViewModel<StorefrontProduct> {
   StorefrontDiscovery discovery = StorefrontDiscovery();
   List<String> suggestions = const [];
   int? selectedRootCategoryId;
-  bool _closed = false, _metaLoaded = false;
+  bool _closed = false;
+  bool _categoriesLoaded = false;
+  bool _discoveryLoaded = false;
+  bool _metaLoading = false;
   int _suggestRev = 0;
 
   int? get categoryId => _query.categoryId;
@@ -50,19 +53,43 @@ class MallViewModel extends PagedListViewModel<StorefrontProduct> {
   }
 
   Future<void> loadMetadata() async {
-    if (_closed || _metaLoaded) return;
-    _metaLoaded = true;
+    if (_closed || _metaLoading || (_categoriesLoaded && _discoveryLoaded)) {
+      return;
+    }
+    _metaLoading = true;
+    var changed = false;
+    final tasks = <Future<void>>[];
+    if (!_categoriesLoaded) {
+      tasks.add(() async {
+        try {
+          final loaded = await repository.categories();
+          if (_closed) return;
+          categories = List.unmodifiable(loaded);
+          _categoriesLoaded = true;
+          changed = true;
+        } catch (_) {
+          // Leave _categoriesLoaded false so subsequent refreshes retry.
+        }
+      }());
+    }
+    if (!_discoveryLoaded) {
+      tasks.add(() async {
+        try {
+          final loaded = await repository.discovery();
+          if (_closed) return;
+          discovery = loaded;
+          _discoveryLoaded = true;
+          changed = true;
+        } catch (_) {
+          // Leave _discoveryLoaded false so subsequent refreshes retry.
+        }
+      }());
+    }
     try {
-      final results = await Future.wait<Object>([
-        repository.categories().catchError((_) => const <ProductCategory>[]),
-        repository.discovery().catchError((_) => StorefrontDiscovery()),
-      ]);
-      if (_closed) return;
-      categories = List.unmodifiable(results[0] as List<ProductCategory>);
-      discovery = results[1] as StorefrontDiscovery;
-      notifyListeners();
-    } catch (_) {
-      _metaLoaded = false;
+      await Future.wait(tasks);
+    } finally {
+      _metaLoading = false;
+      if (!_closed && changed) notifyListeners();
     }
   }
 
@@ -341,7 +368,7 @@ class _MallScreenState extends State<MallScreen> {
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 1160),
                     child: RefreshIndicator(
-                      onRefresh: model.refresh,
+                      onRefresh: model.initialize,
                       child: _buildStorefrontBody(
                         context,
                         theme,
@@ -577,7 +604,7 @@ class _MallScreenState extends State<MallScreen> {
         }
 
         if (model.error != null && model.items.isEmpty) {
-          return StatePanel(message: model.error!, action: model.refresh);
+          return StatePanel(message: model.error!, action: model.initialize);
         }
 
         if (model.items.isEmpty) {

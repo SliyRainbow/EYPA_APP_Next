@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../design_system/components/user_avatar.dart';
@@ -1016,7 +1017,7 @@ class _ProductEvaluationsSheetState extends State<_ProductEvaluationsSheet> {
     } catch (exception) {
       if (!mounted) return;
       setState(() {
-        _error = exception.toString();
+        _error = formatUserError(exception, fallback: '加载商品评价失败，请稍后重试');
         _loading = false;
       });
     }

@@ -11,6 +11,7 @@ abstract class PlaybackAdapter extends ChangeNotifier {
   double get playbackSpeed => 1.0;
   double get volume => 1.0;
   bool get looping => false;
+  String? get currentSource => null;
   String? get error;
   Future<void> open(String source);
   Future<void> play() async {

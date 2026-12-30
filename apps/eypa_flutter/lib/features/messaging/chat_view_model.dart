@@ -146,12 +146,14 @@ class ChatViewModel extends SessionViewModel {
     }
   }
 
+  bool get initialized => _initialized;
+
   Future<void> initialize() async {
     if (_initialized || _initializing || disposed || identityInvalid) return;
     _initializing = true;
     unawaited(_loadAvatar());
     final request = revision;
-    await messages.loadNext();
+    await (messages.hasMore ? messages.loadNext() : messages.refresh());
     _initializing = false;
     if (disposed ||
         request != revision ||
