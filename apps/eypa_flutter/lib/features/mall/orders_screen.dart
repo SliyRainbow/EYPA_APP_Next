@@ -20,6 +20,64 @@ import '../../platform/images/image_picker_service.dart';
 import '../../platform/oauth/oauth_launcher.dart';
 import 'order_detail_view_model.dart';
 
+const int _orderSearchMaxLength = 80;
+
+Future<({int added, int skipped})> _reorderOrderLines(
+  CommerceRepository repository,
+  ShopOrder order,
+) async {
+  var added = 0;
+  var skipped = 0;
+  for (final line in order.lines) {
+    final skuId = line.skuId;
+    if (skuId == null || skuId <= 0) {
+      skipped++;
+      continue;
+    }
+    final quantity = line.quantity > 0 ? line.quantity : 1;
+    try {
+      await repository.addToCart(skuId: skuId, quantity: quantity);
+      added++;
+    } catch (_) {
+      skipped++;
+    }
+  }
+  return (added: added, skipped: skipped);
+}
+
+void _showReorderSnackBar(
+  BuildContext context, {
+  required int added,
+  required int skipped,
+  FutureOr<void> Function()? onOpenCart,
+}) {
+  final String message;
+  if (added == 0 && skipped == 0) {
+    message = '该订单暂无可再次购买的商品';
+  } else if (added > 0 && skipped == 0) {
+    message = '已将 $added 件商品加入购物车';
+  } else if (added > 0) {
+    message = '已将 $added 件商品加入购物车，$skipped 件商品暂不可购买已跳过';
+  } else {
+    message = '订单中的 $skipped 件商品均暂不可购买';
+  }
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text(message),
+        action: added > 0 && onOpenCart != null
+            ? SnackBarAction(
+                label: '去购物车',
+                onPressed: () {
+                  unawaited(Future<void>.sync(onOpenCart));
+                },
+              )
+            : null,
+      ),
+    );
+}
+
 class OrdersScreen extends StatefulWidget {
   const OrdersScreen({
     super.key,
@@ -29,6 +87,7 @@ class OrdersScreen extends StatefulWidget {
     required this.onLogin,
     required this.onOpenOrder,
     this.onOpenAfterSales,
+    this.onOpenCart,
     this.demo = false,
   });
 
@@ -38,6 +97,7 @@ class OrdersScreen extends StatefulWidget {
   final VoidCallback onLogin;
   final Future<void> Function(int) onOpenOrder;
   final Future<void> Function()? onOpenAfterSales;
+  final FutureOr<void> Function()? onOpenCart;
   final bool demo;
 
   @override
@@ -45,7 +105,10 @@ class OrdersScreen extends StatefulWidget {
 }
 
 class _OrdersScreenState extends State<OrdersScreen> {
+  final TextEditingController _searchController = TextEditingController();
+  final Set<int> _reorderingOrderIds = <int>{};
   OrderStatus? _statusFilter;
+  String _keyword = '';
   late PagedListViewModel<ShopOrder> _listModel;
 
   @override
@@ -61,15 +124,23 @@ class _OrdersScreenState extends State<OrdersScreen> {
     if (_generation == widget.session.generation) return;
     _generation = widget.session.generation;
     _listModel.dispose();
+    _searchController.clear();
     setState(() {
       _statusFilter = null;
+      _keyword = '';
+      _reorderingOrderIds.clear();
       _rebuildModel();
     });
   }
 
   void _rebuildModel() {
+    final activeKeyword = _keyword.isEmpty ? null : _keyword;
     _listModel = PagedListViewModel<ShopOrder>(
-      (page) => widget.repository.orders(page, status: _statusFilter),
+      (page) => widget.repository.orders(
+        page,
+        status: _statusFilter,
+        keyword: activeKeyword,
+      ),
       (item) => item.id,
     );
   }
@@ -77,6 +148,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   @override
   void dispose() {
     widget.session.removeListener(_identityChanged);
+    _searchController.dispose();
     _listModel.dispose();
     super.dispose();
   }
@@ -89,6 +161,64 @@ class _OrdersScreenState extends State<OrdersScreen> {
       _rebuildModel();
     });
     previous.dispose();
+  }
+
+  void _applySearch() {
+    final trimmed = _searchController.text.trim();
+    final next = trimmed.length > _orderSearchMaxLength
+        ? trimmed.substring(0, _orderSearchMaxLength)
+        : trimmed;
+    if (_keyword == next) return;
+    final previous = _listModel;
+    setState(() {
+      _keyword = next;
+      _rebuildModel();
+    });
+    previous.dispose();
+  }
+
+  void _clearSearch() {
+    _searchController.clear();
+    if (_keyword.isEmpty) {
+      setState(() {});
+      return;
+    }
+    final previous = _listModel;
+    setState(() {
+      _keyword = '';
+      _rebuildModel();
+    });
+    previous.dispose();
+  }
+
+  Future<void> _buyAgain(ShopOrder order) async {
+    if (_reorderingOrderIds.contains(order.id)) return;
+    if (widget.demo) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text('离线演示不执行账号操作')));
+      return;
+    }
+    if (!widget.session.isLoggedIn) {
+      widget.onLogin();
+      return;
+    }
+    final owner = widget.session.generation;
+    setState(() => _reorderingOrderIds.add(order.id));
+    try {
+      final result = await _reorderOrderLines(widget.repository, order);
+      if (!mounted || owner != widget.session.generation) return;
+      _showReorderSnackBar(
+        context,
+        added: result.added,
+        skipped: result.skipped,
+        onOpenCart: widget.onOpenCart,
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _reorderingOrderIds.remove(order.id));
+      }
+    }
   }
 
   @override
@@ -129,6 +259,59 @@ class _OrdersScreenState extends State<OrdersScreen> {
       ),
       body: Column(
         children: [
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 840),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: const ValueKey('orders-search-input'),
+                        controller: _searchController,
+                        maxLength: _orderSearchMaxLength,
+                        textInputAction: TextInputAction.search,
+                        onSubmitted: (_) => _applySearch(),
+                        onChanged: (_) => setState(() {}),
+                        buildCounter:
+                            (
+                              _, {
+                              required currentLength,
+                              required isFocused,
+                              required maxLength,
+                            }) => null,
+                        decoration: InputDecoration(
+                          hintText: '搜索订单号、商品名称、规格或店铺',
+                          prefixIcon: const Icon(Icons.search, size: 20),
+                          suffixIcon: _searchController.text.isNotEmpty
+                              ? IconButton(
+                                  key: const ValueKey('orders-search-clear'),
+                                  tooltip: '清空搜索',
+                                  onPressed: _clearSearch,
+                                  icon: const Icon(Icons.close, size: 18),
+                                )
+                              : null,
+                          isDense: true,
+                          filled: true,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide.none,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.tonal(
+                      key: const ValueKey('orders-search-submit'),
+                      onPressed: _applySearch,
+                      child: const Text('搜索'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
@@ -152,76 +335,109 @@ class _OrdersScreenState extends State<OrdersScreen> {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 840),
                 child: PagedList<ShopOrder>(
-                  key: ValueKey(_statusFilter),
+                  key: ValueKey(
+                    'orders-${_statusFilter?.name ?? 'all'}-$_keyword',
+                  ),
                   model: _listModel,
-                  emptyMessage: '暂时没有相关订单',
+                  emptyMessage: _keyword.isNotEmpty
+                      ? '未找到与“$_keyword”相关的订单'
+                      : '暂时没有相关订单',
                   skeletonBuilder: (_) => const OrderCardSkeleton(),
-                  itemBuilder: (_, order) => Card(
-                    shape: AppTheme.cardShapeOf(scheme, radius: 16),
-                    child: InkWell(
-                      onTap: () async {
-                        final model = _listModel;
-                        await widget.onOpenOrder(order.id);
-                        if (mounted && model == _listModel) {
-                          await model.refresh();
-                        }
-                      },
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
+                  itemBuilder: (_, order) {
+                    final reordering = _reorderingOrderIds.contains(order.id);
+                    return Card(
+                      shape: AppTheme.cardShapeOf(scheme, radius: 16),
+                      child: InkWell(
+                        onTap: () async {
+                          final model = _listModel;
+                          await widget.onOpenOrder(order.id);
+                          if (mounted && model == _listModel) {
+                            await model.refresh();
+                          }
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      order.merchantName,
+                                      style: theme.textTheme.titleSmall,
+                                    ),
+                                  ),
+                                  Text(
+                                    order.status.label,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: scheme.primary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              for (final line in order.lines.take(3))
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 4),
                                   child: Text(
-                                    order.merchantName,
-                                    style: theme.textTheme.titleSmall,
+                                    '${line.productTitle} (${line.skuName}) ×${line.quantity}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                   ),
                                 ),
-                                Text(
-                                  order.status.label,
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: scheme.primary,
+                              const SizedBox(height: 8),
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    order.createdAt,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: scheme.onSurfaceVariant,
+                                    ),
                                   ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-                            for (final line in order.lines.take(3))
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 4),
-                                child: Text(
-                                  '${line.productTitle} (${line.skuName}) ×${line.quantity}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
+                                  Text(
+                                    '合计 ${formatDualCurrency(amount: order.totalAmount, points: order.totalPoints)}',
+                                    style: theme.textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: OutlinedButton(
+                                  key: ValueKey('order-buy-again-${order.id}'),
+                                  onPressed: reordering
+                                      ? null
+                                      : () => _buyAgain(order),
+                                  child: reordering
+                                      ? const Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            SizedBox.square(
+                                              dimension: 16,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                              ),
+                                            ),
+                                            SizedBox(width: 8),
+                                            Text('再次购买'),
+                                          ],
+                                        )
+                                      : const Text('再次购买'),
                                 ),
                               ),
-                            const SizedBox(height: 8),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  order.createdAt,
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                                ),
-                                Text(
-                                  '合计 ${formatDualCurrency(amount: order.totalAmount, points: order.totalPoints)}',
-                                  style: theme.textTheme.titleSmall?.copyWith(
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                  ),
+                    );
+                  },
                 ),
               ),
             ),
@@ -242,6 +458,7 @@ class OrderDetailScreen extends StatefulWidget {
     this.onOpenAfterSale,
     this.onOpenProduct,
     this.onOpenShop,
+    this.onOpenCart,
     this.oauth,
     this.profiles,
     this.imagePicker,
@@ -256,6 +473,7 @@ class OrderDetailScreen extends StatefulWidget {
   final Future<void> Function(int afterSaleId)? onOpenAfterSale;
   final void Function(StorefrontProduct summary)? onOpenProduct;
   final void Function(int merchantId)? onOpenShop;
+  final FutureOr<void> Function()? onOpenCart;
   final OAuthLauncher? oauth;
   final ProfileRepository? profiles;
   final ImagePickerService? imagePicker;
@@ -270,6 +488,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
     with WidgetsBindingObserver {
   late final OrderDetailViewModel model;
   StreamSubscription<Uri>? _paymentCallbackSub;
+  bool _reordering = false;
 
   @override
   void initState() {
@@ -554,6 +773,34 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
         minPricePoints: line.unitPricePoints,
       ),
     );
+  }
+
+  Future<void> _buyAgain(ShopOrder order) async {
+    if (_reordering || model.busy || model.syncingPayment) return;
+    if (widget.demo) {
+      _showSnack('离线演示不执行账号操作');
+      return;
+    }
+    if (!widget.session.isLoggedIn) {
+      _showSnack('请先登录账号');
+      return;
+    }
+    final owner = widget.session.generation;
+    setState(() => _reordering = true);
+    try {
+      final result = await _reorderOrderLines(widget.repository, order);
+      if (!mounted || owner != widget.session.generation) return;
+      _showReorderSnackBar(
+        context,
+        added: result.added,
+        skipped: result.skipped,
+        onOpenCart: widget.onOpenCart,
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _reordering = false);
+      }
+    }
   }
 
   Future<void> _openEvaluationSheet(ShopOrderLine line) async {
@@ -972,6 +1219,27 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
                       runSpacing: 10,
                       alignment: WrapAlignment.end,
                       children: [
+                        OutlinedButton(
+                          key: ValueKey('order-detail-buy-again-${order.id}'),
+                          onPressed: actionDisabled || _reordering
+                              ? null
+                              : () => _buyAgain(order),
+                          child: _reordering
+                              ? const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    SizedBox.square(
+                                      dimension: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    ),
+                                    SizedBox(width: 8),
+                                    Text('再次购买'),
+                                  ],
+                                )
+                              : const Text('再次购买'),
+                        ),
                         if (order.canCancel)
                           OutlinedButton(
                             onPressed: actionDisabled

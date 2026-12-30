@@ -11,11 +11,13 @@ class MessageListTile extends StatelessWidget {
     required this.images,
     required this.onTap,
     required this.conversation,
+    this.onLongPress,
   });
   final MessageSummary message;
   final MediaImageCache images;
   final VoidCallback onTap;
   final bool conversation;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -79,6 +81,7 @@ class MessageListTile extends StatelessWidget {
         ),
       ),
       onTap: onTap,
+      onLongPress: onLongPress,
     );
   }
 }

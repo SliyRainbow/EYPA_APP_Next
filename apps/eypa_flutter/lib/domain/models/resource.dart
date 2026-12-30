@@ -151,6 +151,26 @@ class VideoDanmakuItem {
   final int mode;
 }
 
+class VideoSubtitleTrack {
+  const VideoSubtitleTrack({
+    required this.id,
+    this.languageTag = '',
+    this.label = '',
+    this.format = 'VTT',
+    this.source = '',
+    this.position = 0,
+    this.isDefault = false,
+  });
+
+  final int id;
+  final String languageTag;
+  final String label;
+  final String format;
+  final String source;
+  final int position;
+  final bool isDefault;
+}
+
 class Episode {
   Episode(
     this.title,
@@ -160,7 +180,9 @@ class Episode {
     this.artist = '',
     this.trackNumber = 0,
     Iterable<MusicLyrics> lyrics = const [],
-  }) : lyrics = List.unmodifiable(lyrics);
+    Iterable<VideoSubtitleTrack> subtitles = const [],
+  }) : lyrics = List.unmodifiable(lyrics),
+       subtitles = List.unmodifiable(subtitles);
 
   final int id;
   final String title;
@@ -169,6 +191,7 @@ class Episode {
   final String artist;
   final int trackNumber;
   final List<MusicLyrics> lyrics;
+  final List<VideoSubtitleTrack> subtitles;
 }
 
 class LikeState {

@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../core/media/media_image_cache.dart';
+import '../../core/utils/error_formatter.dart';
+import '../../design_system/components/media_image.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../design_system/components/user_avatar.dart';
 import '../../domain/models/message_content.dart';
 import '../../domain/models/message_summary.dart';
 import '../../domain/models/message_event.dart';
+import '../../platform/images/image_picker_service.dart';
 import 'chat_view_model.dart';
 import 'message_time.dart';
 import 'chat_message_text.dart';
@@ -17,10 +21,12 @@ class ChatScreen extends StatefulWidget {
     required this.model,
     required this.title,
     required this.images,
+    this.imagePicker,
   });
   final ChatViewModel model;
   final String title;
   final MediaImageCache images;
+  final ImagePickerService? imagePicker;
   @override
   State<ChatScreen> createState() => _ChatScreenState();
 }
@@ -134,36 +140,156 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  Future<void> _pickImage() async {
+    final picker = widget.imagePicker;
+    if (picker == null ||
+        !widget.model.canSendImages ||
+        !widget.model.isLoggedIn ||
+        widget.model.identityInvalid ||
+        widget.model.sending) {
+      return;
+    }
+    try {
+      final picked = await picker.pickEvidenceImage();
+      if (!mounted || picked == null) return;
+      widget.model.setPendingImage(picked);
+    } catch (exception) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(formatUserError(exception, fallback: '选择图片失败，请稍后重试')),
+        ),
+      );
+    }
+  }
+
+  void _openImageViewer(String source) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            _ChatImageViewerScreen(source: source, images: widget.images),
+      ),
+    );
+  }
+
+  Future<void> _showMessageActions(ChatMessage message) async {
+    final canRecall = widget.model.canRecall(message);
+    if (!canRecall) return;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.undo_rounded),
+              title: const Text('撤回消息'),
+              subtitle: const Text('发送 2 分钟内可撤回'),
+              onTap: () => Navigator.of(sheetContext).pop('recall'),
+            ),
+            if (message.text.isNotEmpty)
+              ListTile(
+                leading: const Icon(Icons.copy_outlined),
+                title: const Text('复制文字'),
+                onTap: () => Navigator.of(sheetContext).pop('copy'),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'copy') {
+      await Clipboard.setData(ClipboardData(text: message.text));
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('已复制消息文字')));
+      return;
+    }
+    if (action == 'recall') {
+      await widget.model.recall(message);
+    }
+  }
+
   Widget _message(ChatMessage message) {
     final theme = Theme.of(context);
+    if (message.isRecalled) {
+      return Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Text(
+            message.isMe ? '你撤回了一条消息' : '对方撤回了一条消息',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      );
+    }
+    final canRecall = widget.model.canRecall(message);
+    final recalling = widget.model.isRecalling(message.id);
     return Align(
       alignment: message.isMe ? Alignment.centerRight : Alignment.centerLeft,
       child: ConstrainedBox(
         constraints: BoxConstraints(
           maxWidth: MediaQuery.sizeOf(context).width.clamp(240, 960) * .78,
         ),
-        child: Card(
-          color: message.isMe
-              ? theme.colorScheme.primaryContainer
-              : theme.colorScheme.surfaceContainerLow,
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ChatMessageText(message: message),
-                const SizedBox(height: 6),
-                Text(
-                  [
-                    formatMessageTime(message.date, includeTime: true),
-                    if (message.isMe) message.isRead ? '已读' : '已发送',
-                  ].where((value) => value.isNotEmpty).join(' · '),
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
+        child: GestureDetector(
+          onLongPress: canRecall ? () => _showMessageActions(message) : null,
+          child: Card(
+            color: message.isMe
+                ? theme.colorScheme.primaryContainer
+                : theme.colorScheme.surfaceContainerLow,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (message.hasImage) ...[
+                    GestureDetector(
+                      onTap: () => _openImageViewer(message.mediaUrl!),
+                      child: Semantics(
+                        label: '查看图片',
+                        button: true,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: SizedBox(
+                            width: 200,
+                            height: 180,
+                            child: MediaImage(
+                              source: message.mediaUrl!,
+                              cache: widget.images,
+                              fit: BoxFit.cover,
+                              decodeWidth: 640,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (message.text.isNotEmpty) const SizedBox(height: 8),
+                  ],
+                  if (message.text.isNotEmpty)
+                    ChatMessageText(message: message, selectable: !canRecall),
+                  const SizedBox(height: 6),
+                  Text(
+                    [
+                      formatMessageTime(message.date, includeTime: true),
+                      if (recalling)
+                        '正在撤回…'
+                      else if (message.isMe)
+                        message.isRead ? '已读' : '已发送',
+                    ].where((value) => value.isNotEmpty).join(' · '),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -307,6 +433,55 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                           ),
                         ),
                       ),
+                    if (widget.model.pendingImage != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+                        child: Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.surfaceContainerLow,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: Image.memory(
+                                  widget.model.pendingImage!.bytes,
+                                  width: 48,
+                                  height: 48,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, _, _) => const SizedBox(
+                                    width: 48,
+                                    height: 48,
+                                    child: Icon(Icons.image_outlined),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  widget.model.uploadingImage
+                                      ? '正在上传图片…'
+                                      : '已选择图片（可直接发送或附带文字）',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: '移除图片',
+                                onPressed: widget.model.sending
+                                    ? null
+                                    : widget.model.clearPendingImage,
+                                icon: const Icon(Icons.close, size: 20),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12,
@@ -315,6 +490,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
+                          if (widget.imagePicker != null &&
+                              widget.model.canSendImages)
+                            IconButton(
+                              tooltip: '发送图片',
+                              onPressed:
+                                  widget.model.sending ||
+                                      widget.model.identityInvalid ||
+                                      !widget.model.isLoggedIn
+                                  ? null
+                                  : _pickImage,
+                              icon: const Icon(Icons.image_outlined),
+                            ),
                           Expanded(
                             child: TextField(
                               controller: _draft,
@@ -403,6 +590,36 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               ),
             ),
           ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _ChatImageViewerScreen extends StatelessWidget {
+  const _ChatImageViewerScreen({required this.source, required this.images});
+
+  final String source;
+  final MediaImageCache images;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: Colors.black,
+    appBar: AppBar(
+      backgroundColor: Colors.black,
+      foregroundColor: Colors.white,
+      title: const Text('查看图片'),
+    ),
+    body: InteractiveViewer(
+      minScale: .8,
+      maxScale: 4,
+      child: Center(
+        child: MediaImage(
+          source: source,
+          cache: images,
+          fit: BoxFit.contain,
+          decodeWidth: 1600,
+          priority: ImageLoadPriority.foreground,
         ),
       ),
     ),

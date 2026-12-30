@@ -23,11 +23,11 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
   int _generation = -1;
 
   @override
-  bool get canEdit => false;
+  bool get canEdit => true;
   @override
   bool get canDelete => true;
   @override
-  bool get canPin => false;
+  bool get canPin => !forum;
   @override
   bool get canFilterByAuthor => forum;
   @override
@@ -98,10 +98,12 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
       parentId: parent,
       rawText: content,
       floorNo: floorNo != null && floorNo > 0 ? floorNo : null,
+      isSticky: value['pinned'] == true,
       isHighlighted: value['highlighted'] == true,
       isAccepted: value['accepted'] == true,
       pending: value['pending'] == true,
       replyTo: plainText(value['replyToUserName'] ?? value['replyToUser']),
+      editedAt: nextTimestamp(value['editedAt']),
       remainingReplies:
           (number(value['childCount'] ?? value['replyCount']) -
                   decodedChildren.length)
@@ -222,11 +224,89 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
   }
 
   @override
-  Future<Comment> edit(int commentId, String content) =>
-      Future.error(const ApiException('NEXT 暂未提供评论编辑接口'));
+  Future<Comment> edit(int commentId, String content) async {
+    final owner = client.session.generation;
+    final entry = _entry(commentId);
+    final safeText = const HtmlEscape(
+      HtmlEscapeMode.element,
+    ).convert(content).replaceAll('\n', '<br>');
+    final data = await client.request(
+      'PATCH',
+      '${_base(entry.$1)}/$commentId',
+      requireLogin: true,
+      body: {'content': '<p>$safeText</p>'},
+    );
+    if (owner != client.session.generation) {
+      throw const ApiException('登录状态已改变');
+    }
+    _cursor.clear();
+    _childCursor.clear();
+    return _decode(jsonObject(data), entry.$1, parent: entry.$2.parentId);
+  }
+
   @override
-  Future<bool> toggleSticky(int commentId) =>
-      Future.error(const ApiException('NEXT 暂未提供评论置顶接口'));
+  Future<bool> toggleSticky(int commentId) async {
+    if (forum) {
+      throw const ApiException('NEXT 社区回复暂不支持置顶');
+    }
+    final owner = client.session.generation;
+    final entry = _entry(commentId);
+    final comment = entry.$2;
+    if (comment.parentId != 0) {
+      throw const ApiException('仅支持置顶主评论');
+    }
+    final method = comment.isSticky ? 'DELETE' : 'PUT';
+    final data = await client.request(
+      method,
+      '${_base(entry.$1)}/$commentId/pin',
+      requireLogin: true,
+    );
+    if (owner != client.session.generation) {
+      throw const ApiException('登录状态已改变');
+    }
+    final updated = _decode(jsonObject(data), entry.$1, parent: 0);
+    if (updated.isSticky) {
+      for (final key in _comments.keys.toList()) {
+        if (key == commentId) continue;
+        final existing = _comments[key];
+        if (existing != null &&
+            existing.$1 == entry.$1 &&
+            existing.$2.isSticky) {
+          final prev = existing.$2;
+          _comments[key] = (
+            existing.$1,
+            Comment(
+              prev.id,
+              prev.author,
+              prev.avatar,
+              prev.text,
+              prev.date,
+              authorId: prev.authorId,
+              authorLevel: prev.authorLevel,
+              authorGuest: prev.authorGuest,
+              parentId: prev.parentId,
+              rawText: prev.rawText,
+              floorNo: prev.floorNo,
+              isSticky: false,
+              isHighlighted: prev.isHighlighted,
+              isAccepted: prev.isAccepted,
+              pending: prev.pending,
+              replyTo: prev.replyTo,
+              editedAt: prev.editedAt,
+              likes: prev.likes,
+              isLiked: prev.isLiked,
+              parts: prev.parts,
+              children: prev.children,
+              remainingReplies: prev.remainingReplies,
+            ),
+          );
+        }
+      }
+    }
+    _cursor.clear();
+    _childCursor.clear();
+    return updated.isSticky;
+  }
 
   (int, Comment) _entry(int id) {
     _checkGeneration();
@@ -284,10 +364,12 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
         parentId: comment.parentId,
         rawText: comment.rawText,
         floorNo: comment.floorNo,
+        isSticky: comment.isSticky,
         isHighlighted: comment.isHighlighted,
         isAccepted: comment.isAccepted,
         pending: comment.pending,
         replyTo: comment.replyTo,
+        editedAt: comment.editedAt,
         likes: state.count,
         isLiked: state.isLiked,
         parts: comment.parts,

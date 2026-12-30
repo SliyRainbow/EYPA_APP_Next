@@ -284,8 +284,13 @@ void main() {
     'content and forum replies use /api/v1 endpoints with separate namespaces',
     () async {
       final fixture = NextFixture((request) {
-        if (request.method == 'POST') {
-          return {'id': '7', 'author': '测试', 'content': '<p>已提交</p>'};
+        if (request.method == 'POST' || request.method == 'PATCH') {
+          return {
+            'id': '7',
+            'author': '测试',
+            'content': '<p>已提交</p>',
+            if (request.method == 'PATCH') 'editedAt': '2023-10-19T14:05:00Z',
+          };
         }
         return cursorPage([
           {
@@ -315,19 +320,198 @@ void main() {
       expect(fixture.requests.last.url.queryParameters['authorOnly'], 'true');
       expect(comments.canDelete, isTrue);
       expect(replies.canDelete, isTrue);
-      expect(replies.canEdit, isFalse);
+      expect(comments.canEdit, isTrue);
+      expect(replies.canEdit, isTrue);
+      expect(comments.canPin, isTrue);
+      expect(replies.canPin, isFalse);
       await comments.submit(42, '<img src=x>\n& hello');
       expect(
         jsonDecode(fixture.requests.last.body)['content'],
         '<p>&lt;img src=x&gt;<br>&amp; hello</p>',
       );
-      await expectLater(comments.edit(7, 'text'), throwsA(isA<ApiException>()));
+      final edited = await comments.edit(7, '已修改');
+      expect(fixture.requests.last.method, 'PATCH');
+      expect(
+        fixture.requests.last.url.path,
+        '/api/v1/interaction/articles/42/comments/7',
+      );
+      expect(edited.editedAt, '2023-10-19 22:05');
       await comments.delete(7);
       expect(fixture.requests.last.method, 'DELETE');
       expect(
         fixture.requests.last.url.path,
         '/api/v1/interaction/articles/42/comments/7',
       );
+    },
+  );
+
+  test(
+    'NextCommentRepository.edit patches article comments and forum replies with HTML escaping and editedAt',
+    () async {
+      final fixture = NextFixture((request) {
+        if (request.method == 'GET') {
+          return cursorPage([
+            {
+              'id': '7',
+              'author': {'id': '1', 'displayName': '测试'},
+              'userId': '1',
+              'content': '<p>原文</p>',
+              'contentHtml': '<p>原文</p>',
+              'pinned': true,
+              'editedAt': '2026-12-30T01:10:00Z',
+              'children': [
+                {
+                  'id': '8',
+                  'author': {'id': '1', 'displayName': '测试'},
+                  'userId': '1',
+                  'content': '<p>子回复</p>',
+                  'contentHtml': '<p>子回复</p>',
+                },
+              ],
+            },
+          ]);
+        }
+        if (request.method == 'PATCH') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final isChild = request.url.path.endsWith('/8');
+          return {
+            'id': isChild ? '8' : '7',
+            'author': {'id': '1', 'displayName': '测试'},
+            'userId': '1',
+            'content': body['content'],
+            'contentHtml': body['content'],
+            'pinned': !isChild,
+            'editedAt': '2026-12-30T02:20:00Z',
+          };
+        }
+        return {};
+      });
+      addTearDown(fixture.dispose);
+      await fixture.session.login('first', 'secret');
+
+      final comments = NextCommentRepository(fixture.client);
+      final loaded = (await comments.page(42, 1)).items.single;
+      expect(loaded.isSticky, isTrue);
+      expect(loaded.editedAt, '2026-12-30 09:10');
+
+      final updatedArticle = await comments.edit(7, '修正 <tag>\n第二行');
+      expect(fixture.requests.last.method, 'PATCH');
+      expect(
+        fixture.requests.last.url.path,
+        '/api/v1/interaction/articles/42/comments/7',
+      );
+      expect(jsonDecode(fixture.requests.last.body), {
+        'content': '<p>修正 &lt;tag&gt;<br>第二行</p>',
+      });
+      expect(updatedArticle.text, '修正 <tag>\n第二行');
+      expect(updatedArticle.isSticky, isTrue);
+      expect(updatedArticle.editedAt, '2026-12-30 10:20');
+
+      final updatedChild = await comments.edit(8, '修改子回复');
+      expect(updatedChild.parentId, 7);
+      expect(updatedChild.editedAt, '2026-12-30 10:20');
+
+      final replies = NextCommentRepository(fixture.client, forum: true);
+      await replies.page(99, 1);
+      final updatedReply = await replies.edit(7, '论坛回复订正');
+      expect(fixture.requests.last.method, 'PATCH');
+      expect(
+        fixture.requests.last.url.path,
+        '/api/v1/forum/topics/99/replies/7',
+      );
+      expect(jsonDecode(fixture.requests.last.body), {
+        'content': '<p>论坛回复订正</p>',
+      });
+      expect(updatedReply.text, '论坛回复订正');
+      expect(updatedReply.editedAt, '2026-12-30 10:20');
+    },
+  );
+
+  test(
+    'NextCommentRepository.toggleSticky pins and unpins root article comments, replaces prior pin in cache, and rejects child or forum replies',
+    () async {
+      final fixture = NextFixture((request) {
+        if (request.method == 'GET') {
+          return cursorPage([
+            {
+              'id': '10',
+              'author': '路人甲',
+              'userId': '2',
+              'content': '<p>旧置顶</p>',
+              'pinned': true,
+              'children': [
+                {
+                  'id': '11',
+                  'author': '路人乙',
+                  'userId': '3',
+                  'content': '<p>子评论</p>',
+                },
+              ],
+            },
+            {
+              'id': '20',
+              'author': '路人丙',
+              'userId': '4',
+              'content': '<p>新置顶</p>',
+              'pinned': false,
+              'children': [],
+            },
+          ]);
+        }
+        if (request.url.path.endsWith('/pin')) {
+          final id = request.url.path.contains('/20/') ? '20' : '10';
+          return {
+            'id': id,
+            'author': id == '20' ? '路人丙' : '路人甲',
+            'userId': id == '20' ? '4' : '2',
+            'content': '<p>评论</p>',
+            'pinned': request.method == 'PUT',
+          };
+        }
+        return {};
+      });
+      addTearDown(fixture.dispose);
+      await fixture.session.login('first', 'secret');
+
+      final comments = NextCommentRepository(fixture.client);
+      final items = (await comments.page(42, 1)).items;
+      expect(items[0].isSticky, isTrue);
+      expect(items[1].isSticky, isFalse);
+
+      // Pin comment 20 -> PUT .../20/pin, and unpin comment 10 in local cache
+      expect(await comments.toggleSticky(20), isTrue);
+      expect(fixture.requests.last.method, 'PUT');
+      expect(
+        fixture.requests.last.url.path,
+        '/api/v1/interaction/articles/42/comments/20/pin',
+      );
+
+      // Unpin comment 20 -> DELETE .../20/pin
+      expect(await comments.toggleSticky(20), isFalse);
+      expect(fixture.requests.last.method, 'DELETE');
+      expect(
+        fixture.requests.last.url.path,
+        '/api/v1/interaction/articles/42/comments/20/pin',
+      );
+
+      // Re-pinning comment 10 should now send PUT (because pinning 20 cleared 10's cached sticky flag)
+      expect(await comments.toggleSticky(10), isTrue);
+      expect(fixture.requests.last.method, 'PUT');
+      expect(
+        fixture.requests.last.url.path,
+        '/api/v1/interaction/articles/42/comments/10/pin',
+      );
+
+      // Child reply cannot be pinned
+      await expectLater(
+        comments.toggleSticky(11),
+        throwsA(isA<ApiException>()),
+      );
+
+      // Forum replies do not support pinning
+      final replies = NextCommentRepository(fixture.client, forum: true);
+      await replies.page(42, 1);
+      await expectLater(replies.toggleSticky(10), throwsA(isA<ApiException>()));
     },
   );
 

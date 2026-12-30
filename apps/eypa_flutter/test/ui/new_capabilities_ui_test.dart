@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:eypa/app/app_settings.dart';
 import 'package:eypa/app/eypa_app.dart';
 import 'package:eypa/core/paging/paged_list_view_model.dart';
@@ -18,6 +19,7 @@ import 'package:eypa/features/community/community_screen.dart';
 import 'package:eypa/features/community/community_view_model.dart';
 import 'package:eypa/features/decorations/decorations_screen.dart';
 import 'package:eypa/features/mall/product_detail_screen.dart';
+import 'package:eypa/features/mall/product_detail_sections.dart';
 import 'package:eypa/features/pass/access_pass_screen.dart';
 import 'package:eypa/features/playback/danmaku_overlay.dart';
 import 'package:eypa/features/comments/comments_panel.dart';
@@ -36,6 +38,7 @@ import 'package:eypa/features/settings/settings_screen.dart';
 import 'package:eypa/platform/playback/playback_adapter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+
 import '../support/ui_dependencies.dart';
 
 class _BadgeMessageRepository extends PreviewMessages
@@ -1046,6 +1049,172 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'Product evaluations sheet renders filter chips with counts, resets pagination, handles empty state and discards stale responses',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final deps = testDependencies();
+      addTearDown(deps.dispose);
+      final repo = _FilterableEvaluationCommerce();
+      const summary = ProductEvaluationSummary(
+        total: 12,
+        averageScore: 4.5,
+        positive: 8,
+        neutral: 2,
+        negative: 0,
+        withImages: 3,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => showProductEvaluationsSheet(
+                  context,
+                  repository: repo,
+                  productId: 99,
+                  summary: summary,
+                  initialItems: const [],
+                  images: deps.images,
+                ),
+                child: const Text('打开评价'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('打开评价'));
+      await tester.pumpAndSettle();
+
+      // Five filter chips with counts from summary
+      expect(find.text('全部 (12)'), findsOneWidget);
+      expect(find.text('有图 (3)'), findsOneWidget);
+      expect(find.text('好评 (8)'), findsOneWidget);
+      expect(find.text('中评 (2)'), findsOneWidget);
+      expect(find.text('差评 (0)'), findsOneWidget);
+      expect(find.text('全部评价第一条'), findsOneWidget);
+      expect(repo.calls, [(page: 1, filter: ProductEvaluationFilter.all)]);
+
+      // Scroll down to trigger page 2 load
+      await tester.drag(find.byType(ListView).first, const Offset(0, -600));
+      await tester.pumpAndSettle();
+      expect(find.text('全部评价第二页'), findsOneWidget);
+      expect(repo.calls.last, (page: 2, filter: ProductEvaluationFilter.all));
+
+      // Switch to 有图 chip: resets pagination to page 1 and loads filtered items
+      await tester.tap(
+        find.byKey(const ValueKey('evaluation-filter-with_images')),
+      );
+      await tester.pumpAndSettle();
+      expect(repo.calls.last, (
+        page: 1,
+        filter: ProductEvaluationFilter.withImages,
+      ));
+      expect(find.text('有图返图评价'), findsOneWidget);
+      expect(find.text('全部评价第二页'), findsNothing);
+
+      // Switch to 差评 chip: shows filtered empty state
+      final negativeChip = find.byKey(
+        const ValueKey('evaluation-filter-negative'),
+      );
+      await tester.ensureVisible(negativeChip);
+      await tester.tap(negativeChip);
+      await tester.pumpAndSettle();
+      expect(repo.calls.last, (
+        page: 1,
+        filter: ProductEvaluationFilter.negative,
+      ));
+      expect(find.text('暂无差评评价'), findsOneWidget);
+
+      // Rapid chip switching: stale response for 好评 resolves after 中评 and is discarded
+      final positiveCompleter = Completer<PageSlice<ProductEvaluationItem>>();
+      final neutralCompleter = Completer<PageSlice<ProductEvaluationItem>>();
+      repo.pending[ProductEvaluationFilter.positive] = positiveCompleter;
+      repo.pending[ProductEvaluationFilter.neutral] = neutralCompleter;
+
+      final positiveChip = find.byKey(
+        const ValueKey('evaluation-filter-positive'),
+      );
+      await tester.ensureVisible(positiveChip);
+      await tester.tap(positiveChip);
+      await tester.pump();
+
+      final neutralChip = find.byKey(
+        const ValueKey('evaluation-filter-neutral'),
+      );
+      await tester.ensureVisible(neutralChip);
+      await tester.tap(neutralChip);
+      await tester.pump();
+
+      neutralCompleter.complete(
+        PageSlice([
+          ProductEvaluationItem(id: 301, score: 3, content: '最新中评内容'),
+        ], false),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('最新中评内容'), findsOneWidget);
+
+      positiveCompleter.complete(
+        PageSlice([
+          ProductEvaluationItem(id: 201, score: 5, content: '过期的好评内容'),
+        ], false),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('最新中评内容'), findsOneWidget);
+      expect(find.text('过期的好评内容'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Product evaluations sheet omits counts on filter chips when summary is null',
+    (tester) async {
+      final deps = testDependencies();
+      addTearDown(deps.dispose);
+      final repo = _FilterableEvaluationCommerce();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => showProductEvaluationsSheet(
+                  context,
+                  repository: repo,
+                  productId: 99,
+                  summary: null,
+                  initialItems: const [],
+                  images: deps.images,
+                ),
+                child: const Text('打开无汇总评价'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('打开无汇总评价'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('全部'), findsOneWidget);
+      expect(find.text('有图'), findsOneWidget);
+      expect(find.text('好评'), findsOneWidget);
+      expect(find.text('中评'), findsOneWidget);
+      expect(find.text('差评'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 class _NestedPreviewComments extends DemoCommentRepository {
@@ -1139,6 +1308,61 @@ class _DiscountedProductCommerce extends DemoCommerceRepository {
   @override
   Future<PageSlice<ProductEvaluationItem>> evaluations(
     int productId,
-    int page,
-  ) async => PageSlice(await topEvaluations(productId), false);
+    int page, {
+    ProductEvaluationFilter filter = ProductEvaluationFilter.all,
+  }) async => PageSlice(await topEvaluations(productId), false);
+}
+
+class _FilterableEvaluationCommerce extends DemoCommerceRepository {
+  final List<({int page, ProductEvaluationFilter filter})> calls = [];
+  final Map<
+    ProductEvaluationFilter,
+    Completer<PageSlice<ProductEvaluationItem>>
+  >
+  pending = {};
+
+  @override
+  Future<PageSlice<ProductEvaluationItem>> evaluations(
+    int productId,
+    int page, {
+    ProductEvaluationFilter filter = ProductEvaluationFilter.all,
+  }) async {
+    calls.add((page: page, filter: filter));
+    final completer = pending.remove(filter);
+    if (completer != null) return completer.future;
+    if (filter == ProductEvaluationFilter.all) {
+      if (page == 1) {
+        return PageSlice(
+          List.generate(
+            8,
+            (i) => ProductEvaluationItem(
+              id: i + 1,
+              score: 5,
+              content: i == 0 ? '全部评价第一条' : '全部评价第${i + 1}条',
+            ),
+          ),
+          true,
+        );
+      }
+      return PageSlice([
+        ProductEvaluationItem(id: 99, score: 5, content: '全部评价第二页'),
+      ], false);
+    }
+    if (filter == ProductEvaluationFilter.withImages) {
+      return PageSlice([
+        ProductEvaluationItem(
+          id: 201,
+          score: 5,
+          content: '有图返图评价',
+          imageUrls: const ['asset:assets/demo/wonderbolt.webp'],
+        ),
+      ], false);
+    }
+    if (filter == ProductEvaluationFilter.negative) {
+      return PageSlice(const [], false);
+    }
+    return PageSlice([
+      ProductEvaluationItem(id: 301, score: 4, content: '${filter.label}评价内容'),
+    ], false);
+  }
 }

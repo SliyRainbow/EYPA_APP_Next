@@ -61,6 +61,72 @@ void main() {
   );
 
   test(
+    'NextCommerceRepository.products serializes currencyType, minPrice, maxPrice, and inStockOnly query parameters',
+    () async {
+      final recordedQueries = <Map<String, String>>[];
+      final fixture = NextFixture((request) {
+        if (request.url.path == '/api/v1/commerce/storefront/products') {
+          recordedQueries.add(
+            Map<String, String>.from(request.url.queryParameters),
+          );
+          return numbered(const []);
+        }
+        throw StateError('Unexpected ${request.method} ${request.url.path}');
+      });
+      addTearDown(fixture.dispose);
+
+      final repo = NextCommerceRepository(fixture.client);
+
+      await repo.products(
+        1,
+        categoryId: 3,
+        merchantId: '7',
+        keyword: '挂件',
+        sort: StorefrontSort.priceAsc,
+        currencyType: StorefrontCurrencyType.points,
+        minPrice: '0',
+        maxPrice: '500',
+        inStockOnly: true,
+      );
+      expect(recordedQueries.last, {
+        'page': '1',
+        'size': '20',
+        'sort': 'price_asc',
+        'categoryId': '3',
+        'merchantId': '7',
+        'keyword': '挂件',
+        'currencyType': 'POINTS',
+        'minPrice': '0',
+        'maxPrice': '500',
+        'inStockOnly': 'true',
+      });
+
+      await repo.products(
+        1,
+        currencyType: StorefrontCurrencyType.cash,
+        minPrice: ' 20.5 ',
+        maxPrice: ' 100 ',
+        inStockOnly: false,
+      );
+      expect(recordedQueries.last, {
+        'page': '1',
+        'size': '20',
+        'sort': 'latest',
+        'currencyType': 'CASH',
+        'minPrice': '20.5',
+        'maxPrice': '100',
+      });
+
+      await repo.products(1, minPrice: '-5', maxPrice: 'abc');
+      expect(recordedQueries.last, {
+        'page': '1',
+        'size': '20',
+        'sort': 'latest',
+      });
+    },
+  );
+
+  test(
     'NextCommerceRepository.getShop fetches shop detail and surfaces 404 for closed shops',
     () async {
       final fixture = NextFixture((request) {

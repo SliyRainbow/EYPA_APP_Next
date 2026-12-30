@@ -56,6 +56,66 @@ class _MessagesScreenState extends State<MessagesScreen>
     super.dispose();
   }
 
+  Future<bool> _confirmHideDialog(MessageSummary message) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('隐藏会话'),
+        content: Text(
+          '确定隐藏与「${message.title}」的会话吗？隐藏后仅从你的私信列表移除，不会删除对方记录或拉黑对方，有新消息时会自动恢复。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('隐藏'),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
+  }
+
+  Future<bool> _confirmAndHideForDismiss(MessageSummary message) async {
+    if (!await _confirmHideDialog(message)) return false;
+    final ok = await widget.model.hideConversation(
+      message,
+      removeLocally: false,
+    );
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(widget.model.error ?? '隐藏会话失败，请稍后重试')),
+      );
+    }
+    return ok;
+  }
+
+  Future<void> _showConversationActions(MessageSummary message) async {
+    if (!widget.model.canHideConversation || message.targetId == null) return;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: ListTile(
+          leading: const Icon(Icons.visibility_off_outlined),
+          title: const Text('隐藏会话'),
+          subtitle: const Text('仅从你的私信列表中移除，有新消息时自动恢复'),
+          onTap: () => Navigator.of(sheetContext).pop('hide'),
+        ),
+      ),
+    );
+    if (!mounted || action != 'hide') return;
+    if (!await _confirmHideDialog(message)) return;
+    final ok = await widget.model.hideConversation(message);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(widget.model.error ?? '隐藏会话失败，请稍后重试')),
+      );
+    }
+  }
+
   Widget _list({required bool private}) => PagedList<MessageSummary>(
     key: PageStorageKey(private ? 'private-messages' : 'community-notices'),
     model: private ? widget.model.conversations : widget.model.notices,
@@ -76,13 +136,49 @@ class _MessagesScreenState extends State<MessagesScreen>
       trailingHeight: 11,
       padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
     ),
-    itemBuilder: (context, message) => MessageListTile(
-      message: message,
-      images: widget.images,
-      conversation: private,
-      onTap: () =>
-          private ? widget.onConversation(message) : widget.onNotice(message),
-    ),
+    itemBuilder: (context, message) {
+      final canHide =
+          private &&
+          widget.model.canHideConversation &&
+          message.targetId != null;
+      final tile = MessageListTile(
+        message: message,
+        images: widget.images,
+        conversation: private,
+        onTap: () =>
+            private ? widget.onConversation(message) : widget.onNotice(message),
+        onLongPress: canHide ? () => _showConversationActions(message) : null,
+      );
+      if (!canHide) return tile;
+      final scheme = Theme.of(context).colorScheme;
+      return Dismissible(
+        key: ValueKey('conversation-${message.id}'),
+        direction: DismissDirection.endToStart,
+        confirmDismiss: (_) => _confirmAndHideForDismiss(message),
+        onDismissed: (_) => widget.model.removeConversationLocally(message),
+        background: ColoredBox(
+          color: scheme.errorContainer,
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.visibility_off_outlined,
+                    color: scheme.onErrorContainer,
+                  ),
+                  const SizedBox(width: 6),
+                  Text('隐藏', style: TextStyle(color: scheme.onErrorContainer)),
+                ],
+              ),
+            ),
+          ),
+        ),
+        child: tile,
+      );
+    },
   );
 
   Widget _notices() => Column(

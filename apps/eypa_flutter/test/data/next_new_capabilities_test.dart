@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
+
 import 'package:eypa/core/network/api_client.dart';
 import 'package:eypa/data/next/next_comment_repository.dart';
 import 'package:eypa/data/next/next_commerce_repository.dart';
@@ -18,6 +19,7 @@ import 'package:eypa/domain/models/resource.dart';
 import 'package:eypa/domain/models/user_center.dart';
 import 'package:eypa/domain/models/user_profile.dart';
 import 'package:flutter_test/flutter_test.dart';
+
 import '../support/next_fixture.dart';
 
 void main() {
@@ -536,6 +538,7 @@ void main() {
   test(
     'commerce product detail decodes videoUrl, regularPricePoints/Amount, shop profile and paged evaluations',
     () async {
+      final evaluationQueries = <Map<String, String>>[];
       final fixture = NextFixture((request) {
         if (request.url.path == '/api/v1/commerce/storefront/products/902') {
           return {
@@ -571,7 +574,21 @@ void main() {
           };
         }
         if (request.url.path ==
+            '/api/v1/commerce/storefront/products/902/evaluations/summary') {
+          return {
+            'total': 18,
+            'averageScore': 4.4,
+            'positive': 13,
+            'neutral': 3,
+            'negative': 2,
+            'withImages': 6,
+          };
+        }
+        if (request.url.path ==
             '/api/v1/commerce/storefront/products/902/evaluations') {
+          evaluationQueries.add(
+            Map<String, String>.from(request.url.queryParameters),
+          );
           return numbered([
             {
               'id': '501',
@@ -597,8 +614,44 @@ void main() {
       final shop = await commerce.shopProfile(7);
       expect(shop?.summary, '专注小马同人亚克力与金属周边制作');
 
+      final summary = await commerce.evaluationSummary(902);
+      expect(summary.total, 18);
+      expect(summary.averageScore, 4.4);
+      expect(summary.positive, 13);
+      expect(summary.neutral, 3);
+      expect(summary.negative, 2);
+      expect(summary.withImages, 6);
+      expect(summary.countFor(ProductEvaluationFilter.all), 18);
+      expect(summary.countFor(ProductEvaluationFilter.withImages), 6);
+      expect(summary.countFor(ProductEvaluationFilter.positive), 13);
+      expect(summary.countFor(ProductEvaluationFilter.neutral), 3);
+      expect(summary.countFor(ProductEvaluationFilter.negative), 2);
+
       final evalPage = await commerce.evaluations(902, 1);
       expect(evalPage.items.single.replyContent, '谢谢返图支持！');
+
+      await commerce.evaluations(
+        902,
+        2,
+        filter: ProductEvaluationFilter.withImages,
+      );
+      await commerce.evaluations(
+        902,
+        1,
+        filter: ProductEvaluationFilter.neutral,
+      );
+      await commerce.evaluations(
+        902,
+        1,
+        filter: ProductEvaluationFilter.negative,
+      );
+
+      expect(evaluationQueries, [
+        {'page': '1', 'size': '15', 'filter': 'all'},
+        {'page': '2', 'size': '15', 'filter': 'with_images'},
+        {'page': '1', 'size': '15', 'filter': 'neutral'},
+        {'page': '1', 'size': '15', 'filter': 'negative'},
+      ]);
     },
   );
 }

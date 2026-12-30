@@ -120,7 +120,11 @@ class _TrackingNavOrderCommerce extends DemoCommerceRepository {
   final queriedStatuses = <OrderStatus?>[];
 
   @override
-  Future<PageSlice<ShopOrder>> orders(int page, {OrderStatus? status}) async {
+  Future<PageSlice<ShopOrder>> orders(
+    int page, {
+    OrderStatus? status,
+    String? keyword,
+  }) async {
     queriedStatuses.add(status);
     if (page > 1) return PageSlice(const [], false);
     return PageSlice(ordersByStatus[status] ?? const [], false);

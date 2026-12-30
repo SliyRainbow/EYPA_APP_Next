@@ -103,6 +103,10 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
     _tabs = TabController(length: 2, vsync: this)..addListener(_tabChanged);
     widget.model.addListener(_syncMediaSession);
     widget.player.addListener(_syncMediaSession);
+    widget.comments.setArticleAuthorId(
+      widget.model.resource.authorId,
+      notify: false,
+    );
     widget.model.load();
     _syncMediaSession();
   }
@@ -126,6 +130,13 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
       _commentsVisited = false;
       _lastSentMeta = null;
       widget.model.load();
+    }
+    if (oldWidget.model != widget.model ||
+        oldWidget.comments != widget.comments) {
+      widget.comments.setArticleAuthorId(
+        widget.model.resource.authorId,
+        notify: false,
+      );
     }
     _syncMediaSession();
   }
@@ -181,6 +192,7 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
     if (!mounted) return;
     final model = widget.model;
     final resource = model.resource;
+    widget.comments.setArticleAuthorId(resource.authorId);
     final isVideo = resource.kind == ResourceKind.video;
     final isMusic = resource.kind == ResourceKind.music;
     if (isVideo && !model.loading && widget.player.initialized) {
@@ -309,6 +321,8 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
               widget.model.resource.episodes,
               widget.model.episode,
               resource: widget.model.resource,
+              repeatMode: _settings.musicRepeatMode,
+              autoPlayNext: _settings.autoPlayNextEpisode,
             ) ==
             true;
     if (_sessionAttached) {
@@ -847,6 +861,9 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
                 lrcLines: model.lrcLines,
                 lyricsText: model.lyricsText,
                 lyricsLoading: model.lyricsLoading,
+                repeatMode: _settings.musicRepeatMode,
+                autoPlayNext: _settings.autoPlayNextEpisode,
+                onRepeatModeChanged: _settings.setMusicRepeatMode,
                 onPrevious: resource.episodes.length > 1 && model.episode > 0
                     ? () => model.selectEpisode(model.episode - 1)
                     : null,
@@ -854,6 +871,9 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
                     resource.episodes.length > 1 &&
                         model.episode + 1 < resource.episodes.length
                     ? () => model.selectEpisode(model.episode + 1)
+                    : null,
+                onWrapToFirst: resource.episodes.length > 1
+                    ? () => model.selectEpisode(0)
                     : null,
                 onOpenQueue: resource.episodes.length > 1
                     ? _selectEpisode
@@ -885,6 +905,15 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
                         onToggleDanmaku: model.toggleDanmakuEnabled,
                         onComposeDanmaku: _openDanmakuComposer,
                         onOpenDanmakuSettings: _openDanmakuSettings,
+                        subtitleTracks: model.activeSubtitleTracks,
+                        activeSubtitleTrackId: model.activeSubtitleTrackId,
+                        subtitleCues: model.subtitleCues,
+                        subtitleOffset: model.subtitleOffset,
+                        subtitleLoading: model.subtitleLoading,
+                        subtitleNotice: model.subtitleNotice,
+                        onSelectSubtitleTrack: (trackId) =>
+                            unawaited(model.selectSubtitleTrack(trackId)),
+                        onChangeSubtitleOffset: model.setSubtitleOffset,
                         resumeKey: _resumeKeyFor(resource, model.episode),
                         resolveResumePosition: (duration) =>
                             _settings.resumePositionFor(
