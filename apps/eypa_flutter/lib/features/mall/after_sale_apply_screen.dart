@@ -3,6 +3,7 @@ import '../../core/auth/session.dart';
 import '../../core/auth/session_view_model.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/error_formatter.dart';
+import '../../core/utils/formatters.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../domain/models/commerce.dart';
@@ -310,7 +311,7 @@ class _AfterSaleApplyScreenState extends State<AfterSaleApplyScreen> {
                               ),
                               const SizedBox(height: 8),
                               Text(
-                                '整单退款金额：¥${order.totalAmount}${order.totalPoints > 0 ? ' / ${order.totalPoints} 积分' : ''}',
+                                '整单退款金额：${formatDualCurrency(amount: order.totalAmount, points: order.totalPoints)}',
                                 style: theme.textTheme.titleSmall?.copyWith(
                                   color: scheme.primary,
                                   fontWeight: FontWeight.w700,

@@ -152,18 +152,37 @@ class NextCommerceRepository implements CommerceRepository {
     defaultAddress: item['defaultAddress'] == true,
   );
 
-  OrderQuote _decodeQuote(JsonMap item) => OrderQuote(
-    merchantId: identifier(item['merchantId']),
-    cashPayable: item['cashPayable'] == true,
-    pointsPayable: item['pointsPayable'] == true,
-    goodsAmount: _moneyOrZero(item['goodsAmount']),
-    goodsPoints: number(item['goodsPoints']),
-    discountAmount: _moneyOrZero(item['discountAmount']),
-    shippingAmount: _moneyOrZero(item['shippingAmount']),
-    shippingPoints: number(item['shippingPoints']),
-    totalAmount: _moneyOrZero(item['totalAmount']),
-    totalPoints: number(item['totalPoints']),
-  );
+  OrderQuote _decodeQuote(JsonMap item) {
+    final lines = List<OrderQuoteLine>.unmodifiable([
+      for (final rawLine in objects(item['lines'] ?? const []))
+        if (identifier(rawLine['skuId']) > 0)
+          OrderQuoteLine(
+            skuId: identifier(rawLine['skuId']),
+            unitPriceAmount: _nullableMoney(
+              rawLine['unitPriceAmount'] ?? rawLine['unitAmount'],
+            ),
+            unitPricePoints: _nullableInt(
+              rawLine['unitPricePoints'] ?? rawLine['unitPoints'],
+            ),
+            quantity: number(rawLine['quantity']).clamp(1, 999),
+          ),
+    ]);
+    return OrderQuote(
+      merchantId: identifier(item['merchantId']),
+      cashPayable: item['cashPayable'] == true,
+      pointsPayable: item['pointsPayable'] == true,
+      goodsAmount: _moneyOrZero(item['goodsAmount']),
+      goodsPoints: number(item['goodsPoints']),
+      discountAmount: _moneyOrZero(item['discountAmount']),
+      shippingAmount: _moneyOrZero(item['shippingAmount']),
+      shippingPoints: number(item['shippingPoints']),
+      totalAmount: _moneyOrZero(item['totalAmount']),
+      totalPoints: number(item['totalPoints']),
+      freeShippingOverAmount: _nullableMoney(item['freeShippingOverAmount']),
+      freeShippingOverPoints: _nullableInt(item['freeShippingOverPoints']),
+      lines: lines,
+    );
+  }
 
   ShopOrder _decodeOrder(JsonMap item) {
     final lines = <ShopOrderLine>[];

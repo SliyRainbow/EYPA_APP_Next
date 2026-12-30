@@ -2,9 +2,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
 import '../../core/media/media_image_cache.dart';
+import '../../core/paging/paged_list_view_model.dart';
 import '../../core/utils/color_utils.dart';
+import '../../core/utils/formatters.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/media_image.dart';
+import '../../design_system/components/paged_list.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../domain/models/user_center.dart';
 import '../../domain/repositories/profile_repository.dart';
@@ -18,6 +21,7 @@ class DecorationsScreen extends StatefulWidget {
     required this.session,
     required this.images,
     required this.onLogin,
+    this.onOpenGrowth,
     this.demo = false,
   });
 
@@ -26,6 +30,7 @@ class DecorationsScreen extends StatefulWidget {
   final Session session;
   final MediaImageCache images;
   final VoidCallback onLogin;
+  final VoidCallback? onOpenGrowth;
   final bool demo;
 
   @override
@@ -34,60 +39,81 @@ class DecorationsScreen extends StatefulWidget {
 
 class _DecorationsScreenState extends State<DecorationsScreen> {
   DecorationKind? _kindFilter;
-  List<DecorationItem> _shopItems = const [];
+  late final PagedListViewModel<DecorationItem> _shopModel;
   List<WardrobeItem> _wardrobe = const [];
-  bool _loading = true;
+  bool _wardrobeLoading = false;
+  String? _wardrobeError;
   bool _busy = false;
-  String? _error;
   late int _generation;
 
   @override
   void initState() {
     super.initState();
     _generation = widget.session.generation;
+    _shopModel = PagedListViewModel<DecorationItem>(
+      (page) => widget.repository.decorationShop(page, kind: _kindFilter),
+      (item) => item.id,
+    );
     widget.session.addListener(_onSessionChanged);
-    unawaited(_load());
+    unawaited(_loadWardrobe());
   }
 
   @override
   void dispose() {
     widget.session.removeListener(_onSessionChanged);
+    _shopModel.dispose();
     super.dispose();
   }
 
   void _onSessionChanged() {
-    if (_generation == widget.session.generation) return;
+    if (_generation == widget.session.generation) {
+      if (mounted) setState(() {});
+      return;
+    }
     _generation = widget.session.generation;
     _busy = false;
     _wardrobe = const [];
-    unawaited(_load());
+    _wardrobeError = null;
+    unawaited(_shopModel.refresh(discard: true));
+    unawaited(_loadWardrobe());
   }
 
-  Future<void> _load() async {
+  Future<void> _loadWardrobe() async {
+    if (!widget.session.isLoggedIn || widget.demo) {
+      if (mounted) {
+        setState(() {
+          _wardrobe = const [];
+          _wardrobeLoading = false;
+          _wardrobeError = null;
+        });
+      }
+      return;
+    }
     final owner = widget.session.generation;
     setState(() {
-      _loading = true;
-      _error = null;
+      _wardrobeLoading = true;
+      _wardrobeError = null;
     });
     try {
-      final shopFuture = widget.repository.decorationShop(1, kind: _kindFilter);
-      final wardrobeFuture = widget.session.isLoggedIn && !widget.demo
-          ? widget.repository.myWardrobe()
-          : Future.value(const <WardrobeItem>[]);
-      final results = await Future.wait<Object>([shopFuture, wardrobeFuture]);
+      final result = await widget.repository.myWardrobe();
       if (!mounted || owner != widget.session.generation) return;
       setState(() {
-        _shopItems = (results[0] as dynamic).items as List<DecorationItem>;
-        _wardrobe = results[1] as List<WardrobeItem>;
-        _loading = false;
+        _wardrobe = result;
+        _wardrobeLoading = false;
       });
     } catch (exception) {
       if (!mounted || owner != widget.session.generation) return;
       setState(() {
-        _error = exception.toString();
-        _loading = false;
+        _wardrobeError = exception.toString();
+        _wardrobeLoading = false;
       });
     }
+  }
+
+  void _setKindFilter(DecorationKind? next) {
+    if (_kindFilter == next) return;
+    setState(() => _kindFilter = next);
+    unawaited(_shopModel.refresh(discard: true));
   }
 
   Future<void> _buyItem(DecorationItem item) async {
@@ -101,18 +127,20 @@ class _DecorationsScreenState extends State<DecorationsScreen> {
       widget.onLogin();
       return;
     }
+    final pricePoints = item.pricePoints;
+    if (pricePoints == null) return;
     final owner = _generation;
-    final methods = <WalletPaymentMethod>[
-      if (item.pricePoints != null) WalletPaymentMethod.points,
-      if (item.priceAmount != null) WalletPaymentMethod.balance,
-    ];
-    if (methods.isEmpty) return;
+    final availablePoints = parsePointsBalance(widget.session.profile?.points);
+    final shortfall = availablePoints != null && availablePoints < pricePoints
+        ? pricePoints - availablePoints
+        : 0;
 
-    var selected = methods.first;
-    final confirmed = await showDialog<WalletPaymentMethod>(
+    final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
+      builder: (dialogContext) {
+        final theme = Theme.of(dialogContext);
+        final scheme = theme.colorScheme;
+        return AlertDialog(
           title: Text('兑换「${item.name}」'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -123,64 +151,101 @@ class _DecorationsScreenState extends State<DecorationsScreen> {
                     ? '有效期：永久拥有'
                     : '有效期：+${item.durationDays} 天',
               ),
-              const SizedBox(height: 12),
-              if (methods.length > 1)
-                SegmentedButton<WalletPaymentMethod>(
-                  segments: [
-                    for (final m in methods)
-                      ButtonSegment(
-                        value: m,
-                        label: Text(
-                          m == WalletPaymentMethod.points
-                              ? '${item.pricePoints} 积分'
-                              : '¥${item.priceAmount}',
+              const SizedBox(height: 8),
+              Text(
+                '价格：$pricePoints 积分',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  color: scheme.primary,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              if (availablePoints != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  '当前可用积分：$availablePoints 积分',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+              if (shortfall > 0) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: scheme.errorContainer.withValues(alpha: 0.55),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '积分不足，还差 $shortfall 积分',
+                        key: const ValueKey('decoration-points-shortfall'),
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: scheme.onErrorContainer,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
-                  ],
-                  selected: {selected},
-                  onSelectionChanged: (s) =>
-                      setDialogState(() => selected = s.first),
-                )
-              else
-                Text(
-                  '价格：${selected == WalletPaymentMethod.points ? '${item.pricePoints} 积分' : '¥${item.priceAmount}'}',
+                      const SizedBox(height: 4),
+                      Text(
+                        '装扮商城仅支持积分兑换，可通过每日签到与任务赚取积分。',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onErrorContainer,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
+              ],
             ],
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
+              onPressed: () => Navigator.pop(dialogContext, false),
               child: const Text('取消'),
             ),
+            if (shortfall > 0 && widget.onOpenGrowth != null)
+              FilledButton.tonal(
+                key: const ValueKey('decoration-dialog-earn-points-cta'),
+                onPressed: () {
+                  Navigator.pop(dialogContext, false);
+                  widget.onOpenGrowth!();
+                },
+                child: const Text('去签到赚积分'),
+              ),
             FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, selected),
+              key: const ValueKey('decoration-confirm-purchase'),
+              onPressed: shortfall > 0
+                  ? null
+                  : () => Navigator.pop(dialogContext, true),
               child: const Text('确认兑换'),
             ),
           ],
-        ),
-      ),
+        );
+      },
     );
-    if (confirmed == null || !mounted || owner != widget.session.generation) {
+    if (confirmed != true || !mounted || owner != widget.session.generation) {
       return;
     }
     setState(() => _busy = true);
     try {
-      final price = confirmed == WalletPaymentMethod.points
-          ? '${item.pricePoints}'
-          : '${item.priceAmount}';
       await widget.repository.purchaseDecoration(
         itemId: item.id,
-        method: confirmed,
-        confirmedPrice: price,
+        method: WalletPaymentMethod.points,
+        confirmedPrice: '$pricePoints',
       );
       if (!mounted || owner != widget.session.generation) return;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('已兑换「${item.name}」')));
-      await _load();
+      await Future.wait([_loadWardrobe(), _shopModel.refresh()]);
       if (!mounted || owner != _generation) return;
       try {
-        await widget.profiles.getMyProfile();
+        final refreshed = await widget.profiles.getMyProfile();
+        if (mounted && owner == widget.session.generation) {
+          widget.session.syncProfile(refreshed);
+        }
       } catch (_) {}
     } catch (exception) {
       if (!mounted || owner != widget.session.generation) return;
@@ -207,10 +272,13 @@ class _DecorationsScreenState extends State<DecorationsScreen> {
         await widget.repository.equipDecoration(entry.item.id);
       }
       if (!mounted || owner != _generation) return;
-      await _load();
+      await _loadWardrobe();
       if (!mounted || owner != _generation) return;
       try {
-        await widget.profiles.getMyProfile();
+        final refreshed = await widget.profiles.getMyProfile();
+        if (mounted && owner == widget.session.generation) {
+          widget.session.syncProfile(refreshed);
+        }
       } catch (_) {}
     } catch (exception) {
       if (!mounted || owner != _generation) return;
@@ -220,6 +288,73 @@ class _DecorationsScreenState extends State<DecorationsScreen> {
     } finally {
       if (mounted && owner == _generation) setState(() => _busy = false);
     }
+  }
+
+  Widget _buildPointsBalanceHeader(ThemeData theme, ColorScheme scheme) {
+    final rawPoints = (widget.session.profile?.points ?? '').trim();
+    final pointsText = rawPoints.isEmpty ? '0' : rawPoints;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          boxShadow: AppTheme.cardShadowOf(scheme),
+        ),
+        child: Card(
+          shape: AppTheme.cardShapeOf(scheme, radius: 18),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(
+              children: [
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: scheme.secondaryContainer,
+                    shape: BoxShape.circle,
+                  ),
+                  child: SizedBox.square(
+                    dimension: 40,
+                    child: Icon(
+                      Icons.stars_rounded,
+                      color: scheme.onSecondaryContainer,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '当前可用积分',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '$pointsText 积分',
+                        key: const ValueKey('decorations-points-balance'),
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          color: scheme.primary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (widget.onOpenGrowth != null)
+                  FilledButton.tonalIcon(
+                    key: const ValueKey('decorations-earn-points-cta'),
+                    onPressed: widget.onOpenGrowth,
+                    icon: const Icon(Icons.event_available_outlined, size: 18),
+                    label: const Text('去签到赚积分'),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _buildPreview(ColorScheme scheme, DecorationItem item) {
@@ -269,6 +404,8 @@ class _DecorationsScreenState extends State<DecorationsScreen> {
         ),
         body: Column(
           children: [
+            if (widget.session.isLoggedIn || widget.demo)
+              _buildPointsBalanceHeader(theme, scheme),
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
@@ -279,10 +416,7 @@ class _DecorationsScreenState extends State<DecorationsScreen> {
                     child: ChoiceChip(
                       label: const Text('全部'),
                       selected: _kindFilter == null,
-                      onSelected: (_) {
-                        setState(() => _kindFilter = null);
-                        unawaited(_load());
-                      },
+                      onSelected: (_) => _setKindFilter(null),
                     ),
                   ),
                   for (final kind in DecorationKind.values)
@@ -291,26 +425,19 @@ class _DecorationsScreenState extends State<DecorationsScreen> {
                       child: ChoiceChip(
                         label: Text(kind.label),
                         selected: _kindFilter == kind,
-                        onSelected: (_) {
-                          setState(() => _kindFilter = kind);
-                          unawaited(_load());
-                        },
+                        onSelected: (_) => _setKindFilter(kind),
                       ),
                     ),
                 ],
               ),
             ),
             Expanded(
-              child: _loading
-                  ? const Center(child: CircularProgressIndicator())
-                  : _error != null
-                  ? StatePanel(message: _error!, action: _load)
-                  : TabBarView(
-                      children: [
-                        _buildShopList(theme, scheme),
-                        _buildWardrobeList(theme, scheme),
-                      ],
-                    ),
+              child: TabBarView(
+                children: [
+                  _buildShopList(theme, scheme),
+                  _buildWardrobeList(theme, scheme),
+                ],
+              ),
             ),
           ],
         ),
@@ -319,87 +446,93 @@ class _DecorationsScreenState extends State<DecorationsScreen> {
   }
 
   Widget _buildShopList(ThemeData theme, ColorScheme scheme) {
-    if (_shopItems.isEmpty) {
-      return const StatePanel(message: '当前暂无在售装扮');
-    }
-    return RefreshIndicator(
-      onRefresh: _load,
-      child: ListView.builder(
-        padding: const EdgeInsets.all(16),
-        itemCount: _shopItems.length,
-        itemBuilder: (_, index) {
-          final item = _shopItems[index];
-          final owned = _wardrobe
-              .where((w) => w.item.id == item.id)
-              .firstOrNull;
-          final permanentOwned = owned != null && owned.isPermanent;
-          final priceLabels = <String>[
-            if (item.pricePoints != null) '${item.pricePoints} 积分',
-            if (item.priceAmount != null) '¥${item.priceAmount}',
-          ];
-          return Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(18),
-                boxShadow: AppTheme.cardShadowOf(scheme),
-              ),
-              child: Card(
-                shape: AppTheme.cardShapeOf(scheme, radius: 18),
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Row(
-                    children: [
-                      _buildPreview(scheme, item),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              item.name,
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            if (item.description.isNotEmpty) ...[
-                              const SizedBox(height: 3),
-                              Text(
-                                item.description,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ],
-                            const SizedBox(height: 6),
-                            Text(
-                              '${priceLabels.join(' / ')} · ${item.durationDays == null ? '永久' : '${item.durationDays} 天'}',
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                color: scheme.primary,
-                              ),
-                            ),
-                          ],
+    final availablePoints = widget.session.isLoggedIn
+        ? parsePointsBalance(widget.session.profile?.points)
+        : null;
+    return PagedList<DecorationItem>(
+      model: _shopModel,
+      emptyMessage: '当前暂无在售装扮',
+      padding: const EdgeInsets.all(16),
+      separatorBuilder: (_, _) => const SizedBox(height: 12),
+      itemBuilder: (context, item) {
+        final owned = _wardrobe.where((w) => w.item.id == item.id).firstOrNull;
+        final permanentOwned = owned != null && owned.isPermanent;
+        final pricePoints = item.pricePoints;
+        final priceText = pricePoints != null ? '$pricePoints 积分' : '暂未定价';
+        final shortfall =
+            !permanentOwned &&
+                pricePoints != null &&
+                availablePoints != null &&
+                availablePoints < pricePoints
+            ? pricePoints - availablePoints
+            : 0;
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            boxShadow: AppTheme.cardShadowOf(scheme),
+          ),
+          child: Card(
+            shape: AppTheme.cardShapeOf(scheme, radius: 18),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  _buildPreview(scheme, item),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          item.name,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                      FilledButton.tonal(
-                        onPressed: _busy || permanentOwned
-                            ? null
-                            : () => _buyItem(item),
-                        child: Text(
-                          permanentOwned
-                              ? '已拥有'
-                              : (owned != null ? '续费' : '兑换'),
+                        if (item.description.isNotEmpty) ...[
+                          const SizedBox(height: 3),
+                          Text(
+                            item.description,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 6),
+                        Text(
+                          '$priceText · ${item.durationDays == null ? '永久' : '${item.durationDays} 天'}',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: scheme.primary,
+                          ),
                         ),
-                      ),
-                    ],
+                        if (shortfall > 0) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            '还差 $shortfall 积分',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: scheme.error,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
-                ),
+                  const SizedBox(width: 10),
+                  FilledButton.tonal(
+                    onPressed: _busy || permanentOwned || pricePoints == null
+                        ? null
+                        : () => _buyItem(item),
+                    child: Text(
+                      permanentOwned ? '已拥有' : (owned != null ? '续费' : '兑换'),
+                    ),
+                  ),
+                ],
               ),
             ),
-          );
-        },
-      ),
+          ),
+        );
+      },
     );
   }
 
@@ -412,6 +545,12 @@ class _DecorationsScreenState extends State<DecorationsScreen> {
         action: widget.demo ? null : widget.onLogin,
       );
     }
+    if (_wardrobeLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_wardrobeError != null) {
+      return StatePanel(message: _wardrobeError!, action: _loadWardrobe);
+    }
     final filtered = _wardrobe
         .where((w) => _kindFilter == null || w.item.kind == _kindFilter)
         .toList(growable: false);
@@ -419,7 +558,7 @@ class _DecorationsScreenState extends State<DecorationsScreen> {
       return const StatePanel(message: '衣柜中还没有这类装扮');
     }
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: _loadWardrobe,
       child: ListView.builder(
         padding: const EdgeInsets.all(16),
         itemCount: filtered.length,

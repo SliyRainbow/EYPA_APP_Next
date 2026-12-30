@@ -41,3 +41,101 @@ String formatBalance(String raw) {
   if (parsed == parsed.roundToDouble()) return '${parsed.round()}';
   return parsed.toStringAsFixed(2);
 }
+
+/// Parses a decimal money string into integer cents, returning `null` if blank
+/// or invalid.
+int? parseMoneyCents(String? raw) {
+  if (raw == null) return null;
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return null;
+  final parsed = double.tryParse(trimmed);
+  if (parsed == null || !parsed.isFinite) return null;
+  return (parsed * 100).round();
+}
+
+/// Formats integer cents into a fixed two-decimal money string (e.g. `150.00`).
+String formatMoneyCents(int cents) {
+  final negative = cents < 0;
+  final absCents = cents.abs();
+  final whole = absCents ~/ 100;
+  final fraction = (absCents % 100).toString().padLeft(2, '0');
+  return '${negative ? '-' : ''}$whole.$fraction';
+}
+
+/// Returns `true` when [raw] parses to a strictly positive monetary amount.
+bool isPositiveMoney(String? raw) => (parseMoneyCents(raw) ?? 0) > 0;
+
+/// Formats a cash and/or points value while omitting `¥0.00` whenever cash is
+/// not payable or zero alongside positive points.
+String formatDualCurrency({
+  String? amount,
+  int points = 0,
+  bool? cashPayable,
+  bool? pointsPayable,
+  String separator = ' / ',
+  String zeroFallback = '¥0.00',
+}) {
+  final cents = parseMoneyCents(amount);
+  final hasPositiveCash = (cents ?? 0) > 0;
+  final hasPositivePoints = points > 0;
+  final normalizedCash = formatMoneyCents(cents ?? 0);
+
+  if (cashPayable != null || pointsPayable != null) {
+    final allowCash = cashPayable ?? false;
+    final allowPoints = pointsPayable ?? false;
+    if (allowCash && !allowPoints) {
+      return '¥$normalizedCash';
+    }
+    if (!allowCash && allowPoints) {
+      return '$points 积分';
+    }
+    if (allowCash && allowPoints) {
+      final parts = <String>[
+        if (hasPositiveCash || !hasPositivePoints) '¥$normalizedCash',
+        if (hasPositivePoints) '$points 积分',
+      ];
+      return parts.join(separator);
+    }
+  }
+
+  final parts = <String>[
+    if (hasPositiveCash) '¥$normalizedCash',
+    if (hasPositivePoints) '$points 积分',
+  ];
+  return parts.isEmpty ? zeroFallback : parts.join(separator);
+}
+
+/// Formats shipping fees for a checkout quote, showing `shippingPoints` on
+/// points-only quotes and never prepending `¥0.00` when cash is not payable.
+String formatShippingFee({
+  String? amount,
+  int points = 0,
+  required bool cashPayable,
+  required bool pointsPayable,
+  String separator = ' / ',
+}) {
+  final cents = parseMoneyCents(amount) ?? 0;
+  final hasCashFee = cashPayable && cents > 0;
+  final hasPointsFee = pointsPayable && points > 0;
+  if (!hasCashFee && !hasPointsFee) {
+    return cashPayable && !pointsPayable ? '包邮 (¥0.00)' : '包邮';
+  }
+  final parts = <String>[
+    if (hasCashFee) '¥${formatMoneyCents(cents)}',
+    if (hasPointsFee) '$points 积分',
+  ];
+  return parts.join(separator);
+}
+
+/// Parses a profile points string (e.g. `'120'` or `'120.00'`) into an integer
+/// balance, returning `null` if [raw] is null, blank, or non-numeric.
+int? parsePointsBalance(String? raw) {
+  if (raw == null) return null;
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return null;
+  final direct = int.tryParse(trimmed);
+  if (direct != null) return direct;
+  final parsed = double.tryParse(trimmed);
+  if (parsed == null || !parsed.isFinite) return null;
+  return parsed.floor();
+}

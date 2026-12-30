@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
 import '../../core/media/media_image_cache.dart';
+import '../../core/utils/formatters.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/state_panel.dart';
@@ -19,6 +20,7 @@ class CartScreen extends StatefulWidget {
     required this.images,
     required this.onLogin,
     required this.onCheckoutCart,
+    this.onCheckout,
     this.onOpenProduct,
     this.demo = false,
   });
@@ -28,6 +30,11 @@ class CartScreen extends StatefulWidget {
   final MediaImageCache images;
   final VoidCallback onLogin;
   final Future<void> Function(List<int>) onCheckoutCart;
+  final Future<void> Function(
+    List<int> cartItemIds,
+    List<CheckoutItemDisplay> displayItems,
+  )?
+  onCheckout;
   final ValueChanged<StorefrontProduct>? onOpenProduct;
   final bool demo;
 
@@ -405,9 +412,32 @@ class _CartScreenState extends State<CartScreen> {
                         onPressed: model.busy || model.selectedIds.isEmpty
                             ? null
                             : () async {
-                                await widget.onCheckoutCart(
-                                  model.selectedIds.toList(growable: false),
+                                final selectedIds = model.selectedIds.toList(
+                                  growable: false,
                                 );
+                                final onCheckout = widget.onCheckout;
+                                if (onCheckout != null) {
+                                  final displayItems = [
+                                    for (final item in model.items)
+                                      if (model.selectedIds.contains(
+                                        item.itemId,
+                                      ))
+                                        CheckoutItemDisplay(
+                                          merchantId: item.merchantId ?? 0,
+                                          merchantName: item.merchantName,
+                                          skuId: item.skuId,
+                                          productTitle: item.productTitle,
+                                          skuName: item.skuName,
+                                          coverImageUrl: item.coverUrl,
+                                          quantity: item.quantity,
+                                          unitPriceAmount: item.priceAmount,
+                                          unitPricePoints: item.pricePoints,
+                                        ),
+                                  ];
+                                  await onCheckout(selectedIds, displayItems);
+                                } else {
+                                  await widget.onCheckoutCart(selectedIds);
+                                }
                                 if (mounted) await model.load();
                               },
                         child: Text('去结算 (${model.selectedIds.length})'),
@@ -428,6 +458,8 @@ class CheckoutScreen extends StatefulWidget {
     required this.session,
     this.items,
     this.cartItemIds,
+    this.displayItems,
+    this.images,
     required this.onOrderCreated,
     this.onReviewOrders,
     this.onManageAddresses,
@@ -437,6 +469,8 @@ class CheckoutScreen extends StatefulWidget {
   final Session session;
   final List<({int skuId, int quantity})>? items;
   final List<int>? cartItemIds;
+  final List<CheckoutItemDisplay>? displayItems;
+  final MediaImageCache? images;
   final ValueChanged<List<CheckoutReceipt>> onOrderCreated;
   final VoidCallback? onReviewOrders;
   final Future<void> Function()? onManageAddresses;
@@ -455,6 +489,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       widget.session,
       items: widget.items,
       cartItemIds: widget.cartItemIds,
+      displayItems: widget.displayItems,
     )..addListener(_changed);
   }
 
@@ -590,36 +625,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 const SizedBox(height: 20),
                 Text('结算明细', style: theme.textTheme.titleMedium),
                 const SizedBox(height: 8),
-                for (final q in model.quotes)
+                for (final group in model.merchantGroups)
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Card(
-                      shape: AppTheme.cardShapeOf(scheme, radius: 16),
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '商品小计：¥${q.goodsAmount}${q.goodsPoints > 0 ? ' / ${q.goodsPoints} 积分' : ''}',
-                            ),
-                            const SizedBox(height: 4),
-                            Text('运费：¥${q.shippingAmount}'),
-                            if (q.discountAmount != '0.00' &&
-                                q.discountAmount != '0')
-                              Text('满减优惠：-¥${q.discountAmount}'),
-                            const Divider(height: 18),
-                            Text(
-                              '应付合计：¥${q.totalAmount}${q.totalPoints > 0 ? ' / ${q.totalPoints} 积分' : ''}',
-                              style: theme.textTheme.titleSmall?.copyWith(
-                                color: scheme.primary,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _buildMerchantQuoteCard(theme, scheme, group),
                   ),
                 if (model.error != null) ...[
                   const SizedBox(height: 10),
@@ -629,23 +638,321 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
             ),
       bottomNavigationBar: model.quotes.isEmpty
           ? null
-          : SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-                child: FilledButton(
-                  onPressed: model.submitting || model.completed
-                      ? null
-                      : _submitCheckout,
-                  child: model.submitting
-                      ? const SizedBox.square(
-                          dimension: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : Text(model.uncertain ? '按原信息重试' : '提交订单'),
+          : _buildStickyBottomBar(theme, scheme),
+    );
+  }
+
+  Widget _buildMerchantQuoteCard(
+    ThemeData theme,
+    ColorScheme scheme,
+    CheckoutMerchantGroup group,
+  ) {
+    final q = group.quote;
+    final subtotalText = formatDualCurrency(
+      amount: q.goodsAmount,
+      points: q.goodsPoints,
+      cashPayable: q.cashPayable,
+      pointsPayable: q.pointsPayable,
+    );
+    final shippingText = formatShippingFee(
+      amount: q.shippingAmount,
+      points: q.shippingPoints,
+      cashPayable: q.cashPayable,
+      pointsPayable: q.pointsPayable,
+    );
+    final totalText = formatDualCurrency(
+      amount: q.totalAmount,
+      points: q.totalPoints,
+      cashPayable: q.cashPayable,
+      pointsPayable: q.pointsPayable,
+    );
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: AppTheme.cardShadowOf(scheme),
+      ),
+      child: Card(
+        shape: AppTheme.cardShapeOf(scheme, radius: 16),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.storefront_outlined,
+                    size: 18,
+                    color: scheme.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      group.merchantName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (group.lines.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                for (var i = 0; i < group.lines.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 12),
+                  _buildLineRow(theme, scheme, group.lines[i], q),
+                ],
+              ],
+              if (group.freeShippingNotice != null) ...[
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: scheme.secondaryContainer,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.local_shipping_outlined,
+                        size: 16,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          group.freeShippingNotice!,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: scheme.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              _buildFeeRow(theme, scheme, '商品小计', subtotalText),
+              if (q.cashPayable && isPositiveMoney(q.discountAmount)) ...[
+                const SizedBox(height: 6),
+                _buildFeeRow(
+                  theme,
+                  scheme,
+                  '满减优惠',
+                  '-¥${q.discountAmount}',
+                  valueColor: scheme.primary,
+                ),
+              ],
+              const SizedBox(height: 6),
+              _buildFeeRow(theme, scheme, '运费', shippingText),
+              const Divider(height: 20),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('应付合计', style: theme.textTheme.titleSmall),
+                  Text(
+                    totalText,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      color: scheme.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLineRow(
+    ThemeData theme,
+    ColorScheme scheme,
+    CheckoutDisplayLine line,
+    OrderQuote quote,
+  ) {
+    final hasUnitPrice =
+        line.unitPriceAmount != null || line.unitPricePoints != null;
+    final unitPriceText = hasUnitPrice
+        ? formatDualCurrency(
+            amount: line.unitPriceAmount,
+            points: line.unitPricePoints ?? 0,
+            cashPayable: quote.cashPayable && line.unitPriceAmount != null,
+            pointsPayable: quote.pointsPayable && line.unitPricePoints != null,
+          )
+        : null;
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: SizedBox.square(
+            dimension: 64,
+            child: line.coverImageUrl.isNotEmpty && widget.images != null
+                ? MediaImage(source: line.coverImageUrl, cache: widget.images!)
+                : ColoredBox(
+                    color: scheme.surfaceContainerHighest,
+                    child: Icon(
+                      Icons.inventory_2_outlined,
+                      size: 24,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 64),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        line.productTitle,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    if (unitPriceText != null) ...[
+                      const SizedBox(width: 8),
+                      Text(
+                        unitPriceText,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        line.skuName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '×${line.quantity}',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFeeRow(
+    ThemeData theme,
+    ColorScheme scheme,
+    String label,
+    String value, {
+    Color? valueColor,
+  }) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(
+          label,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+        Text(
+          value,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: valueColor ?? scheme.onSurface,
+            fontWeight: valueColor != null ? FontWeight.w600 : FontWeight.w500,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStickyBottomBar(ThemeData theme, ColorScheme scheme) {
+    final grandTotal = model.combinedGrandTotal;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: AppTheme.cardColorOf(scheme),
+        boxShadow: AppTheme.cardShadowOf(scheme),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 10, 20, 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '合并应付',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      grandTotal.formatted,
+                      key: const ValueKey('checkout-grand-total'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        color: scheme.primary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ),
+              const SizedBox(width: 12),
+              FilledButton(
+                onPressed: model.submitting || model.completed
+                    ? null
+                    : _submitCheckout,
+                child: model.submitting
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : Text(model.uncertain ? '按原信息重试' : '提交订单'),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
