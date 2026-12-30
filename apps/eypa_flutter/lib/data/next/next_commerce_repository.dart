@@ -413,6 +413,8 @@ class NextCommerceRepository implements CommerceRepository {
       total: number(raw['total']),
       averageScore: avg != null && avg.isFinite ? avg : null,
       positive: number(raw['positive']),
+      neutral: number(raw['neutral']),
+      negative: number(raw['negative']),
       withImages: number(raw['withImages']),
     );
   }
@@ -459,12 +461,13 @@ class NextCommerceRepository implements CommerceRepository {
   @override
   Future<PageSlice<ProductEvaluationItem>> evaluations(
     int productId,
-    int page,
-  ) async => numberedPage(
+    int page, {
+    ProductEvaluationFilter filter = ProductEvaluationFilter.all,
+  }) async => numberedPage(
     await client.request(
       'GET',
       '/api/v1/commerce/storefront/products/$productId/evaluations',
-      query: {'page': '$page', 'size': '15'},
+      query: {'page': '$page', 'size': '15', 'filter': filter.apiValue},
     ),
     _decodeEvaluation,
   );

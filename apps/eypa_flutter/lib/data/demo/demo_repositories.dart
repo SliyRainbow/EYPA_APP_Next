@@ -1561,9 +1561,22 @@ class DemoCommerceRepository implements CommerceRepository {
   @override
   Future<PageSlice<ProductEvaluationItem>> evaluations(
     int productId,
-    int page,
-  ) async =>
-      PageSlice(page == 1 ? await topEvaluations(productId) : const [], false);
+    int page, {
+    ProductEvaluationFilter filter = ProductEvaluationFilter.all,
+  }) async {
+    if (page != 1) return PageSlice(const [], false);
+    final items = await topEvaluations(productId);
+    final filtered = items.where(
+      (item) => switch (filter) {
+        ProductEvaluationFilter.all => true,
+        ProductEvaluationFilter.withImages => item.imageUrls.isNotEmpty,
+        ProductEvaluationFilter.positive => item.score >= 4,
+        ProductEvaluationFilter.neutral => item.score == 3,
+        ProductEvaluationFilter.negative => item.score <= 2,
+      },
+    );
+    return PageSlice(filtered.toList(), false);
+  }
 
   @override
   Future<ShopContactTarget?> shopContact(

@@ -112,21 +112,45 @@ class StorefrontShop {
   final String avatarUrl;
 }
 
+enum ProductEvaluationFilter {
+  all('all', '全部'),
+  withImages('with_images', '有图'),
+  positive('positive', '好评'),
+  neutral('neutral', '中评'),
+  negative('negative', '差评');
+
+  const ProductEvaluationFilter(this.apiValue, this.label);
+  final String apiValue;
+  final String label;
+}
+
 class ProductEvaluationSummary {
   const ProductEvaluationSummary({
     this.total = 0,
     this.averageScore,
     this.positive = 0,
+    this.neutral = 0,
+    this.negative = 0,
     this.withImages = 0,
   });
 
   final int total;
   final double? averageScore;
   final int positive;
+  final int neutral;
+  final int negative;
   final int withImages;
 
   int? get positiveRatePercent =>
       total <= 0 ? null : ((positive / total) * 100).round();
+
+  int countFor(ProductEvaluationFilter filter) => switch (filter) {
+    ProductEvaluationFilter.all => total,
+    ProductEvaluationFilter.withImages => withImages,
+    ProductEvaluationFilter.positive => positive,
+    ProductEvaluationFilter.neutral => neutral,
+    ProductEvaluationFilter.negative => negative,
+  };
 }
 
 class ProductEvaluationItem {
