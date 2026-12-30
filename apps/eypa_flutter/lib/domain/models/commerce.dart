@@ -444,6 +444,44 @@ class ShippingAddressDraft {
   final bool makeDefault;
 }
 
+class OrderQuoteLine {
+  const OrderQuoteLine({
+    required this.skuId,
+    this.unitPriceAmount,
+    this.unitPricePoints,
+    this.quantity = 1,
+  });
+
+  final int skuId;
+  final String? unitPriceAmount;
+  final int? unitPricePoints;
+  final int quantity;
+}
+
+class CheckoutItemDisplay {
+  const CheckoutItemDisplay({
+    required this.merchantId,
+    required this.merchantName,
+    required this.skuId,
+    required this.productTitle,
+    this.skuName = '',
+    this.coverImageUrl = '',
+    required this.quantity,
+    this.unitPriceAmount,
+    this.unitPricePoints,
+  });
+
+  final int merchantId;
+  final String merchantName;
+  final int skuId;
+  final String productTitle;
+  final String skuName;
+  final String coverImageUrl;
+  final int quantity;
+  final String? unitPriceAmount;
+  final int? unitPricePoints;
+}
+
 class OrderQuote {
   const OrderQuote({
     required this.merchantId,
@@ -456,6 +494,9 @@ class OrderQuote {
     this.shippingPoints = 0,
     this.totalAmount = '0.00',
     this.totalPoints = 0,
+    this.freeShippingOverAmount,
+    this.freeShippingOverPoints,
+    this.lines = const [],
   });
 
   final int merchantId;
@@ -468,6 +509,9 @@ class OrderQuote {
   final int shippingPoints;
   final String totalAmount;
   final int totalPoints;
+  final String? freeShippingOverAmount;
+  final int? freeShippingOverPoints;
+  final List<OrderQuoteLine> lines;
 }
 
 enum OrderStatus {

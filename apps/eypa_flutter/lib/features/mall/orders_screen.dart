@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/paging/paged_list_view_model.dart';
+import '../../core/utils/formatters.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/paged_list.dart';
@@ -204,7 +205,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                   ),
                                 ),
                                 Text(
-                                  '合计 ¥${order.totalAmount}${order.totalPoints > 0 ? ' / ${order.totalPoints} 积分' : ''}',
+                                  '合计 ${formatDualCurrency(amount: order.totalAmount, points: order.totalPoints)}',
                                   style: theme.textTheme.titleSmall?.copyWith(
                                     fontWeight: FontWeight.w700,
                                   ),
@@ -675,7 +676,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
                               ),
                             const Divider(height: 18),
                             Text(
-                              '合计：¥${order.totalAmount}${order.totalPoints > 0 ? ' / ${order.totalPoints} 积分' : ''}',
+                              '合计：${formatDualCurrency(amount: order.totalAmount, points: order.totalPoints)}',
                               style: theme.textTheme.titleMedium?.copyWith(
                                 fontWeight: FontWeight.w700,
                               ),
@@ -1439,7 +1440,12 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen>
                                   ),
                                   const SizedBox(height: 6),
                                   Text(
-                                    '¥${row.totalAmount}${row.totalPoints > 0 ? ' / ${row.totalPoints} 积分' : ''}',
+                                    formatDualCurrency(
+                                      amount: row.totalAmount,
+                                      points: row.totalPoints,
+                                      cashPayable: row.cashPayable,
+                                      pointsPayable: row.pointsPayable,
+                                    ),
                                     style: theme.textTheme.titleMedium
                                         ?.copyWith(fontWeight: FontWeight.w700),
                                   ),

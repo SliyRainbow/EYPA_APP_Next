@@ -85,4 +85,109 @@ void main() {
       expect(formatBalance('-5.5'), '-5.50');
     });
   });
+
+  group('formatDualCurrency', () {
+    test('formats cash-only quotes and orders', () {
+      expect(
+        formatDualCurrency(
+          amount: '150.00',
+          points: 0,
+          cashPayable: true,
+          pointsPayable: false,
+        ),
+        '¥150.00',
+      );
+      expect(formatDualCurrency(amount: '68', points: 0), '¥68.00');
+    });
+
+    test('omits ¥0.00 on points-only quotes and orders', () {
+      expect(
+        formatDualCurrency(
+          amount: '0.00',
+          points: 340,
+          cashPayable: false,
+          pointsPayable: true,
+        ),
+        '340 积分',
+      );
+      expect(formatDualCurrency(amount: '0.00', points: 340), '340 积分');
+      expect(formatDualCurrency(amount: null, points: 120), '120 积分');
+    });
+
+    test('formats dual-payable cash and points values together', () {
+      expect(
+        formatDualCurrency(
+          amount: '50.00',
+          points: 500,
+          cashPayable: true,
+          pointsPayable: true,
+        ),
+        '¥50.00 / 500 积分',
+      );
+      expect(
+        formatDualCurrency(amount: '19.9', points: 200),
+        '¥19.90 / 200 积分',
+      );
+    });
+  });
+
+  group('formatShippingFee', () {
+    test('formats cash and points shipping fees without ¥0.00 leak', () {
+      expect(
+        formatShippingFee(
+          amount: '0.00',
+          points: 0,
+          cashPayable: true,
+          pointsPayable: false,
+        ),
+        '包邮 (¥0.00)',
+      );
+      expect(
+        formatShippingFee(
+          amount: '0.00',
+          points: 0,
+          cashPayable: false,
+          pointsPayable: true,
+        ),
+        '包邮',
+      );
+      expect(
+        formatShippingFee(
+          amount: '0.00',
+          points: 20,
+          cashPayable: false,
+          pointsPayable: true,
+        ),
+        '20 积分',
+      );
+      expect(
+        formatShippingFee(
+          amount: '8.00',
+          points: 0,
+          cashPayable: true,
+          pointsPayable: false,
+        ),
+        '¥8.00',
+      );
+      expect(
+        formatShippingFee(
+          amount: '8.00',
+          points: 20,
+          cashPayable: true,
+          pointsPayable: true,
+        ),
+        '¥8.00 / 20 积分',
+      );
+    });
+  });
+
+  group('parsePointsBalance', () {
+    test('parses integer and decimal points strings safely', () {
+      expect(parsePointsBalance('120'), 120);
+      expect(parsePointsBalance(' 350.00 '), 350);
+      expect(parsePointsBalance(''), isNull);
+      expect(parsePointsBalance(null), isNull);
+      expect(parsePointsBalance('abc'), isNull);
+    });
+  });
 }

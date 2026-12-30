@@ -539,6 +539,7 @@ class AppRouter {
       profiles: dependencies.profiles,
       session: dependencies.session,
       onLogin: () => login(context),
+      onOpenGrowth: () => growth(context),
       demo: dependencies.demo,
     ),
   );
@@ -551,6 +552,7 @@ class AppRouter {
       session: dependencies.session,
       images: dependencies.images,
       onLogin: () => login(context),
+      onOpenGrowth: () => growth(context),
       demo: dependencies.demo,
     ),
   );
@@ -578,6 +580,11 @@ class AppRouter {
           ),
           onBuyNow: (sku, quantity) =>
               checkout(context, items: [(skuId: sku.id, quantity: quantity)]),
+          onBuyNowWithDisplay: (sku, quantity, displayItem) => checkout(
+            context,
+            items: [(skuId: sku.id, quantity: quantity)],
+            displayItems: [displayItem],
+          ),
         ),
       );
 
@@ -625,6 +632,11 @@ class AppRouter {
       onLogin: () => login(context),
       onCheckoutCart: (cartItemIds) =>
           checkout(context, cartItemIds: cartItemIds),
+      onCheckout: (cartItemIds, displayItems) => checkout(
+        context,
+        cartItemIds: cartItemIds,
+        displayItems: displayItems,
+      ),
       onOpenProduct: (summary) => product(context, summary),
     ),
   );
@@ -633,6 +645,7 @@ class AppRouter {
     BuildContext context, {
     List<({int skuId, int quantity})>? items,
     List<int>? cartItemIds,
+    List<CheckoutItemDisplay>? displayItems,
   }) async {
     final session = dependencies.session;
     final owner = session.generation;
@@ -643,6 +656,8 @@ class AppRouter {
           session: session,
           items: items,
           cartItemIds: cartItemIds,
+          displayItems: displayItems,
+          images: dependencies.images,
           onReviewOrders: () => orders(routeContext),
           onManageAddresses: () => addresses(routeContext),
           onOrderCreated: (rows) => Navigator.of(routeContext).pop(rows),
