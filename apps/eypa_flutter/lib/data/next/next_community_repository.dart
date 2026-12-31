@@ -358,6 +358,21 @@ class NextCommunityRepository implements CommunityRepository {
       );
 
   @override
+  Future<PageSlice<CommunityPost>> userTopics(int userId, int page) =>
+      _cursor.page(
+        '${client.session.generation}:user:$userId:topics',
+        page,
+        (cursor) async => jsonObject(
+          await client.request(
+            'GET',
+            '/api/v1/forum/users/$userId/topics',
+            query: {'size': '20', 'cursor': ?cursor},
+          ),
+        ),
+        _decode,
+      );
+
+  @override
   Future<PageSlice<CommunityPost>> favoriteTopics(int page) => _cursor.page(
     '${client.session.generation}:favorites:topics',
     page,

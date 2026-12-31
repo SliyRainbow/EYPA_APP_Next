@@ -19,6 +19,7 @@ class ProfileHeader extends StatelessWidget {
     required this.onFollowers,
     required this.onFollowing,
     required this.onPosts,
+    this.onForumTopics,
     this.onEditProfile,
     this.trailingAction,
     this.onPickAvatar,
@@ -31,7 +32,7 @@ class ProfileHeader extends StatelessWidget {
   final MediaImageCache images;
   final int followers;
   final VoidCallback onFollowers, onFollowing, onPosts;
-  final VoidCallback? onEditProfile, onPickAvatar, onPickBanner;
+  final VoidCallback? onForumTopics, onEditProfile, onPickAvatar, onPickBanner;
   final Widget? trailingAction;
   final bool uploadingAvatar, uploadingBanner;
 
@@ -52,7 +53,8 @@ class ProfileHeader extends StatelessWidget {
       if (locationLabel.isNotEmpty) locationLabel,
       if (profile.race.isNotEmpty) profile.race,
       if (profile.birthdayMonthDay.isNotEmpty) '生日 ${profile.birthdayMonthDay}',
-      if (profile.forumTopics > 0) '${profile.forumTopics} 帖子',
+      if (onForumTopics == null && profile.forumTopics > 0)
+        '${profile.forumTopics} 帖子',
       if (profile.createdAt.isNotEmpty) '${profile.createdAt} 加入',
     ];
 
@@ -181,22 +183,62 @@ class ProfileHeader extends StatelessWidget {
                               ),
                             ),
                           ],
-                          if (metaParts.isNotEmpty) ...[
+                          if (metaParts.isNotEmpty ||
+                              onForumTopics != null) ...[
                             const SizedBox(height: 8),
-                            Text(
-                              metaParts.join('  ·  '),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                height: 1.35,
-                                color: scheme.onSurfaceVariant.withValues(
-                                  alpha: 0.78,
-                                ),
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                if (metaParts.isNotEmpty)
+                                  Text(
+                                    metaParts.join('  ·  '),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      height: 1.35,
+                                      color: scheme.onSurfaceVariant.withValues(
+                                        alpha: 0.78,
+                                      ),
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                if (onForumTopics != null)
+                                  Material(
+                                    color: scheme.secondaryContainer.withValues(
+                                      alpha: 0.55,
+                                    ),
+                                    borderRadius: BorderRadius.circular(999),
+                                    clipBehavior: Clip.antiAlias,
+                                    child: InkWell(
+                                      key: const ValueKey(
+                                        'profile-header-forum-topics',
+                                      ),
+                                      onTap: onForumTopics,
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 9,
+                                          vertical: 3,
+                                        ),
+                                        child: Text(
+                                          '${profile.forumTopics} 帖子',
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: scheme.onSecondaryContainer,
+                                            fontFeatures: const [
+                                              FontFeature.tabularFigures(),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
                             ),
                           ],
                           const SizedBox(height: 14),

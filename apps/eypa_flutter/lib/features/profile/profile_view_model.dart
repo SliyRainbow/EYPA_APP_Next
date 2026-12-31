@@ -1,11 +1,22 @@
 import 'dart:async';
 import '../../core/auth/session_view_model.dart';
+import '../../core/paging/paged_list_view_model.dart';
 import '../../core/utils/error_formatter.dart';
+import '../../domain/models/collection_folder.dart';
+import '../../domain/models/comment.dart';
+import '../../domain/models/community_post.dart';
+import '../../domain/models/page_slice.dart';
+import '../../domain/models/resource.dart';
 import '../../domain/models/user_center.dart';
 import '../../domain/models/user_profile.dart';
+import '../../domain/repositories/comment_repository.dart';
+import '../../domain/repositories/community_repository.dart';
 import '../../domain/repositories/profile_repository.dart';
+import '../../domain/repositories/resource_repository.dart';
 import '../../domain/repositories/user_center_repository.dart';
 import '../../platform/images/image_picker_service.dart';
+
+enum PublicProfileTab { works, posts, collections, comments }
 
 class ProfileViewModel extends SessionViewModel {
   ProfileViewModel(
@@ -14,16 +25,41 @@ class ProfileViewModel extends SessionViewModel {
     this.userId,
     this.userCenter,
     this.imagePicker,
-  });
+    this.resources,
+    this.community,
+    this.comments,
+  }) {
+    works = PagedListViewModel(_loadWorksPage, (item) => item.id);
+    forumTopics = PagedListViewModel(_loadForumTopicsPage, (item) => item.id);
+    publicFavorites = PagedListViewModel(
+      _loadPublicFavoritesPage,
+      (item) => item.id,
+    );
+    userComments = PagedListViewModel(_loadUserCommentsPage, (item) => item.id);
+  }
 
   final ProfileRepository repository;
   final UserCenterRepository? userCenter;
   final ImagePickerService? imagePicker;
+  final ResourceRepository? resources;
+  final CommunityRepository? community;
+  final CommentRepository? comments;
   final int? userId;
+
+  late final PagedListViewModel<Resource> works;
+  late final PagedListViewModel<CommunityPost> forumTopics;
+  late final PagedListViewModel<Resource> publicFavorites;
+  late final PagedListViewModel<UserProfileComment> userComments;
 
   UserProfile? profile;
   UserGrowthSummary? growth;
   ProfileImageSlot? uploadingSlot;
+  PublicProfileTab activeTab = PublicProfileTab.works;
+  List<CollectionFolder> collectionFolders = const [];
+  int? selectedFolderId;
+  bool foldersLoading = false;
+  bool _foldersLoaded = false;
+  String? foldersError;
   bool loading = false,
       busy = false,
       signingIn = false,
@@ -36,7 +72,21 @@ class ProfileViewModel extends SessionViewModel {
   bool get uploadingBanner => uploadingSlot == ProfileImageSlot.banner;
 
   int? get id => userId ?? session.profile?.id;
+  bool get isPublicProfile => userId != null;
   bool get isOwnProfile => id != null && id == session.profile?.id;
+  bool get isRestrictedProfile =>
+      profile != null && profile!.standing.trim().toUpperCase() != 'ACTIVE';
+  bool get showPublicTabs =>
+      isPublicProfile && profile != null && !isRestrictedProfile;
+  CollectionFolder? get selectedCollectionFolder {
+    final targetId = selectedFolderId;
+    if (targetId == null) return null;
+    for (final folder in collectionFolders) {
+      if (folder.id == targetId) return folder;
+    }
+    return null;
+  }
+
   int get followers =>
       (profile?.followers ?? 0) +
       (following == (profile?.isFollowing ?? false)
@@ -44,6 +94,131 @@ class ProfileViewModel extends SessionViewModel {
           : following
           ? 1
           : -1);
+
+  Future<PageSlice<Resource>> _loadWorksPage(int page) {
+    final target = userId;
+    final repo = resources;
+    if (target == null || repo == null) {
+      return Future.value(PageSlice<Resource>(const [], false));
+    }
+    return repo.authorPosts(target, page);
+  }
+
+  Future<PageSlice<CommunityPost>> _loadForumTopicsPage(int page) {
+    final target = userId;
+    final repo = community;
+    if (target == null || repo == null) {
+      return Future.value(PageSlice<CommunityPost>(const [], false));
+    }
+    return repo.userTopics(target, page);
+  }
+
+  Future<PageSlice<Resource>> _loadPublicFavoritesPage(int page) {
+    final target = userId;
+    final repo = resources;
+    if (target == null || repo == null) {
+      return Future.value(PageSlice<Resource>(const [], false));
+    }
+    return repo.userFavorites(target, page, collectionId: selectedFolderId);
+  }
+
+  Future<PageSlice<UserProfileComment>> _loadUserCommentsPage(int page) {
+    final target = userId;
+    final repo = comments;
+    if (target == null || repo == null) {
+      return Future.value(PageSlice<UserProfileComment>(const [], false));
+    }
+    return repo.userComments(target, page);
+  }
+
+  void selectTab(PublicProfileTab tab) {
+    if (disposed) return;
+    activeTab = tab;
+    if (showPublicTabs) {
+      unawaited(ensureTabLoaded(tab));
+    }
+  }
+
+  Future<void> ensureTabLoaded(PublicProfileTab tab) async {
+    if (disposed || !showPublicTabs) return;
+    switch (tab) {
+      case PublicProfileTab.works:
+        if (!works.started) await works.loadNext();
+      case PublicProfileTab.posts:
+        if (!forumTopics.started) await forumTopics.loadNext();
+      case PublicProfileTab.collections:
+        if (!_foldersLoaded && !foldersLoading) {
+          unawaited(loadCollectionFolders());
+        }
+        if (!publicFavorites.started) await publicFavorites.loadNext();
+      case PublicProfileTab.comments:
+        if (!userComments.started) await userComments.loadNext();
+    }
+  }
+
+  Future<void> refreshTab(PublicProfileTab tab) async {
+    if (disposed || !showPublicTabs) return;
+    switch (tab) {
+      case PublicProfileTab.works:
+        await works.refresh();
+      case PublicProfileTab.posts:
+        await forumTopics.refresh();
+      case PublicProfileTab.collections:
+        await Future.wait([loadCollectionFolders(), publicFavorites.refresh()]);
+      case PublicProfileTab.comments:
+        await userComments.refresh();
+    }
+  }
+
+  Future<void> loadCollectionFolders() async {
+    final target = userId;
+    final repo = resources;
+    if (disposed || !showPublicTabs || target == null || repo == null) return;
+    final request = revision;
+    foldersLoading = true;
+    foldersError = null;
+    notifyListeners();
+    try {
+      final loaded = await repo.userCollectionFolders(target);
+      if (disposed || request != revision) return;
+      _foldersLoaded = true;
+      collectionFolders = List.unmodifiable(loaded);
+      if (selectedFolderId != null &&
+          !collectionFolders.any((folder) => folder.id == selectedFolderId)) {
+        selectedFolderId = null;
+      }
+    } catch (exception) {
+      if (!disposed && request == revision) {
+        foldersError = formatUserError(exception, fallback: '加载收藏夹失败，请稍后重试');
+      }
+    } finally {
+      if (!disposed && request == revision) {
+        foldersLoading = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> selectCollectionFolder(int? folderId) async {
+    if (disposed || selectedFolderId == folderId) return;
+    selectedFolderId = folderId;
+    notifyListeners();
+    if (showPublicTabs) {
+      await publicFavorites.refresh(discard: true);
+    }
+  }
+
+  void _resetPublicTabs() {
+    works.reset();
+    forumTopics.reset();
+    publicFavorites.reset();
+    userComments.reset();
+    collectionFolders = const [];
+    selectedFolderId = null;
+    foldersLoading = false;
+    _foldersLoaded = false;
+    foldersError = null;
+  }
 
   Future<void> load() async {
     if (disposed || id == null) return;
@@ -67,6 +242,10 @@ class ProfileViewModel extends SessionViewModel {
       following = result.isFollowing;
       if (ownAccount) {
         session.syncProfile(result);
+      } else if (showPublicTabs) {
+        unawaited(ensureTabLoaded(activeTab));
+      } else if (isPublicProfile) {
+        _resetPublicTabs();
       }
     } catch (exception) {
       if (!disposed && request == revision) {
@@ -302,6 +481,16 @@ class ProfileViewModel extends SessionViewModel {
     signingIn = false;
     error = null;
     actionError = null;
+    _resetPublicTabs();
     if (id != null) load();
+  }
+
+  @override
+  void dispose() {
+    works.dispose();
+    forumTopics.dispose();
+    publicFavorites.dispose();
+    userComments.dispose();
+    super.dispose();
   }
 }

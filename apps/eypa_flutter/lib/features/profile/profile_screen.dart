@@ -6,6 +6,8 @@ import '../../design_system/app_theme.dart';
 import '../../design_system/components/content_report_dialog.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
+import '../../domain/models/community_post.dart';
+import '../../domain/models/resource.dart';
 import '../../domain/models/user_center.dart';
 import '../../domain/models/user_profile.dart';
 import '../../domain/repositories/profile_repository.dart';
@@ -13,6 +15,7 @@ import 'appearance_quick_sheet.dart';
 import 'edit_profile_sheet.dart';
 import 'profile_header.dart';
 import 'profile_view_model.dart';
+import 'public_profile_tabs.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({
@@ -26,6 +29,8 @@ class ProfileScreen extends StatefulWidget {
     required this.onSettings,
     required this.onCollections,
     this.onUserCollections,
+    this.onOpenResource,
+    this.onOpenTopic,
     this.onHistory,
     this.onGrowth,
     this.onDocs,
@@ -56,6 +61,8 @@ class ProfileScreen extends StatefulWidget {
   final AppSettings? settings;
   final void Function(int id, String name) onPosts;
   final void Function(int id, String name)? onUserCollections;
+  final ValueChanged<Resource>? onOpenResource;
+  final ValueChanged<CommunityPost>? onOpenTopic;
   final void Function(int id, String name, String avatar) onChat;
   final void Function(int id, UserRelation relation) onRelation;
   final bool demo;
@@ -64,15 +71,50 @@ class ProfileScreen extends StatefulWidget {
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
 
-class _ProfileScreenState extends State<ProfileScreen> {
+class _ProfileScreenState extends State<ProfileScreen>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabController;
+
   @override
   void initState() {
     super.initState();
+    _tabController = TabController(
+      length: PublicProfileTab.values.length,
+      vsync: this,
+    );
+    _tabController.addListener(_onTabChanged);
     widget.model.load();
   }
 
   @override
+  void didUpdateWidget(covariant ProfileScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.model != widget.model) {
+      if (_tabController.index != 0) {
+        _tabController.index = 0;
+      }
+      widget.model.selectTab(PublicProfileTab.works);
+      widget.model.load();
+    }
+  }
+
+  void _onTabChanged() {
+    if (_tabController.indexIsChanging) return;
+    final tab = PublicProfileTab.values[_tabController.index];
+    widget.model.selectTab(tab);
+  }
+
+  void _selectPublicTab(PublicProfileTab tab) {
+    widget.model.selectTab(tab);
+    if (_tabController.index != tab.index) {
+      _tabController.animateTo(tab.index);
+    }
+  }
+
+  @override
   void dispose() {
+    _tabController.removeListener(_onTabChanged);
+    _tabController.dispose();
     widget.model.dispose();
     super.dispose();
   }
@@ -219,6 +261,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final sidePad = constraints.maxWidth > 640 ? 20.0 : 10.0;
+                if (!isAccountPage && model.showPublicTabs && profile != null) {
+                  return _buildPublicTabbedProfile(
+                    theme,
+                    scheme,
+                    model,
+                    profile,
+                    sidePad,
+                  );
+                }
                 return RefreshIndicator(
                   onRefresh: model.load,
                   child: SingleChildScrollView(
@@ -250,39 +301,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             action: model.load,
                           )
                         else
-                          ProfileHeader(
-                            profile: profile,
-                            images: widget.images,
-                            followers: model.followers,
-                            onFollowers: () => widget.onRelation(
-                              profile.id,
-                              UserRelation.followers,
-                            ),
-                            onFollowing: () => widget.onRelation(
-                              profile.id,
-                              UserRelation.following,
-                            ),
-                            onPosts: () =>
-                                widget.onPosts(profile.id, profile.name),
-                            onEditProfile: canEditOwn
-                                ? () => showEditProfileSheet(
-                                    context,
-                                    model: model,
-                                  )
-                                : null,
-                            trailingAction: !model.isOwnProfile
-                                ? _buildPublicAuthorActions(profile)
-                                : null,
-                            onPickAvatar:
-                                canEditOwn && model.imagePicker != null
-                                ? () => _pickImage(ProfileImageSlot.avatar)
-                                : null,
-                            onPickBanner:
-                                canEditOwn && model.imagePicker != null
-                                ? () => _pickImage(ProfileImageSlot.banner)
-                                : null,
-                            uploadingAvatar: model.uploadingAvatar,
-                            uploadingBanner: model.uploadingBanner,
+                          _buildProfileHeader(
+                            model,
+                            profile,
+                            canEditOwn: canEditOwn,
+                            isAccountPage: isAccountPage,
                           ),
                         if (isAccountPage) ...[
                           if (model.isLoggedIn && profile != null) ...[
@@ -308,53 +331,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             _buildQuickGridCard(theme, scheme),
                           ],
                         ] else if (profile != null &&
-                            widget.onUserCollections != null) ...[
-                          const SizedBox(height: 10),
-                          Card(
-                            shape: AppTheme.cardShapeOf(scheme, radius: 16),
-                            child: ListTile(
-                              key: const ValueKey('profile-public-collections'),
-                              leading: Icon(
-                                Icons.bookmarks_outlined,
-                                color: scheme.primary,
-                              ),
-                              title: Text(
-                                model.isOwnProfile ? '我的收藏夹' : '公开收藏夹',
-                              ),
-                              subtitle: const Text('按收藏夹浏览收藏的作品'),
-                              trailing: const Icon(Icons.chevron_right),
-                              onTap: () => widget.onUserCollections!(
-                                profile.id,
-                                profile.name,
-                              ),
-                            ),
-                          ),
+                            model.isRestrictedProfile) ...[
+                          const SizedBox(height: 12),
+                          _buildRestrictedProfileNotice(theme, scheme),
                         ],
                         if (model.actionError != null)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 10),
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: scheme.errorContainer.withValues(
-                                  alpha: 0.6,
-                                ),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 10,
-                                ),
-                                child: Text(
-                                  model.actionError!,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    color: scheme.onErrorContainer,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
+                          _buildActionErrorBanner(scheme, model.actionError!),
                       ],
                     ),
                   ),
@@ -365,6 +347,176 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ),
       );
     },
+  );
+
+  Widget _buildProfileHeader(
+    ProfileViewModel model,
+    UserProfile profile, {
+    required bool canEditOwn,
+    required bool isAccountPage,
+  }) => ProfileHeader(
+    profile: profile,
+    images: widget.images,
+    followers: model.followers,
+    onFollowers: () => widget.onRelation(profile.id, UserRelation.followers),
+    onFollowing: () => widget.onRelation(profile.id, UserRelation.following),
+    onPosts: isAccountPage
+        ? () => widget.onPosts(profile.id, profile.name)
+        : model.showPublicTabs
+        ? () => _selectPublicTab(PublicProfileTab.works)
+        : () {},
+    onForumTopics: !isAccountPage && model.showPublicTabs
+        ? () => _selectPublicTab(PublicProfileTab.posts)
+        : null,
+    onEditProfile: canEditOwn
+        ? () => showEditProfileSheet(context, model: model)
+        : null,
+    trailingAction: !model.isOwnProfile
+        ? _buildPublicAuthorActions(profile)
+        : null,
+    onPickAvatar: canEditOwn && model.imagePicker != null
+        ? () => _pickImage(ProfileImageSlot.avatar)
+        : null,
+    onPickBanner: canEditOwn && model.imagePicker != null
+        ? () => _pickImage(ProfileImageSlot.banner)
+        : null,
+    uploadingAvatar: model.uploadingAvatar,
+    uploadingBanner: model.uploadingBanner,
+  );
+
+  Widget _buildPublicTabbedProfile(
+    ThemeData theme,
+    ColorScheme scheme,
+    ProfileViewModel model,
+    UserProfile profile,
+    double sidePad,
+  ) {
+    final tabBar = TabBar(
+      key: const ValueKey('profile-public-tab-bar'),
+      controller: _tabController,
+      tabs: const [
+        Tab(key: ValueKey('profile-tab-works'), text: '作品'),
+        Tab(key: ValueKey('profile-tab-posts'), text: '帖子'),
+        Tab(key: ValueKey('profile-tab-collections'), text: '收藏'),
+        Tab(key: ValueKey('profile-tab-comments'), text: '评论'),
+      ],
+    );
+    return NestedScrollView(
+      key: ValueKey(
+        'public-profile-scroll-${profile.id}-${model.session.generation}',
+      ),
+      headerSliverBuilder: (context, _) => [
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(sidePad, 4, sidePad, 8),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildProfileHeader(
+                  model,
+                  profile,
+                  canEditOwn: false,
+                  isAccountPage: false,
+                ),
+                if (model.actionError != null)
+                  _buildActionErrorBanner(scheme, model.actionError!),
+              ],
+            ),
+          ),
+        ),
+        SliverPersistentHeader(
+          pinned: true,
+          delegate: PublicProfileTabBarDelegate(
+            tabBar: tabBar,
+            backgroundColor: theme.scaffoldBackgroundColor,
+            dividerColor: scheme.outlineVariant.withValues(alpha: 0.35),
+          ),
+        ),
+      ],
+      body: TabBarView(
+        controller: _tabController,
+        children: [
+          PublicProfileWorksTab(
+            model: model.works,
+            images: widget.images,
+            onRefresh: () => model.refreshTab(PublicProfileTab.works),
+            onOpenResource: widget.onOpenResource,
+            storageKey:
+                'profile-works-${profile.id}-${model.session.generation}',
+          ),
+          PublicProfileForumPostsTab(
+            model: model.forumTopics,
+            images: widget.images,
+            onRefresh: () => model.refreshTab(PublicProfileTab.posts),
+            onOpenTopic: widget.onOpenTopic,
+            storageKey:
+                'profile-posts-${profile.id}-${model.session.generation}',
+          ),
+          PublicProfileCollectionsTab(
+            profileModel: model,
+            images: widget.images,
+            onRefresh: () => model.refreshTab(PublicProfileTab.collections),
+            onOpenResource: widget.onOpenResource,
+            storageKey:
+                'profile-collections-${profile.id}-${model.session.generation}',
+          ),
+          PublicProfileCommentsTab(
+            model: model.userComments,
+            images: widget.images,
+            onRefresh: () => model.refreshTab(PublicProfileTab.comments),
+            authorName: profile.name,
+            authorAvatar: profile.avatar,
+            onOpenResource: widget.onOpenResource,
+            storageKey:
+                'profile-comments-${profile.id}-${model.session.generation}',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRestrictedProfileNotice(ThemeData theme, ColorScheme scheme) =>
+      Card(
+        key: const ValueKey('profile-restricted-notice'),
+        shape: AppTheme.cardShapeOf(scheme, radius: 16),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+          child: Row(
+            children: [
+              Icon(
+                Icons.gpp_maybe_outlined,
+                color: scheme.onSurfaceVariant,
+                size: 22,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  '该账号当前状态受限，暂不公开展示内容',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+
+  Widget _buildActionErrorBanner(ColorScheme scheme, String message) => Padding(
+    padding: const EdgeInsets.only(top: 10),
+    child: DecoratedBox(
+      decoration: BoxDecoration(
+        color: scheme.errorContainer.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Text(
+          message,
+          style: TextStyle(fontSize: 13, color: scheme.onErrorContainer),
+        ),
+      ),
+    ),
   );
 
   Widget _buildPublicAuthorActions(UserProfile profile) {
