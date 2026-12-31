@@ -300,16 +300,17 @@ class NextResourceRepository
     final normalizedSort = _categoryFeedSorts.contains(candidateSort)
         ? candidateSort
         : 'latest';
+    final isRecommended = normalizedSort == 'recommended';
     return _cursor.page(
       '${client.session.generation}:feed:$type:$normalizedSort:${hasKey ? normalizedKey : ''}',
       page,
       (cursor) async => jsonObject(
         await client.request(
           'GET',
-          '/api/v1/content/feed',
+          isRecommended ? '/api/v1/recommendations' : '/api/v1/content/feed',
           query: {
             'type': type,
-            'sort': normalizedSort,
+            if (!isRecommended) 'sort': normalizedSort,
             'size': '20',
             if (hasKey) 'category': normalizedKey,
             'cursor': ?cursor,
@@ -762,15 +763,21 @@ class NextResourceRepository
   }
 
   @override
-  Future<PageSlice<Resource>> authorPosts(int authorId, int page) async =>
-      numberedPage(
-        await client.request(
-          'GET',
-          '/api/v1/content/authors/$authorId/articles',
-          query: {'page': '$page', 'size': '20'},
-        ),
-        _decode,
-      );
+  Future<PageSlice<Resource>> authorPosts(
+    int authorId,
+    int page, {
+    ResourceKind? type,
+  }) async {
+    final wireType = type == null ? null : nextContentTypes[type.index];
+    return numberedPage(
+      await client.request(
+        'GET',
+        '/api/v1/content/authors/$authorId/articles',
+        query: {'page': '$page', 'size': '20', 'type': ?wireType},
+      ),
+      _decode,
+    );
+  }
 
   @override
   Future<List<Resource>> related(Resource resource) async => List.unmodifiable(
