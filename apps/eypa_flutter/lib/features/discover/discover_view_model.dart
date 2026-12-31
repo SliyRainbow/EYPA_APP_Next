@@ -25,6 +25,16 @@ enum HomeFeedMode {
   final String label;
 }
 
+enum CategoryFeedSort {
+  latest('latest', '最新'),
+  trending('trending', '热门'),
+  recommended('recommended', '推荐');
+
+  const CategoryFeedSort(this.apiValue, this.label);
+  final String apiValue;
+  final String label;
+}
+
 class DiscoverViewModel extends PagedListViewModel<Resource> {
   DiscoverViewModel(
     ResourceRepository repository, {
@@ -228,6 +238,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
   String? get query => _request.query;
   int? get category => _request.category;
   String? get taxonomyKey => _request.taxonomyKey;
+  CategoryFeedSort get categorySort => _request.categorySort;
   HomeFeedMode get homeMode => _request.homeMode;
   SearchFilter get searchFilter => _request.searchFilter;
   SearchSort get searchSort => _request.searchFilter.sort;
@@ -643,6 +654,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     _request.homeMode = mode;
     _request.category = null;
     _request.taxonomyKey = null;
+    _request.categorySort = CategoryFeedSort.latest;
     _request.query = null;
     _request.searchFilter = SearchFilter.empty;
     if (mode == HomeFeedMode.recommended) {
@@ -660,6 +672,14 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     final normalized = key != null && key.trim().isNotEmpty ? key.trim() : null;
     if (_request.taxonomyKey == normalized) return Future.value();
     _request.taxonomyKey = normalized;
+    notifyListeners();
+    return super.refresh(discard: true);
+  }
+
+  Future<void> setCategorySort(CategoryFeedSort sort) {
+    if (_closed || category == null) return Future.value();
+    if (_request.categorySort == sort) return Future.value();
+    _request.categorySort = sort;
     notifyListeners();
     return super.refresh(discard: true);
   }
@@ -747,6 +767,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     String? query,
     int? category,
     String? taxonomyKey,
+    CategoryFeedSort? categorySort,
     bool searchAllCategories = false,
     SearchFilter? searchFilter,
     bool resetSearchFilters = false,
@@ -769,15 +790,23 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
               (nextCategory == _request.category
                   ? _request.taxonomyKey
                   : null));
+    final nextCategorySort = inSearch || nextCategory == null
+        ? CategoryFeedSort.latest
+        : (categorySort ??
+              (nextCategory == _request.category
+                  ? _request.categorySort
+                  : CategoryFeedSort.latest));
     final changed =
         nextQuery != _request.query ||
         nextCategory != _request.category ||
         nextTaxonomy != _request.taxonomyKey ||
+        nextCategorySort != _request.categorySort ||
         searchAllCategories != _request.searchAllCategories ||
         nextFilter != _request.searchFilter;
     _request.query = nextQuery;
     _request.category = nextCategory;
     _request.taxonomyKey = nextTaxonomy;
+    _request.categorySort = nextCategorySort;
     _request.searchAllCategories = searchAllCategories;
     _request.searchFilter = nextFilter;
     if (nextCategory != null && !inSearch) {
@@ -829,6 +858,7 @@ class _DiscoverQuery {
   String? query;
   int? category;
   String? taxonomyKey;
+  CategoryFeedSort categorySort = CategoryFeedSort.latest;
   bool searchAllCategories = false;
   SearchFilter searchFilter = SearchFilter.empty;
   HomeFeedMode homeMode = HomeFeedMode.recommended;
@@ -866,13 +896,13 @@ class _DiscoverQuery {
         HomeFeedMode.following => Future.value(PageSlice(const [], false)),
       };
     }
-    if (taxonomyKey != null && taxonomyKey!.isNotEmpty) {
-      return repository.categoryFeed(
-        page,
-        category: category!,
-        taxonomyKey: taxonomyKey,
-      );
-    }
-    return repository.page(page, query: query, category: category);
+    return repository.categoryFeed(
+      page,
+      category: category!,
+      taxonomyKey: taxonomyKey != null && taxonomyKey!.isNotEmpty
+          ? taxonomyKey
+          : null,
+      sort: categorySort.apiValue,
+    );
   }
 }

@@ -654,4 +654,149 @@ void main() {
       ]);
     },
   );
+
+  test(
+    'categoryFeed forwards sort query parameter and isolates cursor cache keys per sort mode',
+    () async {
+      final queries = <Map<String, String>>[];
+      final fixture = NextFixture((request) {
+        if (request.url.path == '/api/v1/content/feed') {
+          final q = Map<String, String>.from(request.url.queryParameters);
+          queries.add(q);
+          final sort = q['sort'] ?? 'latest';
+          final cursor = q['cursor'];
+          if (cursor == null) {
+            return {
+              'items': [
+                {
+                  'id': sort == 'trending'
+                      ? 201
+                      : (sort == 'recommended' ? 301 : 101),
+                  'type': 'VIDEO',
+                  'title': '$sort-page-1',
+                  'author': {'id': 1, 'displayName': 'Author'},
+                },
+              ],
+              'nextCursor': 'cursor-$sort-2',
+              'hasMore': true,
+            };
+          }
+          return {
+            'items': [
+              {
+                'id': sort == 'trending'
+                    ? 202
+                    : (sort == 'recommended' ? 302 : 102),
+                'type': 'VIDEO',
+                'title': '$sort-page-2-$cursor',
+                'author': {'id': 1, 'displayName': 'Author'},
+              },
+            ],
+            'nextCursor': null,
+            'hasMore': false,
+          };
+        }
+        throw StateError('Unexpected ${request.url.path}');
+      });
+      addTearDown(fixture.dispose);
+      final repo = NextResourceRepository(fixture.client);
+
+      // Default sort is 'latest'.
+      final latestPage1 = await repo.categoryFeed(
+        1,
+        category: ResourceKind.video.index,
+        taxonomyKey: 'pmv',
+      );
+      expect(latestPage1.items.single.title, 'latest-page-1');
+
+      // Switch to 'trending' page 1: must NOT reuse 'latest' cursor.
+      final trendingPage1 = await repo.categoryFeed(
+        1,
+        category: ResourceKind.video.index,
+        taxonomyKey: 'pmv',
+        sort: 'trending',
+      );
+      expect(trendingPage1.items.single.title, 'trending-page-1');
+
+      // Load 'latest' page 2: must still use 'cursor-latest-2' (cache isolated from trending).
+      final latestPage2 = await repo.categoryFeed(
+        2,
+        category: ResourceKind.video.index,
+        taxonomyKey: 'pmv',
+        sort: 'latest',
+      );
+      expect(latestPage2.items.single.title, 'latest-page-2-cursor-latest-2');
+
+      // Load 'trending' page 2: must use 'cursor-trending-2'.
+      final trendingPage2 = await repo.categoryFeed(
+        2,
+        category: ResourceKind.video.index,
+        taxonomyKey: 'pmv',
+        sort: 'trending',
+      );
+      expect(
+        trendingPage2.items.single.title,
+        'trending-page-2-cursor-trending-2',
+      );
+
+      // Load 'recommended' page 1 and page 2.
+      final recPage1 = await repo.categoryFeed(
+        1,
+        category: ResourceKind.video.index,
+        taxonomyKey: 'pmv',
+        sort: 'recommended',
+      );
+      expect(recPage1.items.single.title, 'recommended-page-1');
+      final recPage2 = await repo.categoryFeed(
+        2,
+        category: ResourceKind.video.index,
+        taxonomyKey: 'pmv',
+        sort: 'recommended',
+      );
+      expect(
+        recPage2.items.single.title,
+        'recommended-page-2-cursor-recommended-2',
+      );
+
+      // Unknown sort falls back to 'latest'.
+      await repo.categoryFeed(
+        1,
+        category: ResourceKind.video.index,
+        sort: 'unknown',
+      );
+
+      expect(queries, [
+        {'type': 'VIDEO', 'sort': 'latest', 'size': '20', 'category': 'pmv'},
+        {'type': 'VIDEO', 'sort': 'trending', 'size': '20', 'category': 'pmv'},
+        {
+          'type': 'VIDEO',
+          'sort': 'latest',
+          'size': '20',
+          'category': 'pmv',
+          'cursor': 'cursor-latest-2',
+        },
+        {
+          'type': 'VIDEO',
+          'sort': 'trending',
+          'size': '20',
+          'category': 'pmv',
+          'cursor': 'cursor-trending-2',
+        },
+        {
+          'type': 'VIDEO',
+          'sort': 'recommended',
+          'size': '20',
+          'category': 'pmv',
+        },
+        {
+          'type': 'VIDEO',
+          'sort': 'recommended',
+          'size': '20',
+          'category': 'pmv',
+          'cursor': 'cursor-recommended-2',
+        },
+        {'type': 'VIDEO', 'sort': 'latest', 'size': '20'},
+      ]);
+    },
+  );
 }

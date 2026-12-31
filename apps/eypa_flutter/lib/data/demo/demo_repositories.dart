@@ -394,6 +394,7 @@ class DemoResourceRepository implements ResourceRepository {
     int page, {
     required int category,
     String? taxonomyKey,
+    String sort = 'latest',
   }) => this.page(page, category: category);
 
   @override

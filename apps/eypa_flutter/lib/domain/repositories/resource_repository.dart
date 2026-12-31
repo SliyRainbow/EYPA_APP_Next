@@ -20,6 +20,7 @@ abstract interface class ResourceRepository {
     int page, {
     required int category,
     String? taxonomyKey,
+    String sort = 'latest',
   });
   Future<PageSlice<Resource>> searchAll(
     int page, {
