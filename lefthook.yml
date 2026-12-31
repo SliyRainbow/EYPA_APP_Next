@@ -1,0 +1,16 @@
+pre-commit:
+  parallel: true
+  commands:
+    dart-format:
+      glob: "apps/eypa_flutter/{lib,test,integration_test,verification}/**/*.dart"
+      run: dart format --output=none --set-exit-if-changed {staged_files}
+    flutter-analyze:
+      root: "apps/eypa_flutter/"
+      glob: "{lib,test,integration_test,verification}/**/*.dart"
+      run: flutter analyze --no-pub
+    tools-tests:
+      glob: "tools/**"
+      run: node --test tools/harmony_signing.test.cjs tools/harmony_plugins.test.cjs tools/audit_dependencies.test.cjs tools/version_parity.test.cjs
+    version-parity:
+      glob: "{tools/version.json,apps/eypa_flutter/pubspec.yaml}"
+      run: node tools/check_version_parity.cjs

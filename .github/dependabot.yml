@@ -1,0 +1,34 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        patterns:
+          - '*'
+
+  - package-ecosystem: pub
+    directory: /apps/eypa_flutter
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    ignore:
+      # Pinned third-party Git plugin requires explicit HarmonyOS host validation (see AGENTS.md).
+      - dependency-name: video_player_ohos
+    groups:
+      pub-dependencies:
+        patterns:
+          - '*'
+
+  - package-ecosystem: gradle
+    directory: /apps/eypa_flutter/android
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      gradle-dependencies:
+        patterns:
+          - '*'

@@ -56,7 +56,16 @@
 - **Android 预览版**：
   1. 打开仓库的 [GitHub Actions](https://github.com/SliyRainbow/EYPA_APP_Next/actions/workflows/flutter.yml) 页面；
   2. 进入最近一次通过（绿色勾号）的构建记录；
-  3. 在页面底部的 **Artifacts** 中下载 `EYPA-Flutter-Android-preview`，解压后安装即可。
+  3. 在页面底部的 **Artifacts** 中下载 `EYPA-Flutter-Android-preview`，解压后会得到 `app-dev-release.apk` 与 `SHA256SUMS.txt`；
+  4. 安装前可校验文件完整性与构建来源（SLSA 溯源证明）：
+     ```bash
+     # 校验 SHA-256 摘要（Linux / macOS）
+     sha256sum -c SHA256SUMS.txt
+
+     # 使用 GitHub CLI 校验构建溯源（需安装 gh）
+     gh attestation verify app-dev-release.apk --repo SliyRainbow/EYPA_APP_Next
+     ```
+     在 Windows PowerShell 中可使用 `(Get-FileHash .\app-dev-release.apk -Algorithm SHA256).Hash.ToLower()` 与 `SHA256SUMS.txt` 中的摘要比对。
   > 预览版使用测试签名，若后续切换到正式版安装包，安装前可能需要先卸载预览版。
 - **HarmonyOS**：暂未提供直接安装包，可通过源码在 DevEco Studio 中签名编译到真机，步骤见 [鸿蒙构建与真机调试](docs/HARMONYOS.md)。
 

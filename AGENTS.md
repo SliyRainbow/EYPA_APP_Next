@@ -9,6 +9,17 @@
 - Keep account credentials and media cookies out of URLs, logs, cache keys, screenshots and Git. Server-issued signed media/download URLs may exist only inside short-lived transport grants, never presentation/share/cache identities. Production login must use platform secure storage and fail closed if it is unavailable.
 - Media authorization is centralized. Preserve server permissions, quotas and one-use download semantics. Keep bounded buffers and request coalescing. Never bypass TLS validation or automatically follow credential-bearing redirects.
 - All platforms use the unified application identifier `com.eypa.app`. Android production release builds (`prodRelease`) require the existing external release keystore and must never fall back to debug signing.
-- Required shared checks: formatter, `flutter analyze`, `flutter test`. Run Android Lint/build for native changes. Report HarmonyOS compilation and device verification separately. Performance claims require release measurements on devices.
+- Required shared checks (matching `.github/workflows/flutter.yml`):
+  - From repo root:
+    - `node tools/check_version_parity.cjs` (CI enforces parity between `tools/version.json` and `apps/eypa_flutter/pubspec.yaml`)
+    - `node --test tools/harmony_signing.test.cjs tools/harmony_plugins.test.cjs tools/audit_dependencies.test.cjs tools/version_parity.test.cjs`
+    - `node tools/audit_dependencies.cjs` (OSV dependency audit across `pubspec.lock`, `pubspec.ohos.lock`, and Android Gradle dependencies; time-bounded non-applicable advisories live in `tools/dependency-exposure.json`)
+  - From `apps/eypa_flutter`:
+    - `dart format --output=none --set-exit-if-changed lib test integration_test verification`
+    - `flutter analyze --no-pub`
+    - `flutter test --no-pub`
+    - `cd android && ./gradlew :app:lintDevRelease --console=plain` (for native Android changes)
+  - Report HarmonyOS compilation and device verification separately. Performance claims require release measurements on devices.
+- Pre-commit hooks: Install [Lefthook](https://github.com/evilmartians/lefthook) and run `lefthook install` once in the repository root to enable `lefthook.yml` (runs `dart format`, `flutter analyze --no-pub`, `tools/` Node tests, and `check_version_parity.cjs` on staged files). Run `lefthook run pre-commit` to test hooks manually.
 - Public API smoke checks are opt-in and must not send private messages, alter favorites, consume downloads or log in with fabricated production accounts.
-- Version rule: year minus 2020, MMDD, optional A/B suffix; versionCode increments independently. Release notes begin `version_code: N`, a blank line, then plain changelog lines. B already means Beta.
+- Version rule: year minus 2020, MMDD, optional A/B suffix; versionCode increments independently. `tools/version.json` is the single source of truth and must stay aligned with `apps/eypa_flutter/pubspec.yaml` (`node tools/check_version_parity.cjs`). Release notes begin `version_code: N`, a blank line, then plain changelog lines. B already means Beta.

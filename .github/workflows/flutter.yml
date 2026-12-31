@@ -2,21 +2,54 @@ name: Flutter shared checks and Android preview
 
 on:
   push:
-    branches: [main, 'refactor/**']
+    branches: [main]
     paths: ['apps/eypa_flutter/**', 'tools/**', '.github/workflows/flutter.yml']
   pull_request:
-    paths: ['apps/eypa_flutter/**', 'tools/**', '.github/workflows/flutter.yml']
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: flutter-${{ github.ref }}
-  cancel-in-progress: true
+  group: flutter-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run_flutter: ${{ steps.filter.outputs.run_flutter }}
+    steps:
+      - name: Checkout repository for pull request diff
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Detect Flutter-relevant changes
+        id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "run_flutter=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed_files="$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}" 2>/dev/null || git diff --name-only "$BASE_SHA" HEAD)"
+          if printf '%s\n' "$changed_files" | grep -Eq '^(apps/eypa_flutter/|tools/|\.github/workflows/flutter\.yml$)'; then
+            echo "run_flutter=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_flutter=false" >> "$GITHUB_OUTPUT"
+          fi
+
   shared-and-android:
+    needs: changes
+    if: needs.changes.outputs.run_flutter == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -26,26 +59,53 @@ jobs:
         working-directory: apps/eypa_flutter
         shell: bash
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
-      - uses: android-actions/setup-android@v4
-      - uses: actions/setup-node@v7
+          cache: 'gradle'
+          cache-dependency-path: |
+            apps/eypa_flutter/android/**/*.gradle*
+            apps/eypa_flutter/android/gradle/wrapper/gradle-wrapper.properties
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
-      - name: Check HarmonyOS signing and plugin configuration
+      - name: Verify version parity
+        id: version
+        run: node ../../tools/check_version_parity.cjs
+      - name: Check HarmonyOS signing, plugins, and tooling tests
         run: |
-          node --test ../../tools/harmony_signing.test.cjs ../../tools/harmony_plugins.test.cjs
+          node --test ../../tools/harmony_signing.test.cjs ../../tools/harmony_plugins.test.cjs ../../tools/audit_dependencies.test.cjs ../../tools/version_parity.test.cjs
           node ../../tools/harmony_signing.cjs init
+      - name: Cache pinned official Flutter SDK
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/flutter
+          key: flutter-sdk-${{ runner.os }}-${{ hashFiles('tools/toolchains.json') }}
       - name: Install pinned official Flutter SDK
         run: |
+          set -euo pipefail
           version="$(node -p "require('../../tools/toolchains.json').flutterOfficial.version")"
           revision="$(node -p "require('../../tools/toolchains.json').flutterOfficial.revision")"
-          git clone --depth 1 --branch "$version" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          if [ -d "$RUNNER_TEMP/flutter/.git" ] && [ "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD 2>/dev/null || true)" = "$revision" ]; then
+            echo "Reusing cached Flutter SDK $version ($revision)"
+          else
+            rm -rf "$RUNNER_TEMP/flutter"
+            git clone --depth 1 --branch "$version" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          fi
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = "$revision"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Cache pub packages
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.pub-cache
+          key: pub-cache-${{ runner.os }}-${{ hashFiles('apps/eypa_flutter/pubspec.lock') }}
+          restore-keys: |
+            pub-cache-${{ runner.os }}-
       - name: Resolve locked dependencies
         run: flutter pub get --enforce-lockfile
       - name: Check formatting, analysis and behavior
@@ -56,24 +116,138 @@ jobs:
       - name: Build offline Web preview
         run: flutter build web --no-pub --release --no-wasm-dry-run --dart-define=EYPA_DEMO=true
       - name: Build independent Android preview
-        run: flutter build apk --flavor dev --release --build-name 0.6.1012A --build-number 10
+        env:
+          BUILD_NAME: ${{ steps.version.outputs.display_version }}
+          BUILD_NUMBER: ${{ steps.version.outputs.version_code }}
+        run: flutter build apk --flavor dev --release --build-name "$BUILD_NAME" --build-number "$BUILD_NUMBER"
+      - name: Generate Android SHA-256 checksums
+        run: (cd build/app/outputs/flutter-apk && sha256sum app-dev-release.apk > SHA256SUMS.txt)
       - name: Android Lint
         run: cd android && ./gradlew :app:lintDevRelease --console=plain
-      - uses: actions/upload-artifact@v7
+      - name: Audit Dart and Android dependencies against OSV
+        run: |
+          set -euo pipefail
+          mkdir -p build/dependency-audit
+          (cd android && ./gradlew :app:dependencies --configuration devReleaseRuntimeClasspath --console=plain > ../build/dependency-audit/gradle-dependencies.txt)
+          node ../../tools/audit_dependencies.cjs --gradle-deps build/dependency-audit/gradle-dependencies.txt --output build/dependency-audit/osv-audit.json
+      - name: Upload dependency audit report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependency-audit
+          path: apps/eypa_flutter/build/dependency-audit/osv-audit.json
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Upload Android preview artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: EYPA-Flutter-Android-preview
-          path: apps/eypa_flutter/build/app/outputs/flutter-apk/app-dev-release.apk
+          path: |
+            apps/eypa_flutter/build/app/outputs/flutter-apk/app-dev-release.apk
+            apps/eypa_flutter/build/app/outputs/flutter-apk/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  flutter-ci-gate:
+    needs: [changes, shared-and-android]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Evaluate Flutter CI gate
+        shell: bash
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          RUN_FLUTTER: ${{ needs.changes.outputs.run_flutter }}
+          SHARED_RESULT: ${{ needs.shared-and-android.result }}
+        run: |
+          set -euo pipefail
+          if [ "$CHANGES_RESULT" != "success" ]; then
+            echo "Change detection job did not succeed (result: $CHANGES_RESULT)."
+            exit 1
+          fi
+          if [ "$RUN_FLUTTER" = "true" ]; then
+            if [ "$SHARED_RESULT" != "success" ]; then
+              echo "shared-and-android did not succeed (result: $SHARED_RESULT)."
+              exit 1
+            fi
+          elif [ "$SHARED_RESULT" != "success" ] && [ "$SHARED_RESULT" != "skipped" ]; then
+            echo "Unexpected shared-and-android result: $SHARED_RESULT."
+            exit 1
+          fi
+          echo "Flutter CI gate passed (run_flutter=$RUN_FLUTTER, shared-and-android=$SHARED_RESULT)."
+
+  attest-android:
+    needs: shared-and-android
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download Android preview artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: EYPA-Flutter-Android-preview
+          path: artifact-android
+      - name: Verify Android SHA-256 checksums
+        shell: bash
+        run: (cd artifact-android && sha256sum -c SHA256SUMS.txt)
+      - name: Attest Android APK build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: artifact-android/app-dev-release.apk
 
   harmony-build:
     if: github.event_name == 'workflow_dispatch'
     runs-on: [self-hosted, Windows, eypa-harmony]
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build unsigned HarmonyOS HAP on configured DevEco runner
         shell: powershell
         run: ./tools/flutter.ps1 harmony
-      - uses: actions/upload-artifact@v7
+      - name: Generate HarmonyOS SHA-256 checksums
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $hapDir = 'apps/eypa_flutter/build/ohos/hap'
+          $hapFile = 'entry-default-unsigned.hap'
+          $hash = (Get-FileHash -LiteralPath (Join-Path $hapDir $hapFile) -Algorithm SHA256).Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText((Join-Path $hapDir 'SHA256SUMS.txt'), "$hash  $hapFile`n", [System.Text.UTF8Encoding]::new($false))
+      - name: Upload HarmonyOS unsigned artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: EYPA-Flutter-HarmonyOS-unsigned
-          path: apps/eypa_flutter/build/ohos/hap/entry-default-unsigned.hap
+          path: |
+            apps/eypa_flutter/build/ohos/hap/entry-default-unsigned.hap
+            apps/eypa_flutter/build/ohos/hap/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  attest-harmony:
+    needs: harmony-build
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download HarmonyOS unsigned artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: EYPA-Flutter-HarmonyOS-unsigned
+          path: artifact-harmony
+      - name: Verify HarmonyOS SHA-256 checksums
+        shell: bash
+        run: (cd artifact-harmony && sha256sum -c SHA256SUMS.txt)
+      - name: Attest HarmonyOS HAP build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: artifact-harmony/entry-default-unsigned.hap
