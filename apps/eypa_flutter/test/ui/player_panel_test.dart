@@ -3,6 +3,7 @@ import 'package:eypa/features/playback/danmaku_control_pill.dart';
 import 'package:eypa/features/playback/danmaku_overlay.dart';
 import 'package:eypa/features/playback/episode_picker.dart';
 import 'package:eypa/features/playback/player_panel.dart';
+import 'package:eypa/features/playback/subtitle_overlay.dart';
 import 'package:eypa/features/playback/subtitle_parser.dart';
 import 'package:eypa/platform/playback/playback_adapter.dart';
 import 'package:flutter/gestures.dart';
@@ -867,6 +868,187 @@ void main() {
       await tester.tap(find.byIcon(Icons.fullscreen_exit_rounded));
       await tester.pumpAndSettle();
       expect(find.text('备用中文字幕'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'SubtitleOverlay skips rebuilds during steady playback ticks and invalidates on seeks, offsets, tracks, and player swaps',
+    (tester) async {
+      final playerA = _CountingPlayer(
+        playing: true,
+        position: const Duration(seconds: 2),
+        duration: const Duration(minutes: 1),
+      );
+      final playerB = _CountingPlayer(
+        playing: true,
+        position: const Duration(seconds: 8, milliseconds: 500),
+        duration: const Duration(minutes: 1),
+      );
+      addTearDown(() {
+        if (!playerA.disposed) playerA.dispose();
+        if (!playerB.disposed) playerB.dispose();
+      });
+
+      const track1 = [
+        SubtitleCue(
+          start: Duration(seconds: 2),
+          end: Duration(seconds: 5),
+          text: 'Line A',
+        ),
+        SubtitleCue(
+          start: Duration(seconds: 5),
+          end: Duration(seconds: 7),
+          text: 'Line A',
+        ),
+        SubtitleCue(
+          start: Duration(seconds: 8),
+          end: Duration(seconds: 10),
+          text: 'Line B',
+        ),
+      ];
+      const track2 = [
+        SubtitleCue(
+          start: Duration(seconds: 1),
+          end: Duration(seconds: 12),
+          text: 'Track 2 Line',
+        ),
+      ];
+
+      PlaybackAdapter activePlayer = playerA;
+      List<SubtitleCue> activeCues = track1;
+      var offset = Duration.zero;
+      late StateSetter updateHost;
+
+      var overlayRebuilds = 0;
+      final previousOnRebuild = debugOnRebuildDirtyWidget;
+      addTearDown(() {
+        debugOnRebuildDirtyWidget = previousOnRebuild;
+      });
+      debugOnRebuildDirtyWidget = (Element element, bool builtOnce) {
+        if (element.widget is SubtitleOverlay) {
+          overlayRebuilds++;
+        }
+        previousOnRebuild?.call(element, builtOnce);
+      };
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StatefulBuilder(
+            builder: (context, setState) {
+              updateHost = setState;
+              return Scaffold(
+                body: SubtitleOverlay(
+                  player: activePlayer,
+                  cues: activeCues,
+                  offset: offset,
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('Line A'), findsOneWidget);
+      final initialTextWidget = tester.widget<Text>(
+        find.byKey(const ValueKey('video-subtitle-text')),
+      );
+      overlayRebuilds = 0;
+
+      // 20 steady playback ticks inside [2s, 5s): zero SubtitleOverlay rebuilds.
+      for (var i = 1; i <= 20; i++) {
+        playerA.emitPosition(Duration(milliseconds: 2000 + i * 120));
+        await tester.pump();
+      }
+      expect(overlayRebuilds, 0);
+      expect(
+        identical(
+          tester.widget<Text>(
+            find.byKey(const ValueKey('video-subtitle-text')),
+          ),
+          initialTextWidget,
+        ),
+        isTrue,
+      );
+
+      // Crossing into adjacent cue [5s, 7s) with identical text skips setState.
+      playerA.emitPosition(const Duration(seconds: 5, milliseconds: 500));
+      await tester.pump();
+      expect(overlayRebuilds, 0);
+      expect(find.text('Line A'), findsOneWidget);
+
+      // Crossing into gap [7s, 8s) rebuilds once to hide text; steady gap ticks skip rebuilds.
+      playerA.emitPosition(const Duration(seconds: 7));
+      await tester.pump();
+      expect(overlayRebuilds, 1);
+      expect(find.byKey(const ValueKey('video-subtitle-text')), findsNothing);
+
+      for (var i = 1; i <= 5; i++) {
+        playerA.emitPosition(Duration(milliseconds: 7000 + i * 150));
+        await tester.pump();
+      }
+      expect(overlayRebuilds, 1);
+
+      // Crossing into [8s, 10s) rebuilds once to show Line B.
+      playerA.emitPosition(const Duration(seconds: 8, milliseconds: 200));
+      await tester.pump();
+      expect(overlayRebuilds, 2);
+      expect(find.text('Line B'), findsOneWidget);
+
+      // Backward seek within same cue [8s, 10s) skips rebuild.
+      playerA.emitPosition(const Duration(seconds: 8, milliseconds: 50));
+      await tester.pump();
+      expect(overlayRebuilds, 2);
+      expect(find.text('Line B'), findsOneWidget);
+
+      // Backward seek across boundary into [2s, 5s) invalidates cache and rebuilds.
+      playerA.emitPosition(const Duration(seconds: 3));
+      await tester.pump();
+      expect(overlayRebuilds, 3);
+      expect(find.text('Line A'), findsOneWidget);
+
+      // Advance past last cue (validUntil == null): rebuilds once, then skips steady ticks.
+      playerA.emitPosition(const Duration(seconds: 10));
+      await tester.pump();
+      expect(overlayRebuilds, 4);
+      expect(find.byKey(const ValueKey('video-subtitle-text')), findsNothing);
+
+      for (var i = 1; i <= 10; i++) {
+        playerA.emitPosition(Duration(seconds: 10 + i));
+        await tester.pump();
+      }
+      expect(overlayRebuilds, 4);
+
+      // Negative offset brings 10s back into [8s, 10s) -> Line B appears immediately.
+      playerA.emitPosition(const Duration(seconds: 10));
+      updateHost(() {
+        offset = const Duration(seconds: -1);
+      });
+      await tester.pump();
+      expect(find.text('Line B'), findsOneWidget);
+
+      // Track switch invalidates cached index immediately.
+      updateHost(() {
+        offset = Duration.zero;
+        activeCues = track2;
+      });
+      await tester.pump();
+      expect(find.text('Track 2 Line'), findsOneWidget);
+
+      // Swapping player instance detaches old listener and reads new player position.
+      updateHost(() {
+        activeCues = track1;
+        activePlayer = playerB;
+      });
+      await tester.pump();
+      expect(find.text('Line B'), findsOneWidget);
+
+      // Ticks on old player no longer affect overlay.
+      overlayRebuilds = 0;
+      playerA.emitPosition(const Duration(seconds: 3));
+      await tester.pump();
+      expect(overlayRebuilds, 0);
+      expect(find.text('Line B'), findsOneWidget);
     },
   );
 

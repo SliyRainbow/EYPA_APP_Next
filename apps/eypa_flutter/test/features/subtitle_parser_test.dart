@@ -215,4 +215,258 @@ Third
       );
     });
   });
+
+  group('SubtitleCueIndex', () {
+    final cues = SubtitleParser.parse('''
+WEBVTT
+
+00:02.000 --> 00:05.000
+First
+
+00:04.000 --> 00:07.000
+Second
+
+00:10.000 --> 00:12.000
+Third
+''', format: 'VTT');
+    final index = SubtitleCueIndex(cues);
+
+    test('handles empty cue list safely', () {
+      final emptyIndex = SubtitleCueIndex(const []);
+      expect(emptyIndex.isEmpty, isTrue);
+      expect(emptyIndex.length, 0);
+      final result = emptyIndex.lookup(const Duration(seconds: 3));
+      expect(result.cues, isEmpty);
+      expect(result.validUntil, isNull);
+    });
+
+    test('handles exact boundaries, overlaps, and validUntil windows', () {
+      // Before first cue: empty, valid until first cue start (2s).
+      final before = index.lookup(const Duration(milliseconds: 1999));
+      expect(before.cues, isEmpty);
+      expect(before.validUntil, const Duration(seconds: 2));
+
+      // At 2s: First active, next change is Second starting at 4s.
+      final atFirst = index.lookup(const Duration(seconds: 2));
+      expect(atFirst.cues.map((c) => c.text), ['First']);
+      expect(atFirst.validUntil, const Duration(seconds: 4));
+
+      // At 4.5s: First and Second active, next change is First ending at 5s.
+      final overlap = index.lookup(const Duration(milliseconds: 4500));
+      expect(overlap.cues.map((c) => c.text), ['First', 'Second']);
+      expect(overlap.validUntil, const Duration(seconds: 5));
+
+      // At 5s: only Second active, next change is Second ending at 7s.
+      final atSecond = index.lookup(const Duration(seconds: 5));
+      expect(atSecond.cues.map((c) => c.text), ['Second']);
+      expect(atSecond.validUntil, const Duration(seconds: 7));
+
+      // At 7s (gap): empty, valid until Third starting at 10s.
+      final gap = index.lookup(const Duration(seconds: 7));
+      expect(gap.cues, isEmpty);
+      expect(gap.validUntil, const Duration(seconds: 10));
+
+      // At 10s: Third active, valid until 12s.
+      final atThird = index.lookup(const Duration(seconds: 10));
+      expect(atThird.cues.map((c) => c.text), ['Third']);
+      expect(atThird.validUntil, const Duration(seconds: 12));
+
+      // After last cue: empty, unbounded validUntil (null).
+      final afterLast = index.lookup(const Duration(seconds: 12));
+      expect(afterLast.cues, isEmpty);
+      expect(afterLast.validUntil, isNull);
+    });
+
+    test(
+      'applies positive and negative offsets and handles zero-start cues',
+      () {
+        // 1.5s + 0.5s = 2.0s -> First active until 4.0s.
+        final positive = index.lookup(
+          const Duration(milliseconds: 1500),
+          offset: const Duration(milliseconds: 500),
+        );
+        expect(positive.cues.map((c) => c.text), ['First']);
+        expect(positive.validUntil, const Duration(seconds: 4));
+
+        // 2.0s - 0.5s = 1.5s -> none active until 2.0s.
+        final negative = index.lookup(
+          const Duration(seconds: 2),
+          offset: const Duration(milliseconds: -500),
+        );
+        expect(negative.cues, isEmpty);
+        expect(negative.validUntil, const Duration(seconds: 2));
+
+        // Negative effective time (-800ms) -> none active until 2.0s.
+        final subZero = index.lookup(
+          const Duration(milliseconds: 200),
+          offset: const Duration(seconds: -1),
+        );
+        expect(subZero.cues, isEmpty);
+        expect(subZero.validUntil, const Duration(seconds: 2));
+
+        // When first cue starts at Duration.zero, negative effective time is
+        // valid only until Duration.zero.
+        final zeroStartIndex = SubtitleCueIndex(const [
+          SubtitleCue(
+            start: Duration.zero,
+            end: Duration(seconds: 3),
+            text: 'Opening',
+          ),
+        ]);
+        final beforeZero = zeroStartIndex.lookup(
+          const Duration(milliseconds: 200),
+          offset: const Duration(seconds: -1),
+        );
+        expect(beforeZero.cues, isEmpty);
+        expect(beforeZero.validUntil, Duration.zero);
+        expect(
+          zeroStartIndex.activeCuesAt(Duration.zero).single.text,
+          'Opening',
+        );
+      },
+    );
+
+    test(
+      'matches SubtitleParser.activeCuesAt across seeks and long ASS sign',
+      () {
+        final assLikeCues = <SubtitleCue>[
+          const SubtitleCue(
+            start: Duration(seconds: 1),
+            end: Duration(minutes: 10),
+            text: 'Full-video sign',
+          ),
+          const SubtitleCue(
+            start: Duration(seconds: 2),
+            end: Duration(seconds: 4),
+            text: 'Line 1',
+          ),
+          const SubtitleCue(
+            start: Duration(seconds: 3),
+            end: Duration(seconds: 6),
+            text: 'Line 2',
+          ),
+          const SubtitleCue(
+            start: Duration(seconds: 6),
+            end: Duration(seconds: 8),
+            text: 'Line 3',
+          ),
+          const SubtitleCue(
+            start: Duration(seconds: 20),
+            end: Duration(seconds: 25),
+            text: 'Late line',
+          ),
+        ];
+        final assIndex = SubtitleCueIndex(assLikeCues);
+
+        // Non-monotonic seek sequence (forward, backward, exact boundaries).
+        const probeTimes = [
+          Duration.zero,
+          Duration(seconds: 22),
+          Duration(milliseconds: 3500),
+          Duration(seconds: 1),
+          Duration(seconds: 6),
+          Duration(seconds: 10),
+          Duration(seconds: 4),
+          Duration(minutes: 10),
+          Duration(minutes: 11),
+        ];
+        for (final pos in probeTimes) {
+          final expected = SubtitleParser.activeCuesAt(assLikeCues, pos);
+          final actual = assIndex.lookup(pos);
+          expect(actual.cues, expected, reason: 'Mismatch at $pos');
+          if (actual.validUntil != null) {
+            expect(actual.validUntil! > pos, isTrue);
+          }
+        }
+
+        // At 3.5s: sign (ends 10m), Line 1 (ends 4s), Line 2 (ends 6s); next start 6s.
+        // validUntil must be min(4s, 6s, 10m) = 4s.
+        final mid = assIndex.lookup(const Duration(milliseconds: 3500));
+        expect(mid.validUntil, const Duration(seconds: 4));
+      },
+    );
+
+    test(
+      'benchmark: O(log N + K) lookup over 2,500 cues outperforms linear scan and window cache skips steady ticks',
+      () {
+        const cueCount = 2500;
+        final largeCues = List<SubtitleCue>.generate(cueCount, (i) {
+          final startMs = i * 2000;
+          return SubtitleCue(
+            start: Duration(milliseconds: startMs),
+            end: Duration(milliseconds: startMs + 1600),
+            text: 'Cue #$i',
+          );
+        }, growable: false);
+        final largeIndex = SubtitleCueIndex(largeCues);
+
+        // Query positions near the end of the track where linear scan visits ~2,000+ cues.
+        final probePositions = List<Duration>.generate(
+          2000,
+          (i) => Duration(milliseconds: 3500000 + i * 700),
+          growable: false,
+        );
+
+        // Verify exact parity before timing.
+        for (var i = 0; i < probePositions.length; i += 50) {
+          final pos = probePositions[i];
+          expect(
+            largeIndex.activeCuesAt(pos),
+            SubtitleParser.activeCuesAt(largeCues, pos),
+          );
+        }
+
+        // Warm up JIT.
+        for (var i = 0; i < 100; i++) {
+          SubtitleParser.activeCuesAt(largeCues, probePositions[i]);
+          largeIndex.lookup(probePositions[i]);
+        }
+
+        var linearHits = 0;
+        final linearWatch = Stopwatch()..start();
+        for (final pos in probePositions) {
+          linearHits += SubtitleParser.activeCuesAt(largeCues, pos).length;
+        }
+        linearWatch.stop();
+
+        var indexedHits = 0;
+        final indexedWatch = Stopwatch()..start();
+        for (final pos in probePositions) {
+          indexedHits += largeIndex.lookup(pos).cues.length;
+        }
+        indexedWatch.stop();
+
+        expect(indexedHits, linearHits);
+        expect(
+          indexedWatch.elapsedMicroseconds,
+          lessThan(linearWatch.elapsedMicroseconds),
+          reason:
+              'Expected SubtitleCueIndex (${indexedWatch.elapsedMicroseconds}us) '
+              'to beat linear activeCuesAt (${linearWatch.elapsedMicroseconds}us)',
+        );
+
+        // Verify steady-tick validity window skipping over 60 seconds at ~16ms ticks.
+        Duration? lastEffective;
+        Duration? validUntil;
+        var lookupsPerformed = 0;
+        var totalTicks = 0;
+        for (var ms = 4000000; ms < 4060000; ms += 16) {
+          totalTicks++;
+          final effective = Duration(milliseconds: ms);
+          if (lastEffective != null &&
+              effective >= lastEffective &&
+              (validUntil == null || effective < validUntil)) {
+            continue;
+          }
+          final result = largeIndex.lookup(effective);
+          lookupsPerformed++;
+          lastEffective = effective;
+          validUntil = result.validUntil;
+        }
+        // 60 seconds at 2s/cue has ~60 boundary transitions vs 3,750 ticks (>98% skipped).
+        expect(totalTicks, 3750);
+        expect(lookupsPerformed, lessThan(80));
+      },
+    );
+  });
 }
