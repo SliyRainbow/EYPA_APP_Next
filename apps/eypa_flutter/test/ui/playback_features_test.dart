@@ -5,6 +5,7 @@ import 'package:eypa/domain/models/danmaku_settings.dart';
 import 'package:eypa/domain/models/playback_resume.dart';
 import 'package:eypa/domain/models/resource.dart';
 import 'package:eypa/features/playback/danmaku_control_pill.dart';
+import 'package:eypa/features/playback/danmaku_list_sheet.dart';
 import 'package:eypa/features/playback/danmaku_overlay.dart';
 import 'package:eypa/features/playback/danmaku_settings_sheet.dart';
 import 'package:eypa/features/playback/episode_picker.dart';
@@ -665,6 +666,368 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
       expect(find.byKey(const ValueKey('autoplay-next-banner')), findsNothing);
       expect(selected, isEmpty);
+    });
+  });
+
+  group('DanmakuListSheet & DanmakuControlPill list trigger', () {
+    test(
+      'formatDanmakuTimestamp formats MM:SS, HH:MM:SS, and invalid values',
+      () {
+        expect(formatDanmakuTimestamp(0), '00:00');
+        expect(formatDanmakuTimestamp(-12.5), '00:00');
+        expect(formatDanmakuTimestamp(double.nan), '00:00');
+        expect(formatDanmakuTimestamp(double.infinity), '00:00');
+        expect(formatDanmakuTimestamp(5.9), '00:05');
+        expect(formatDanmakuTimestamp(65.4), '01:05');
+        expect(formatDanmakuTimestamp(3599), '59:59');
+        expect(formatDanmakuTimestamp(3600), '01:00:00');
+        expect(formatDanmakuTimestamp(3661.8), '01:01:01');
+      },
+    );
+
+    test(
+      'clampDanmakuSeekPosition clamps between zero and positive duration',
+      () {
+        expect(
+          clampDanmakuSeekPosition(
+            const Duration(seconds: -5),
+            const Duration(minutes: 2),
+          ),
+          Duration.zero,
+        );
+        expect(
+          clampDanmakuSeekPosition(
+            const Duration(seconds: 45),
+            const Duration(minutes: 2),
+          ),
+          const Duration(seconds: 45),
+        );
+        expect(
+          clampDanmakuSeekPosition(
+            const Duration(minutes: 5),
+            const Duration(minutes: 2),
+          ),
+          const Duration(minutes: 2),
+        );
+        expect(
+          clampDanmakuSeekPosition(const Duration(seconds: 90), Duration.zero),
+          const Duration(seconds: 90),
+        );
+      },
+    );
+
+    testWidgets(
+      'filters by mode, keyword, and regex, reacts to updates, and seeks + closes on tap',
+      (tester) async {
+        final itemsNotifier = ValueNotifier<List<VideoDanmakuItem>>(const [
+          VideoDanmakuItem(
+            messageId: '1',
+            text: '开头好听',
+            timeSeconds: 12.5,
+            mode: 0,
+          ),
+          VideoDanmakuItem(
+            messageId: '2',
+            text: '顶部弹幕被屏蔽',
+            timeSeconds: 30,
+            mode: 1,
+          ),
+          VideoDanmakuItem(
+            messageId: '3',
+            text: '前方剧透预警',
+            timeSeconds: 45,
+            mode: 0,
+          ),
+          VideoDanmakuItem(
+            messageId: '4',
+            text: '刷屏999',
+            timeSeconds: 60,
+            mode: 0,
+          ),
+          VideoDanmakuItem(
+            messageId: '5',
+            text: '超长视频高能名场面',
+            timeSeconds: 3661,
+            mode: 2,
+          ),
+        ]);
+        addTearDown(itemsNotifier.dispose);
+
+        final settingsNotifier = ValueNotifier<DanmakuSettings>(
+          DanmakuSettings(
+            allowTop: false,
+            blockedKeywords: const ['剧透'],
+            blockedRegexes: const [r'^刷屏\d+$'],
+          ),
+        );
+        addTearDown(settingsNotifier.dispose);
+
+        final player = _PlaybackTestAdapter(
+          duration: const Duration(minutes: 2),
+        );
+        addTearDown(() {
+          if (!player.disposed) player.dispose();
+        });
+        final sought = <Duration>[];
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => ElevatedButton(
+                  onPressed: () => showDanmakuListSheet(
+                    context,
+                    listenable: Listenable.merge([
+                      itemsNotifier,
+                      settingsNotifier,
+                    ]),
+                    itemsBuilder: () => itemsNotifier.value,
+                    settingsBuilder: () => settingsNotifier.value,
+                    onSeek: (target) {
+                      final clamped = clampDanmakuSeekPosition(
+                        target,
+                        player.duration,
+                      );
+                      sought.add(clamped);
+                      player.seek(clamped);
+                    },
+                  ),
+                  child: const Text('打开弹幕列表'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('打开弹幕列表'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('弹幕列表'), findsOneWidget);
+        expect(find.text('共 2 条'), findsOneWidget);
+        expect(find.text('已屏蔽 3 条'), findsOneWidget);
+        expect(find.text('00:12'), findsOneWidget);
+        expect(find.text('开头好听'), findsOneWidget);
+        expect(find.text('01:01:01'), findsOneWidget);
+        expect(find.text('超长视频高能名场面'), findsOneWidget);
+        expect(find.text('顶部弹幕被屏蔽'), findsNothing);
+        expect(find.text('前方剧透预警'), findsNothing);
+        expect(find.text('刷屏999'), findsNothing);
+
+        // Live update while sheet is open updates filtered list reactively.
+        itemsNotifier.value = [
+          ...itemsNotifier.value,
+          const VideoDanmakuItem(
+            messageId: '6',
+            text: '新增弹幕',
+            timeSeconds: 75,
+            mode: 0,
+          ),
+        ];
+        await tester.pump();
+        expect(find.text('共 3 条'), findsOneWidget);
+        expect(find.text('01:15'), findsOneWidget);
+        expect(find.text('新增弹幕'), findsOneWidget);
+
+        // Tapping an item beyond player.duration clamps to duration and closes sheet.
+        await tester.tap(find.text('超长视频高能名场面'));
+        await tester.pumpAndSettle();
+
+        expect(sought, [const Duration(minutes: 2)]);
+        expect(player.seeks, [const Duration(minutes: 2)]);
+        expect(find.text('弹幕列表'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'renders distinct empty states for empty list vs all filtered',
+      (tester) async {
+        final itemsNotifier = ValueNotifier<List<VideoDanmakuItem>>(const []);
+        final settingsNotifier = ValueNotifier<DanmakuSettings>(
+          const DanmakuSettings.defaults(),
+        );
+        addTearDown(itemsNotifier.dispose);
+        addTearDown(settingsNotifier.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => ElevatedButton(
+                  onPressed: () => showDanmakuListSheet(
+                    context,
+                    listenable: Listenable.merge([
+                      itemsNotifier,
+                      settingsNotifier,
+                    ]),
+                    itemsBuilder: () => itemsNotifier.value,
+                    settingsBuilder: () => settingsNotifier.value,
+                    onSeek: (_) {},
+                  ),
+                  child: const Text('打开空列表'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('打开空列表'));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('danmaku-list-empty')),
+          findsOneWidget,
+        );
+        expect(find.text('共 0 条'), findsOneWidget);
+        expect(find.text('当前暂无弹幕'), findsOneWidget);
+
+        // Populate with items that are all blocked by shield rules.
+        itemsNotifier.value = const [
+          VideoDanmakuItem(text: '剧透内容', timeSeconds: 10),
+        ];
+        settingsNotifier.value = DanmakuSettings(blockedKeywords: const ['剧透']);
+        await tester.pump();
+
+        expect(
+          find.byKey(const ValueKey('danmaku-list-empty')),
+          findsOneWidget,
+        );
+        expect(find.text('共 0 条'), findsOneWidget);
+        expect(find.text('已屏蔽 1 条'), findsOneWidget);
+        expect(find.text('当前弹幕已被屏蔽规则过滤'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'DanmakuControlPill narrow-width layout renders without overflow and triggers onOpenList',
+      (tester) async {
+        var listOpened = 0;
+
+        for (final width in [220.0, 150.0, 110.0, 80.0]) {
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: Center(
+                  child: SizedBox(
+                    width: width,
+                    child: DanmakuControlPill(
+                      enabled: true,
+                      onToggle: () {},
+                      onCompose: () {},
+                      onOpenList: () => listOpened++,
+                      onSettings: () {},
+                      listKey: const ValueKey('narrow-danmaku-list'),
+                      settingsKey: const ValueKey('narrow-danmaku-settings'),
+                      composeMinWidth: 92,
+                      composeMaxWidth: 136,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+          expect(tester.takeException(), isNull);
+        }
+
+        // Portrait 320px row with TabBar + DanmakuControlPill does not overflow.
+        await tester.pumpWidget(
+          MaterialApp(
+            home: DefaultTabController(
+              length: 2,
+              child: Scaffold(
+                body: SizedBox(
+                  width: 320,
+                  child: Row(
+                    children: [
+                      const Expanded(
+                        child: TabBar(
+                          isScrollable: true,
+                          tabAlignment: TabAlignment.start,
+                          tabs: [
+                            Tab(text: '简介'),
+                            Tab(text: '评论 128'),
+                          ],
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(right: 12),
+                        child: DanmakuControlPill(
+                          enabled: true,
+                          onToggle: () {},
+                          onCompose: () {},
+                          onOpenList: () => listOpened++,
+                          onSettings: () {},
+                          listKey: const ValueKey('tabbar-danmaku-list'),
+                          settingsKey: const ValueKey(
+                            'tabbar-danmaku-settings',
+                          ),
+                          composeMinWidth: 92,
+                          composeMaxWidth: 136,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(find.byKey(const ValueKey('tabbar-danmaku-list')));
+        await tester.pump();
+        expect(listOpened, 1);
+      },
+    );
+
+    testWidgets('PlayerPanel forwards fullscreen danmaku list button tap', (
+      tester,
+    ) async {
+      final player = _PlaybackTestAdapter(
+        playing: false,
+        duration: const Duration(minutes: 2),
+      );
+      addTearDown(() {
+        if (!player.disposed) player.dispose();
+      });
+      var listOpened = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 800,
+              height: 450,
+              child: PlayerPanel(
+                player: player,
+                source: 'ep1',
+                danmakuEnabled: true,
+                onToggleDanmaku: () {},
+                onComposeDanmaku: () {},
+                onOpenDanmakuList: () => listOpened++,
+                onOpenDanmakuSettings: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(find.byKey(const ValueKey('video-fullscreen-button')));
+      await tester.pumpAndSettle();
+
+      final fsListButton = find.byKey(
+        const ValueKey('fullscreen-danmaku-list'),
+      );
+      expect(fsListButton, findsOneWidget);
+      await tester.tap(fsListButton);
+      await tester.pump();
+      expect(listOpened, 1);
+
+      // Exit fullscreen cleanly.
+      await tester.tap(find.byIcon(Icons.fullscreen_exit_rounded));
+      await tester.pumpAndSettle();
     });
   });
 }

@@ -53,6 +53,7 @@ class _LivePlayerProps {
     required this.onToggleAutoPlayNext,
     required this.onToggleDanmaku,
     required this.onComposeDanmaku,
+    required this.onOpenDanmakuList,
     required this.onOpenDanmakuSettings,
     required this.onSelectSubtitleTrack,
     required this.onChangeSubtitleOffset,
@@ -78,6 +79,7 @@ class _LivePlayerProps {
   final ValueChanged<bool>? onToggleAutoPlayNext;
   final VoidCallback? onToggleDanmaku;
   final VoidCallback? onComposeDanmaku;
+  final VoidCallback? onOpenDanmakuList;
   final VoidCallback? onOpenDanmakuSettings;
   final ValueChanged<int?>? onSelectSubtitleTrack;
   final ValueChanged<Duration>? onChangeSubtitleOffset;
@@ -105,6 +107,7 @@ class PlayerPanel extends StatefulWidget {
     this.danmakuSettings = const DanmakuSettings.defaults(),
     this.onToggleDanmaku,
     this.onComposeDanmaku,
+    this.onOpenDanmakuList,
     this.onOpenDanmakuSettings,
     this.subtitleTracks = const [],
     this.activeSubtitleTrackId,
@@ -143,6 +146,7 @@ class PlayerPanel extends StatefulWidget {
   final DanmakuSettings danmakuSettings;
   final VoidCallback? onToggleDanmaku;
   final VoidCallback? onComposeDanmaku;
+  final VoidCallback? onOpenDanmakuList;
   final VoidCallback? onOpenDanmakuSettings;
   final List<VideoSubtitleTrack> subtitleTracks;
   final int? activeSubtitleTrackId;
@@ -217,6 +221,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
     onToggleAutoPlayNext: widget.onToggleAutoPlayNext,
     onToggleDanmaku: widget.onToggleDanmaku,
     onComposeDanmaku: widget.onComposeDanmaku,
+    onOpenDanmakuList: widget.onOpenDanmakuList,
     onOpenDanmakuSettings: widget.onOpenDanmakuSettings,
     onSelectSubtitleTrack: widget.onSelectSubtitleTrack,
     onChangeSubtitleOffset: widget.onChangeSubtitleOffset,
@@ -1811,7 +1816,9 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                     Expanded(
                       child:
                           (props.onToggleDanmaku != null ||
-                              props.onComposeDanmaku != null)
+                              props.onComposeDanmaku != null ||
+                              props.onOpenDanmakuList != null ||
+                              props.onOpenDanmakuSettings != null)
                           ? Align(
                               alignment: Alignment.centerLeft,
                               child: Padding(
@@ -1829,6 +1836,9 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                                   toggleKey: const ValueKey(
                                     'fullscreen-danmaku-toggle',
                                   ),
+                                  listKey: const ValueKey(
+                                    'fullscreen-danmaku-list',
+                                  ),
                                   settingsKey: const ValueKey(
                                     'fullscreen-danmaku-settings',
                                   ),
@@ -1844,6 +1854,12 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                                       : () {
                                           _hideControls?.cancel();
                                           props.onComposeDanmaku?.call();
+                                        },
+                                  onOpenList: props.onOpenDanmakuList == null
+                                      ? null
+                                      : () {
+                                          _hideControls?.cancel();
+                                          props.onOpenDanmakuList?.call();
                                         },
                                   onSettings:
                                       props.onOpenDanmakuSettings == null
