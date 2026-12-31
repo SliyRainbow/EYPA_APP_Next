@@ -240,7 +240,7 @@ class NextAccountRepository
 ActiveSession decodeActiveSession(JsonMap data) {
   final id = '${data['id'] ?? ''}'.trim();
   if (id.isEmpty) {
-    throw const ApiException('NEXT 会话标识无效');
+    throw const ApiException('登录会话信息无效，请刷新重试');
   }
   return ActiveSession(
     id: id,

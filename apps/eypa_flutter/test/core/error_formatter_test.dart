@@ -70,4 +70,35 @@ void main() {
       );
     });
   });
+
+  group('lib/data/next error message guardrail', () {
+    test('contains no NEXT jargon inside ApiException literals', () {
+      final nextDir = Directory('lib/data/next');
+      expect(nextDir.existsSync(), isTrue);
+
+      final nextApiException = RegExp(
+        r'''ApiException\s*\(\s*(?:r?'[^']*NEXT[^']*'|r?"[^"]*NEXT[^"]*")''',
+      );
+
+      final violations = <String>[];
+      for (final entity in nextDir.listSync(recursive: true)) {
+        if (entity is! File || !entity.path.endsWith('.dart')) continue;
+        final source = entity.readAsStringSync();
+        for (final match in nextApiException.allMatches(source)) {
+          final lineNumber =
+              '\n'.allMatches(source.substring(0, match.start)).length + 1;
+          final snippet = match.group(0)!.replaceAll(RegExp(r'\s+'), ' ');
+          violations.add('${entity.path}:$lineNumber: $snippet');
+        }
+      }
+
+      expect(
+        violations,
+        isEmpty,
+        reason:
+            'Do not expose internal NEXT jargon inside ApiException messages in lib/data/next/:\n'
+            '${violations.join('\n')}',
+      );
+    });
+  });
 }

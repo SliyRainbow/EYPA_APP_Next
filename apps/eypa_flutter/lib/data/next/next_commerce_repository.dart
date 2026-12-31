@@ -1162,7 +1162,7 @@ class NextCommerceRepository implements CommerceRepository {
     method: '${item['method'] ?? ''}'.trim(),
     amount: _nullableMoney(item['amount']),
     points: _nullableInt(item['points']),
-    status: '${item['status'] ?? ''}'.trim(),
+    status: decodeAfterSaleRefundStatus('${item['status'] ?? ''}'),
     failureReason: plainText(item['failureReason']).trim(),
     createdAt: nextTimestamp(item['createdAt']),
     finishedAt: nextTimestamp(item['finishedAt']),

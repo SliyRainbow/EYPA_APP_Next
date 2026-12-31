@@ -30,13 +30,13 @@ dynamic nextData(dynamic value) {
 int number(dynamic value) => int.tryParse('$value') ?? 0;
 int identifier(dynamic value) {
   final result = int.tryParse('$value');
-  if (result == null || result <= 0) throw const ApiException('NEXT 标识无效');
+  if (result == null || result <= 0) throw const ApiException('数据标识无效，请稍后重试');
   return result;
 }
 
 JsonMap objectOrEmpty(dynamic value) => value is Map ? jsonObject(value) : {};
 List<JsonMap> objects(dynamic value) {
-  if (value is! List) throw const ApiException('NEXT 列表响应无效');
+  if (value is! List) throw const ApiException('列表数据格式异常，请稍后重试');
   return value.map(jsonObject).toList(growable: false);
 }
 
@@ -78,6 +78,6 @@ String nextTimestamp(dynamic value, {bool includeTime = true}) {
 
 PageSlice<T> numberedPage<T>(dynamic value, T Function(JsonMap) decode) {
   final page = jsonObject(value);
-  if (page['last'] is! bool) throw const ApiException('NEXT 分页响应无效');
+  if (page['last'] is! bool) throw const ApiException('分页数据格式异常，请稍后重试');
   return PageSlice(objects(page['content']).map(decode), page['last'] == false);
 }

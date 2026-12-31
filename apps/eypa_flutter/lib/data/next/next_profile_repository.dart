@@ -166,7 +166,7 @@ class NextProfileRepository implements ProfileRepository {
   static String _requiredId(dynamic value) {
     final text = '${value ?? ''}'.trim();
     if (text.isEmpty || text == 'null') {
-      throw const ApiException('NEXT 标识无效');
+      throw const ApiException('记录标识无效，请稍后重试');
     }
     return text;
   }

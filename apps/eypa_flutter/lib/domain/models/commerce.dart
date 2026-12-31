@@ -835,6 +835,17 @@ class AfterSaleEvent {
   final List<AfterSaleEvidence> evidences;
 }
 
+enum AfterSaleRefundStatus {
+  processing('退款处理中'),
+  succeeded('退款成功'),
+  failed('退款失败'),
+  pendingConfirmation('结果待确认'),
+  unknown('未知状态');
+
+  const AfterSaleRefundStatus(this.label);
+  final String label;
+}
+
 class AfterSaleRefund {
   const AfterSaleRefund({
     required this.id,
@@ -842,7 +853,7 @@ class AfterSaleRefund {
     this.method = '',
     this.amount,
     this.points,
-    this.status = '',
+    this.status = AfterSaleRefundStatus.unknown,
     this.failureReason = '',
     this.createdAt = '',
     this.finishedAt = '',
@@ -853,7 +864,7 @@ class AfterSaleRefund {
   final String method;
   final String? amount;
   final int? points;
-  final String status;
+  final AfterSaleRefundStatus status;
   final String failureReason;
   final String createdAt;
   final String finishedAt;

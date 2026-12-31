@@ -77,6 +77,15 @@ AfterSaleActor decodeAfterSaleActor(String raw) => switch (raw.toUpperCase()) {
   _ => AfterSaleActor.unknown,
 };
 
+AfterSaleRefundStatus decodeAfterSaleRefundStatus(String raw) =>
+    switch (raw.trim().toUpperCase()) {
+      'PROCESSING' => AfterSaleRefundStatus.processing,
+      'SUCCEEDED' => AfterSaleRefundStatus.succeeded,
+      'FAILED' => AfterSaleRefundStatus.failed,
+      'UNKNOWN' => AfterSaleRefundStatus.pendingConfirmation,
+      _ => AfterSaleRefundStatus.unknown,
+    };
+
 extension NextOnlinePaymentChannel on OnlinePaymentChannel {
   String get wireValue => switch (this) {
     OnlinePaymentChannel.alipay => 'ALIPAY',

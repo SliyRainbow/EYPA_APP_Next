@@ -86,7 +86,7 @@ class NextMediaGateway
     );
     if (revision != _revision) throw const ApiException('登录状态已改变');
     _acceptCookie(response.headers);
-    if (_cookie == null) throw const ApiException('无法建立 NEXT 媒体会话');
+    if (_cookie == null) throw const ApiException('媒体会话建立失败，请稍后重试');
   }
 
   void _acceptCookie(Map<String, String> headers) {
@@ -262,7 +262,7 @@ class NextMediaGateway
     final asset = resource.attachmentId == null
         ? _asset(resource.source)
         : identifier(resource.attachmentId);
-    if (asset == null) throw const ApiException('此文件请在 NEXT 网站下载');
+    if (asset == null) throw const ApiException('此文件暂不支持在应用内下载，请前往网页端下载');
     final (target, headers, _) = await _issueGrant(
       asset,
       purpose: 'DOWNLOAD',
