@@ -237,6 +237,56 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
     );
   }
 
+  ResourceKind _decodeArticleKind(dynamic rawType) =>
+      switch ('${rawType ?? ''}'.trim().toUpperCase()) {
+        'VIDEO' => ResourceKind.video,
+        'MUSIC' => ResourceKind.music,
+        'GALLERY' => ResourceKind.gallery,
+        'GAME' => ResourceKind.game,
+        'LITERATURE' => ResourceKind.article,
+        _ => ResourceKind.article,
+      };
+
+  UserProfileComment _decodeUserComment(JsonMap value) {
+    final extracted = extractCommentContent(value['content']);
+    final rawCover = '${value['articleCover'] ?? ''}'.trim();
+    final safeCover = rawCover.isNotEmpty && isSafeNextImageUrl(rawCover)
+        ? rawCover
+        : '';
+    return UserProfileComment(
+      id: identifier(value['id']),
+      content: extracted.text,
+      createdAt: nextTimestamp(value['createTime']),
+      articleId: identifier(value['articleId']),
+      articleTitle: plainText(value['articleTitle']).trim(),
+      articleKind: _decodeArticleKind(value['articleType']),
+      articleCover: safeCover,
+      articleSummary: plainText(value['articleSummary']).trim(),
+      articleAuthorName: plainText(value['articleAuthorName']).trim(),
+      likeCount: number(value['likeCount']),
+      replyToUser: plainText(value['replyToUser']).trim(),
+      replyExcerpt: plainText(value['replyExcerpt']).trim(),
+    );
+  }
+
+  @override
+  Future<PageSlice<UserProfileComment>> userComments(
+    int userId,
+    int page,
+  ) async {
+    _checkGeneration();
+    final owner = client.session.generation;
+    final data = await client.request(
+      'GET',
+      '/api/v1/interaction/users/$userId/comments',
+      query: {'page': '$page', 'size': '20'},
+    );
+    if (owner != client.session.generation) {
+      throw const ApiException('登录状态已改变');
+    }
+    return numberedPage(data, _decodeUserComment);
+  }
+
   @override
   Future<String> uploadCommentImage(UploadableImage image) async {
     final url = await _uploader.uploadPublicImage(image);

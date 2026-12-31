@@ -278,6 +278,9 @@ class AppRouter {
       userId: userId,
       userCenter: dependencies.userCenter,
       imagePicker: userId == null ? dependencies.imagePicker : null,
+      resources: userId != null ? dependencies.resources : null,
+      community: userId != null ? dependencies.community : null,
+      comments: userId != null ? dependencies.comments : null,
     ),
     images: dependencies.images,
     settings: userId == null ? dependencies.settings : null,
@@ -297,6 +300,8 @@ class AppRouter {
     onWallet: userId == null ? (tab) => wallet(context, initialTab: tab) : null,
     onPosts: (id, name) => authorPosts(context, id, name),
     onUserCollections: (id, name) => userCollections(context, id, name),
+    onOpenResource: userId != null ? (item) => resource(context, item) : null,
+    onOpenTopic: userId != null ? (post) => community(context, post) : null,
     onRelation: (id, relation) => relations(context, id, relation),
     onChat: (id, name, avatar) => chat(context, id, name, avatar: avatar),
   );

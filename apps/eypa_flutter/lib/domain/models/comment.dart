@@ -1,6 +1,48 @@
 import 'message_content.dart';
+import 'resource.dart';
 
 enum CommentSort { recent, popular }
+
+class UserProfileComment {
+  const UserProfileComment({
+    required this.id,
+    required this.content,
+    required this.createdAt,
+    required this.articleId,
+    required this.articleTitle,
+    this.articleKind = ResourceKind.article,
+    this.articleCover = '',
+    this.articleSummary = '',
+    this.articleAuthorName = '',
+    this.likeCount = 0,
+    this.replyToUser = '',
+    this.replyExcerpt = '',
+  });
+
+  final int id;
+  final String content;
+  final String createdAt;
+  final int articleId;
+  final String articleTitle;
+  final ResourceKind articleKind;
+  final String articleCover;
+  final String articleSummary;
+  final String articleAuthorName;
+  final int likeCount;
+  final String replyToUser;
+  final String replyExcerpt;
+
+  Resource toResourceSummary() => Resource(
+    id: articleId,
+    title: articleTitle,
+    cover: articleCover,
+    author: articleAuthorName,
+    authorId: 0,
+    avatar: '',
+    kind: articleKind,
+    excerpt: articleSummary,
+  );
+}
 
 class Comment {
   Comment(

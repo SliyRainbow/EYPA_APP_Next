@@ -15,6 +15,7 @@ abstract interface class CommunityRepository {
     int? subjectId,
   });
   Future<PageSlice<CommunityPost>> searchTopics(int page, String query);
+  Future<PageSlice<CommunityPost>> userTopics(int userId, int page);
   Future<PageSlice<CommunityPost>> favoriteTopics(int page);
   Future<CommunityPost> detail(int id);
   Future<List<ForumHighlightReply>> highlightedReplies(int topicId);

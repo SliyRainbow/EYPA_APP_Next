@@ -1003,6 +1003,10 @@ class DemoCommunityRepository implements CommunityRepository {
       );
 
   @override
+  Future<PageSlice<CommunityPost>> userTopics(int userId, int page) async =>
+      PageSlice(page == 1 ? posts : const [], false);
+
+  @override
   Future<PageSlice<CommunityPost>> favoriteTopics(int page) async =>
       PageSlice(const [], false);
 
@@ -1082,6 +1086,12 @@ class DemoCommentRepository implements CommentRepository, CommentCapabilities {
     int parentId,
     int page,
   ) async => PageSlice([], false);
+
+  @override
+  Future<PageSlice<UserProfileComment>> userComments(
+    int userId,
+    int page,
+  ) async => PageSlice(const [], false);
 
   @override
   Future<Comment> submit(
