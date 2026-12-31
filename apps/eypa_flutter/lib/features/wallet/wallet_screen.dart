@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
+import '../../core/auth/session_generation_listener_mixin.dart';
 import '../../core/paging/paged_list_view_model.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../core/utils/formatters.dart';
@@ -43,7 +44,8 @@ class WalletScreen extends StatefulWidget {
   State<WalletScreen> createState() => _WalletScreenState();
 }
 
-class _WalletScreenState extends State<WalletScreen> {
+class _WalletScreenState extends State<WalletScreen>
+    with SessionGenerationListenerMixin {
   late final PagedListViewModel<WalletRecord> _pointsList = PagedListViewModel(
     (page) =>
         widget.repository.walletRecords(page, type: WalletRecordType.points),
@@ -54,16 +56,17 @@ class _WalletScreenState extends State<WalletScreen> {
         widget.repository.walletRecords(page, type: WalletRecordType.balance),
     (item) => item.id,
   );
-  late int _generation = widget.session.generation;
   PendingWalletRecharge? _pendingRecharge;
   bool _syncingPending = false;
   bool _sheetOpen = false;
   late final OnlinePaymentReturnObserver _paymentReturnObserver;
 
   @override
+  Session get watchedSession => widget.session;
+
+  @override
   void initState() {
     super.initState();
-    widget.session.addListener(_onSessionChanged);
     _paymentReturnObserver = OnlinePaymentReturnObserver(
       oauth: widget.oauth,
       onResume: _onAppResumed,
@@ -74,21 +77,22 @@ class _WalletScreenState extends State<WalletScreen> {
   @override
   void dispose() {
     _paymentReturnObserver.dispose();
-    widget.session.removeListener(_onSessionChanged);
     _pointsList.dispose();
     _balanceList.dispose();
     super.dispose();
   }
 
-  void _onSessionChanged() {
-    if (!mounted) return;
-    if (_generation != widget.session.generation) {
-      _generation = widget.session.generation;
-      _pendingRecharge = null;
-      _syncingPending = false;
-      _pointsList.reset();
-      _balanceList.reset();
-    }
+  @override
+  void onSessionGenerationChanged() {
+    _pendingRecharge = null;
+    _syncingPending = false;
+    _pointsList.reset();
+    _balanceList.reset();
+    setState(() {});
+  }
+
+  @override
+  void onSessionUpdated() {
     setState(() {});
   }
 

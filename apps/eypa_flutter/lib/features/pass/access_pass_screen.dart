@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../core/auth/session.dart';
+import '../../core/auth/session_generation_listener_mixin.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../core/utils/formatters.dart';
 import '../../domain/models/purchase_rejected.dart';
@@ -35,17 +36,18 @@ class AccessPassScreen extends StatefulWidget {
   State<AccessPassScreen> createState() => _AccessPassScreenState();
 }
 
-class _AccessPassScreenState extends State<AccessPassScreen> {
+class _AccessPassScreenState extends State<AccessPassScreen>
+    with SessionGenerationListenerMixin {
   AccessPassOverview? _overview;
   bool _loading = true;
   String? _error;
-  late int _generation;
+
+  @override
+  Session get watchedSession => widget.session;
 
   @override
   void initState() {
     super.initState();
-    _generation = widget.session.generation;
-    widget.session.addListener(_onSessionChanged);
     if (widget.session.isLoggedIn || widget.demo) {
       unawaited(_load());
     } else {
@@ -54,17 +56,7 @@ class _AccessPassScreenState extends State<AccessPassScreen> {
   }
 
   @override
-  void dispose() {
-    widget.session.removeListener(_onSessionChanged);
-    super.dispose();
-  }
-
-  void _onSessionChanged() {
-    if (_generation == widget.session.generation) {
-      if (mounted) setState(() {});
-      return;
-    }
-    _generation = widget.session.generation;
+  void onSessionGenerationChanged() {
     setState(() {
       _overview = null;
       _error = null;
@@ -74,6 +66,11 @@ class _AccessPassScreenState extends State<AccessPassScreen> {
     } else {
       setState(() => _loading = false);
     }
+  }
+
+  @override
+  void onSessionUpdated() {
+    setState(() {});
   }
 
   Future<void> _refreshProfile(int owner) async {
