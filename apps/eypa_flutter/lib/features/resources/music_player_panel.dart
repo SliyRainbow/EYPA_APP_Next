@@ -36,6 +36,8 @@ class MusicPlayerPanel extends StatefulWidget {
     this.repeatMode = MusicRepeatMode.off,
     this.autoPlayNext = false,
     this.onRepeatModeChanged,
+    this.shuffleEnabled = false,
+    this.onShuffleChanged,
   });
 
   final PlaybackAdapter player;
@@ -57,6 +59,8 @@ class MusicPlayerPanel extends StatefulWidget {
   final MusicRepeatMode repeatMode;
   final bool autoPlayNext;
   final ValueChanged<MusicRepeatMode>? onRepeatModeChanged;
+  final bool shuffleEnabled;
+  final ValueChanged<bool>? onShuffleChanged;
 
   @override
   State<MusicPlayerPanel> createState() => _MusicPlayerPanelState();
@@ -1011,6 +1015,23 @@ class _MusicPlayerPanelState extends State<MusicPlayerPanel> {
                   color: widget.repeatMode == MusicRepeatMode.off
                       ? scheme.onSurfaceVariant.withValues(alpha: 0.65)
                       : scheme.primary,
+                ),
+              ),
+              IconButton(
+                key: const ValueKey('music-shuffle-mode-button'),
+                visualDensity: VisualDensity.compact,
+                tooltip: widget.shuffleEnabled ? '随机播放：开' : '随机播放：关',
+                onPressed: widget.onShuffleChanged != null
+                    ? () => widget.onShuffleChanged!(!widget.shuffleEnabled)
+                    : null,
+                icon: Icon(
+                  Icons.shuffle_rounded,
+                  size: 21,
+                  color: widget.onShuffleChanged == null
+                      ? scheme.onSurfaceVariant.withValues(alpha: 0.38)
+                      : widget.shuffleEnabled
+                      ? scheme.primary
+                      : scheme.onSurfaceVariant.withValues(alpha: 0.65),
                 ),
               ),
               IconButton(

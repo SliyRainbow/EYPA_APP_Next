@@ -1,11 +1,14 @@
 // ignore_for_file: prefer_initializing_formals
 
+import 'dart:math' as math;
+
 import 'package:eypa/app/app_router.dart';
 import 'package:eypa/app/app_settings.dart';
 import 'package:eypa/data/demo/demo_repositories.dart';
 import 'package:eypa/design_system/app_theme.dart';
 import 'package:eypa/domain/models/resource.dart';
 import 'package:eypa/features/playback/background_music.dart';
+import 'package:eypa/features/playback/music_shuffle_queue.dart';
 import 'package:eypa/features/resources/music_player_panel.dart';
 import 'package:eypa/platform/playback/media_session_service.dart';
 import 'package:eypa/platform/playback/playback_adapter.dart';
@@ -244,6 +247,161 @@ void main() {
       await settings.restore();
       expect(settings.musicRepeatMode, MusicRepeatMode.off);
     });
+
+    test(
+      'persists and restores musicShuffleEnabled independently of musicRepeatMode',
+      () async {
+        final store = MemoryPreferencesStore();
+        final settings = AppSettings(store: store);
+        addTearDown(settings.dispose);
+
+        expect(settings.musicShuffleEnabled, isFalse);
+        expect(settings.musicRepeatMode, MusicRepeatMode.off);
+
+        settings.setMusicShuffleEnabled(true);
+        settings.setMusicRepeatMode(MusicRepeatMode.all);
+        await pumpEventQueue();
+
+        final restored = AppSettings(store: store);
+        await restored.restore();
+        expect(restored.musicShuffleEnabled, isTrue);
+        expect(restored.musicRepeatMode, MusicRepeatMode.all);
+        restored.dispose();
+
+        settings.setMusicShuffleEnabled(false);
+        await pumpEventQueue();
+
+        final restoredOff = AppSettings(store: store);
+        await restoredOff.restore();
+        expect(restoredOff.musicShuffleEnabled, isFalse);
+        expect(restoredOff.musicRepeatMode, MusicRepeatMode.all);
+        restoredOff.dispose();
+      },
+    );
+
+    test(
+      'ignores invalid non-bool musicShuffleEnabled values gracefully',
+      () async {
+        final store = MemoryPreferencesStore();
+        await store.write('{"musicShuffleEnabled":"yes"}');
+
+        final settings = AppSettings(store: store);
+        addTearDown(settings.dispose);
+        await settings.restore();
+        expect(settings.musicShuffleEnabled, isFalse);
+      },
+    );
+  });
+
+  group('MusicShuffleQueue Fisher-Yates behavior', () {
+    test(
+      'pins active track at position 0, preserves previous/next history, and syncs manual selection',
+      () {
+        final queue = MusicShuffleQueue(random: math.Random(42));
+        queue.sync(trackCount: 4, activeIndex: 2, enabled: true);
+
+        expect(queue.isActive, isTrue);
+        expect(queue.order, hasLength(4));
+        expect(queue.order.toSet(), {0, 1, 2, 3});
+        expect(queue.order.first, 2);
+        expect(queue.cursor, 0);
+        expect(queue.hasPrevious(2), isFalse);
+        expect(queue.hasNext(2), isTrue);
+
+        // Step forward through the shuffled order.
+        final second = queue.next(2);
+        expect(second, queue.order[1]);
+        expect(queue.cursor, 1);
+        expect(queue.hasPrevious(second!), isTrue);
+
+        final third = queue.next(second);
+        expect(third, queue.order[2]);
+        expect(queue.cursor, 2);
+
+        // Step backward along the exact shuffled history.
+        expect(queue.previous(third!), second);
+        expect(queue.cursor, 1);
+        expect(queue.previous(second), 2);
+        expect(queue.cursor, 0);
+        expect(queue.previous(2), isNull);
+
+        // Manual track selection syncs cursor without reshuffling order.
+        final snapshot = List<int>.of(queue.order);
+        final lastTrack = snapshot.last;
+        queue.sync(trackCount: 4, activeIndex: lastTrack, enabled: true);
+        expect(queue.order, snapshot);
+        expect(queue.cursor, 3);
+        expect(queue.hasNext(lastTrack), isFalse);
+        expect(queue.previous(lastTrack), snapshot[2]);
+      },
+    );
+
+    test(
+      'handles empty and single-track queues as no-op and rebuilds cleanly on queue change',
+      () {
+        final queue = MusicShuffleQueue(random: math.Random(7));
+
+        // Empty queue no-op.
+        queue.sync(trackCount: 0, activeIndex: 0, enabled: true);
+        expect(queue.isActive, isFalse);
+        expect(queue.order, isEmpty);
+        expect(queue.hasPrevious(0), isFalse);
+        expect(queue.hasNext(0), isFalse);
+        expect(queue.previous(0), isNull);
+        expect(queue.next(0), isNull);
+        expect(queue.wrapForRepeatAll(0), isNull);
+
+        // Single-track queue no-op.
+        queue.sync(trackCount: 1, activeIndex: 0, enabled: true);
+        expect(queue.isActive, isFalse);
+        expect(queue.order, isEmpty);
+        expect(queue.hasPrevious(0), isFalse);
+        expect(queue.hasNext(0), isFalse);
+        expect(queue.previous(0), isNull);
+        expect(queue.next(0), isNull);
+        expect(queue.wrapForRepeatAll(0), isNull);
+
+        // Queue grows to 3 tracks -> builds valid pinned order.
+        queue.sync(trackCount: 3, activeIndex: 1, enabled: true);
+        expect(queue.isActive, isTrue);
+        expect(queue.order.first, 1);
+        expect(queue.order.toSet(), {0, 1, 2});
+
+        // Queue length changes to 5 -> rebuilds with new active track pinned.
+        queue.sync(trackCount: 5, activeIndex: 4, enabled: true);
+        expect(queue.order, hasLength(5));
+        expect(queue.order.first, 4);
+        expect(queue.order.toSet(), {0, 1, 2, 3, 4});
+        expect(queue.cursor, 0);
+      },
+    );
+
+    test(
+      'wrapForRepeatAll reshuffles with a distinct first track when >= 2 tracks exist',
+      () {
+        // Test both 2-track and 4-track queues across many seeds/cycles.
+        for (final trackCount in const [2, 4]) {
+          final queue = MusicShuffleQueue(random: math.Random(1234));
+          queue.sync(trackCount: trackCount, activeIndex: 0, enabled: true);
+          var current = 0;
+          for (var cycle = 0; cycle < 10; cycle++) {
+            while (queue.hasNext(current)) {
+              current = queue.next(current)!;
+            }
+            final lastPlayed = current;
+            final nextFirst = queue.wrapForRepeatAll(lastPlayed);
+            expect(nextFirst, isNotNull);
+            expect(nextFirst, isNot(lastPlayed));
+            expect(queue.cursor, 0);
+            expect(queue.order.first, nextFirst);
+            expect(queue.order.toSet(), {
+              for (var i = 0; i < trackCount; i++) i,
+            });
+            current = nextFirst!;
+          }
+        }
+      },
+    );
   });
 
   group('MusicPlayerPanel repeat controls and foreground autoplay', () {
@@ -436,6 +594,81 @@ void main() {
         player.emitPosition(const Duration(seconds: 180), playing: false);
         await tester.pumpAndSettle();
         expect(activeIndex.value, 1);
+      },
+    );
+
+    testWidgets(
+      'shuffle toggle button updates AppSettings without interrupting playback and disables when < 2 tracks',
+      (tester) async {
+        final settings = AppSettings();
+        final deps = testDependencies();
+        final player = _FakeAutoplayMusicPlayer(
+          initialized: true,
+          playing: true,
+          currentSource: 'https://cdn.example/album-1.mp3',
+        );
+        final trackCount = ValueNotifier<int>(3);
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          trackCount.dispose();
+          player.dispose();
+          settings.dispose();
+          deps.dispose();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: ListenableBuilder(
+                listenable: Listenable.merge([settings, trackCount]),
+                builder: (context, _) => MusicPlayerPanel(
+                  player: player,
+                  source: 'https://cdn.example/album-1.mp3',
+                  cover: 'asset:assets/demo/avatar.webp',
+                  trackTitle: '序曲·微风',
+                  artistLabel: '星野青空',
+                  images: deps.images,
+                  repeatMode: settings.musicRepeatMode,
+                  autoPlayNext: settings.autoPlayNextEpisode,
+                  onRepeatModeChanged: settings.setMusicRepeatMode,
+                  shuffleEnabled: settings.musicShuffleEnabled,
+                  onShuffleChanged: trackCount.value > 1
+                      ? settings.setMusicShuffleEnabled
+                      : null,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final shuffleFinder = find.byKey(
+          const ValueKey('music-shuffle-mode-button'),
+        );
+        expect(shuffleFinder, findsOneWidget);
+        expect(find.byTooltip('随机播放：关'), findsOneWidget);
+        expect(tester.widget<IconButton>(shuffleFinder).onPressed, isNotNull);
+
+        // Toggle ON -> keeps active track playing without re-opening.
+        await tester.tap(shuffleFinder);
+        await tester.pump();
+        expect(settings.musicShuffleEnabled, isTrue);
+        expect(find.byTooltip('随机播放：开'), findsOneWidget);
+        expect(player.playing, isTrue);
+        expect(player.openedSources, isEmpty);
+
+        // Toggle OFF -> stays playing.
+        await tester.tap(shuffleFinder);
+        await tester.pump();
+        expect(settings.musicShuffleEnabled, isFalse);
+        expect(find.byTooltip('随机播放：关'), findsOneWidget);
+        expect(player.playing, isTrue);
+
+        // Fewer than 2 tracks -> button is disabled.
+        trackCount.value = 1;
+        await tester.pump();
+        expect(tester.widget<IconButton>(shuffleFinder).onPressed, isNull);
       },
     );
   });
@@ -710,6 +943,116 @@ void main() {
         await tester.pumpAndSettle();
         expect(deps.backgroundMusic.trackIndex, 1);
         expect(deps.backgroundMusic.title, '第二章·潮汐');
+      },
+    );
+
+    test(
+      'BackgroundMusic respects shuffle order for next/previous/repeat-all and keeps repeat-one highest priority',
+      () async {
+        final session = _RecordingMediaSessionService();
+        final music = BackgroundMusic(session, random: math.Random(9));
+        addTearDown(music.dispose);
+        final album = _threeTrackAlbum();
+        final player = _FakeAutoplayMusicPlayer(
+          initialized: true,
+          playing: true,
+          duration: const Duration(seconds: 180),
+          currentSource: album.episodes[0].url,
+        );
+
+        // Retain with explicit shuffled order [0, 2, 1], cursor 0, repeatMode.all.
+        expect(
+          music.retain(
+            player,
+            const MediaSessionMetadata(
+              assetId: '401:201',
+              title: '序曲·微风',
+              artist: '星野青空',
+              album: '星海集',
+              durationMs: 180000,
+              canSkipPrevious: false,
+              canSkipNext: true,
+            ),
+            album.episodes,
+            0,
+            resource: album,
+            repeatMode: MusicRepeatMode.all,
+            shuffleEnabled: true,
+            shuffleOrder: const [0, 2, 1],
+            shuffleCursor: 0,
+          ),
+          isTrue,
+        );
+        expect(music.shuffleEnabled, isTrue);
+        expect(music.shuffleOrder, const [0, 2, 1]);
+        expect(music.shuffleCursor, 0);
+        expect(music.hasPrevious, isFalse);
+        expect(music.hasNext, isTrue);
+
+        // Track 0 ends -> advances to order[1] == 2.
+        player.emitPosition(const Duration(seconds: 180), playing: false);
+        await pumpEventQueue();
+        expect(music.trackIndex, 2);
+        expect(music.shuffleCursor, 1);
+        expect(music.hasPrevious, isTrue);
+        expect(music.hasNext, isTrue);
+
+        // Previous returns to order[0] == 0.
+        music.previous();
+        await pumpEventQueue();
+        expect(music.trackIndex, 0);
+        expect(music.shuffleCursor, 0);
+
+        // Advance to order[1] == 2, then order[2] == 1 (end of shuffled cycle).
+        music.next();
+        await pumpEventQueue();
+        expect(music.trackIndex, 2);
+        music.next();
+        await pumpEventQueue();
+        expect(music.trackIndex, 1);
+        expect(music.shuffleCursor, 2);
+        expect(music.hasNext, isFalse);
+
+        // End of shuffled cycle with repeatMode.all -> reshuffles with first != 1.
+        player.emitPosition(const Duration(seconds: 180), playing: false);
+        await pumpEventQueue();
+        expect(music.shuffleCursor, 0);
+        expect(music.trackIndex, isNot(1));
+        expect(music.shuffleOrder.first, music.trackIndex);
+
+        // RepeatMode.one has highest priority even when shuffle is enabled.
+        final loopPlayer = _FakeAutoplayMusicPlayer(
+          initialized: true,
+          playing: true,
+          duration: const Duration(seconds: 180),
+          currentSource: album.episodes[0].url,
+        );
+        expect(
+          music.retain(
+            loopPlayer,
+            const MediaSessionMetadata(
+              assetId: '401:201',
+              title: '序曲·微风',
+              artist: '星野青空',
+              album: '星海集',
+              durationMs: 180000,
+            ),
+            album.episodes,
+            0,
+            resource: album,
+            repeatMode: MusicRepeatMode.one,
+            autoPlayNext: true,
+            shuffleEnabled: true,
+            shuffleOrder: const [0, 2, 1],
+            shuffleCursor: 0,
+          ),
+          isTrue,
+        );
+        expect(loopPlayer.looping, isTrue);
+        loopPlayer.emitPosition(const Duration(seconds: 180), playing: false);
+        await pumpEventQueue();
+        expect(music.trackIndex, 0);
+        expect(loopPlayer.openedSources, isEmpty);
       },
     );
   });
