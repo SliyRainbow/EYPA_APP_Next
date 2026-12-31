@@ -27,6 +27,9 @@ class ResourceFeed extends StatefulWidget {
     this.allowReasons = true,
     this.skeletonKind,
     this.onFeedbackMenu,
+    this.feedbackMenuTooltip = '不感兴趣',
+    this.emptyActionLabel,
+    this.emptyAction,
   });
 
   final PagedListViewModel<Resource> model;
@@ -39,6 +42,9 @@ class ResourceFeed extends StatefulWidget {
   final bool allowReasons;
   final ResourceKind? skeletonKind;
   final ValueChanged<Resource>? onFeedbackMenu;
+  final String feedbackMenuTooltip;
+  final String? emptyActionLabel;
+  final VoidCallback? emptyAction;
 
   /// Changing the query starts at the top; refreshing the same query does not.
   final Object? queryKey;
@@ -171,8 +177,14 @@ class _ResourceFeedState extends State<ResourceFeed> {
                     icon: model.error == null
                         ? Icons.search_off
                         : Icons.cloud_off_outlined,
-                    action: model.hasMore ? model.loadNext : null,
-                    actionLabel: model.error == null ? '继续加载' : '重试',
+                    action: model.hasMore
+                        ? model.loadNext
+                        : (model.error == null ? widget.emptyAction : null),
+                    actionLabel: model.error != null
+                        ? '重试'
+                        : (model.hasMore
+                              ? '继续加载'
+                              : (widget.emptyActionLabel ?? '继续加载')),
                   ),
                 ),
               if (model.items.isNotEmpty) ...[
@@ -206,6 +218,7 @@ class _ResourceFeedState extends State<ResourceFeed> {
                         onFeedbackMenu: widget.onFeedbackMenu == null
                             ? null
                             : () => widget.onFeedbackMenu!(resource),
+                        feedbackMenuTooltip: widget.feedbackMenuTooltip,
                       );
                     },
                   ),

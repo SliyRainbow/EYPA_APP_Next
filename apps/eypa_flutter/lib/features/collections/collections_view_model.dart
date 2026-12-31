@@ -50,8 +50,11 @@ class CollectionsViewModel extends SessionViewModel {
 
   List<CollectionFolder> folders = const [];
   int? selectedFolderId;
+  ResourceKind? selectedType;
+  String? keyword;
   bool foldersLoading = false;
   bool mutatingFolder = false;
+  bool mutatingItem = false;
   bool togglingVisibility = false;
   String? foldersError;
   String? actionError;
@@ -65,6 +68,12 @@ class CollectionsViewModel extends SessionViewModel {
       : (isLoggedIn && session.profile?.id == ownerId);
   bool get canViewCollections => isPublicProfileView || isLoggedIn || demo;
   bool get canManageFolders => isOwner;
+  bool get hasActiveFilter => selectedType != null || keyword != null;
+
+  static String? _normalizeKeyword(String? raw) {
+    final trimmed = raw?.trim() ?? '';
+    return trimmed.isEmpty ? null : trimmed;
+  }
 
   bool get hasTopicsTab => !isPublicProfileView && community != null;
   bool get hasProductsTab => !isPublicProfileView && commerce != null;
@@ -92,9 +101,16 @@ class CollectionsViewModel extends SessionViewModel {
         targetOwner,
         page,
         collectionId: selectedFolderId,
+        type: selectedType,
+        keyword: keyword,
       );
     }
-    return resourceRepository.favorites(page, collectionId: selectedFolderId);
+    return resourceRepository.favorites(
+      page,
+      collectionId: selectedFolderId,
+      type: selectedType,
+      keyword: keyword,
+    );
   }
 
   Future<void> loadFolders() async {
@@ -143,6 +159,141 @@ class CollectionsViewModel extends SessionViewModel {
     actionError = null;
     notifyListeners();
     await resources.refresh(discard: true);
+  }
+
+  Future<void> selectType(ResourceKind? type) async {
+    if (disposed || selectedType == type) return;
+    selectedType = type;
+    actionError = null;
+    notifyListeners();
+    await resources.refresh(discard: true);
+  }
+
+  Future<void> setKeyword(String? raw) async {
+    final next = _normalizeKeyword(raw);
+    if (disposed || keyword == next) return;
+    keyword = next;
+    actionError = null;
+    notifyListeners();
+    await resources.refresh(discard: true);
+  }
+
+  Future<void> applyFilters({ResourceKind? type, String? keyword}) async {
+    final nextKeyword = _normalizeKeyword(keyword);
+    if (disposed || (selectedType == type && this.keyword == nextKeyword)) {
+      return;
+    }
+    selectedType = type;
+    this.keyword = nextKeyword;
+    actionError = null;
+    notifyListeners();
+    await resources.refresh(discard: true);
+  }
+
+  Future<void> resetFilters() async {
+    if (disposed || !hasActiveFilter) return;
+    selectedType = null;
+    keyword = null;
+    actionError = null;
+    notifyListeners();
+    await resources.refresh(discard: true);
+  }
+
+  Future<bool> removeResourceFromFolder(Resource resource) async {
+    if (disposed || mutatingItem || !canManageFolders) return false;
+    final request = revision;
+    final folderId = selectedFolderId;
+    mutatingItem = true;
+    actionError = null;
+    notifyListeners();
+    try {
+      if (folderId != null) {
+        await resourceRepository.removeArticleFromCollection(
+          folderId,
+          resource.id,
+        );
+      } else {
+        final membership = await resourceRepository.articleCollectionMembership(
+          resource.id,
+        );
+        if (disposed || request != revision) return false;
+        for (final id in membership.collectionIds) {
+          await resourceRepository.removeArticleFromCollection(id, resource.id);
+          if (disposed || request != revision) return false;
+        }
+      }
+      if (disposed || request != revision) return false;
+      resources.remove(resource.id);
+      await loadFolders();
+      return true;
+    } catch (exception) {
+      if (!disposed && request == revision) {
+        actionError = formatUserError(exception, fallback: '移出收藏夹失败，请稍后重试');
+      }
+      return false;
+    } finally {
+      if (!disposed && request == revision) {
+        mutatingItem = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<bool> moveResourceToFolder(
+    Resource resource,
+    CollectionFolder targetFolder,
+  ) async {
+    if (disposed || mutatingItem || !canManageFolders) return false;
+    final sourceFolderId = selectedFolderId;
+    if (sourceFolderId == targetFolder.id) return true;
+    final request = revision;
+    mutatingItem = true;
+    actionError = null;
+    notifyListeners();
+    try {
+      if (sourceFolderId != null) {
+        await resourceRepository.addArticleToCollection(
+          targetFolder.id,
+          resource.id,
+        );
+        if (disposed || request != revision) return false;
+        await resourceRepository.removeArticleFromCollection(
+          sourceFolderId,
+          resource.id,
+        );
+        if (disposed || request != revision) return false;
+        resources.remove(resource.id);
+      } else {
+        final membership = await resourceRepository.articleCollectionMembership(
+          resource.id,
+        );
+        if (disposed || request != revision) return false;
+        if (!membership.collectionIds.contains(targetFolder.id)) {
+          await resourceRepository.addArticleToCollection(
+            targetFolder.id,
+            resource.id,
+          );
+          if (disposed || request != revision) return false;
+        }
+        for (final id in membership.collectionIds) {
+          if (id == targetFolder.id) continue;
+          await resourceRepository.removeArticleFromCollection(id, resource.id);
+          if (disposed || request != revision) return false;
+        }
+      }
+      await loadFolders();
+      return true;
+    } catch (exception) {
+      if (!disposed && request == revision) {
+        actionError = formatUserError(exception, fallback: '移动到收藏夹失败，请稍后重试');
+      }
+      return false;
+    } finally {
+      if (!disposed && request == revision) {
+        mutatingItem = false;
+        notifyListeners();
+      }
+    }
   }
 
   Future<CollectionFolder?> createFolder({
@@ -316,8 +467,11 @@ class CollectionsViewModel extends SessionViewModel {
     products.reset();
     folders = const [];
     selectedFolderId = null;
+    selectedType = null;
+    keyword = null;
     foldersLoading = false;
     mutatingFolder = false;
+    mutatingItem = false;
     togglingVisibility = false;
     foldersError = null;
     actionError = null;

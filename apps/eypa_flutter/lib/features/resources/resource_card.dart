@@ -36,6 +36,7 @@ class ResourceCard extends StatelessWidget {
     this.showReasonSlot = false,
     this.allowReason = true,
     this.onFeedbackMenu,
+    this.feedbackMenuTooltip = '不感兴趣',
   });
 
   final Resource resource;
@@ -47,6 +48,7 @@ class ResourceCard extends StatelessWidget {
   final bool showReasonSlot;
   final bool allowReason;
   final VoidCallback? onFeedbackMenu;
+  final String feedbackMenuTooltip;
 
   @override
   Widget build(BuildContext context) {
@@ -1370,7 +1372,7 @@ class ResourceCard extends StatelessWidget {
   }
 
   Widget _buildFeedbackButton(ColorScheme scheme) => Tooltip(
-    message: '不感兴趣',
+    message: feedbackMenuTooltip,
     child: InkWell(
       key: ValueKey('resource-card-more-${resource.id}'),
       borderRadius: BorderRadius.circular(999),

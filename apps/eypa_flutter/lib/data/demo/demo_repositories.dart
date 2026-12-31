@@ -496,8 +496,25 @@ class DemoResourceRepository implements ResourceRepository {
     for (final kind in ResourceKind.values)
       ContentSection(kind.index, kind.label),
   ];
+  bool _matchesCollectionFilter(
+    Resource item, {
+    ResourceKind? type,
+    String? keyword,
+  }) {
+    if (type != null && item.kind != type) return false;
+    final normalized = keyword?.trim().toLowerCase() ?? '';
+    if (normalized.isEmpty) return true;
+    if (item.title.toLowerCase().contains(normalized)) return true;
+    return item.tags.any((tag) => tag.toLowerCase().contains(normalized));
+  }
+
   @override
-  Future<PageSlice<Resource>> favorites(int page, {int? collectionId}) async {
+  Future<PageSlice<Resource>> favorites(
+    int page, {
+    int? collectionId,
+    ResourceKind? type,
+    String? keyword,
+  }) async {
     if (page > 1) return PageSlice(const [], false);
     final ids = <int>{};
     if (collectionId != null) {
@@ -508,7 +525,13 @@ class DemoResourceRepository implements ResourceRepository {
       }
     }
     return PageSlice(
-      resources.where((v) => ids.contains(v.id)).map(_withFavoriteState),
+      resources
+          .where(
+            (v) =>
+                ids.contains(v.id) &&
+                _matchesCollectionFilter(v, type: type, keyword: keyword),
+          )
+          .map(_withFavoriteState),
       false,
     );
   }
@@ -518,6 +541,8 @@ class DemoResourceRepository implements ResourceRepository {
     int userId,
     int page, {
     int? collectionId,
+    ResourceKind? type,
+    String? keyword,
   }) async {
     if (page > 1) return PageSlice(const [], false);
     final visibleFolders = _folders.where((folder) => folder.isPublic);
@@ -533,7 +558,13 @@ class DemoResourceRepository implements ResourceRepository {
       }
     }
     return PageSlice(
-      resources.where((v) => ids.contains(v.id)).map(_withFavoriteState),
+      resources
+          .where(
+            (v) =>
+                ids.contains(v.id) &&
+                _matchesCollectionFilter(v, type: type, keyword: keyword),
+          )
+          .map(_withFavoriteState),
       false,
     );
   }

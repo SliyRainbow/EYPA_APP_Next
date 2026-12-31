@@ -3,6 +3,7 @@ import 'package:eypa/core/network/api_client.dart';
 import 'package:eypa/data/demo/demo_repositories.dart';
 import 'package:eypa/data/next/next_resource_repository.dart';
 import 'package:eypa/domain/models/collection_folder.dart';
+import 'package:eypa/domain/models/resource.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import '../support/next_fixture.dart';
@@ -199,6 +200,65 @@ void main() {
         expect(otherFiltered.items.single.id, 77);
       },
     );
+
+    test(
+      'passes optional type and trimmed keyword query parameters to user collection articles endpoint',
+      () async {
+        final capturedQueries = <Map<String, String>>[];
+        final fixture = NextFixture((request) {
+          if (request.url.path == '/api/v1/collections/users/1/articles' ||
+              request.url.path == '/api/v1/collections/users/88/articles') {
+            capturedQueries.add(Map.of(request.url.queryParameters));
+            return {
+              'content': [nextCard(42)],
+              'last': true,
+            };
+          }
+          throw StateError('Unexpected ${request.method} ${request.url}');
+        });
+        addTearDown(fixture.dispose);
+        await fixture.session.login('first', 'secret');
+        final repo = NextResourceRepository(fixture.client);
+
+        await repo.favorites(
+          1,
+          collectionId: 11,
+          type: ResourceKind.article,
+          keyword: '  星光  ',
+        );
+        expect(capturedQueries.last, {
+          'page': '1',
+          'size': '20',
+          'collectionId': '11',
+          'type': 'LITERATURE',
+          'keyword': '星光',
+        });
+
+        await repo.userFavorites(
+          88,
+          2,
+          type: ResourceKind.music,
+          keyword: '   ',
+        );
+        expect(capturedQueries.last, {
+          'page': '2',
+          'size': '20',
+          'type': 'MUSIC',
+        });
+        expect(capturedQueries.last.containsKey('keyword'), isFalse);
+
+        for (final entry in const [
+          (ResourceKind.video, 'VIDEO'),
+          (ResourceKind.music, 'MUSIC'),
+          (ResourceKind.gallery, 'GALLERY'),
+          (ResourceKind.game, 'GAME'),
+          (ResourceKind.article, 'LITERATURE'),
+        ]) {
+          await repo.favorites(1, type: entry.$1);
+          expect(capturedQueries.last['type'], entry.$2);
+        }
+      },
+    );
   });
 
   group('DemoResourceRepository custom collection folders', () {
@@ -269,6 +329,47 @@ void main() {
         final afterDelete = await repo.articleCollectionMembership(6);
         expect(afterDelete.collected, isFalse);
         expect(afterDelete.collectionIds, isEmpty);
+      },
+    );
+
+    test(
+      'filters favorites and userFavorites by ResourceKind and case-insensitive title or tag keyword',
+      () async {
+        final repo = DemoResourceRepository(seedDemoCollections: true);
+
+        final videos = await repo.favorites(1, type: ResourceKind.video);
+        expect(videos.items, isNotEmpty);
+        expect(videos.items.every((r) => r.kind == ResourceKind.video), isTrue);
+
+        final allItems = (await repo.favorites(1)).items;
+        final sample = allItems.first;
+        final byTitle = await repo.favorites(
+          1,
+          keyword: '  ${sample.title.substring(0, 2).toUpperCase()}  ',
+        );
+        expect(byTitle.items.any((r) => r.id == sample.id), isTrue);
+
+        final withTag = allItems.firstWhere(
+          (r) => r.tags.isNotEmpty,
+          orElse: () => sample,
+        );
+        if (withTag.tags.isNotEmpty) {
+          final byTag = await repo.favorites(
+            1,
+            keyword: withTag.tags.first.toUpperCase(),
+          );
+          expect(byTag.items.any((r) => r.id == withTag.id), isTrue);
+        }
+
+        final publicVideos = await repo.userFavorites(
+          1,
+          1,
+          type: ResourceKind.video,
+        );
+        expect(
+          publicVideos.items.every((r) => r.kind == ResourceKind.video),
+          isTrue,
+        );
       },
     );
   });

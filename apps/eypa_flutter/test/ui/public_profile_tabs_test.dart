@@ -52,6 +52,8 @@ class _StubResourceRepo extends DemoResourceRepository {
     int userId,
     int page, {
     int? collectionId,
+    ResourceKind? type,
+    String? keyword,
   }) async {
     userFavoritesCalls++;
     lastFavoriteFolderId = collectionId;
