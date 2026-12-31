@@ -1,21 +1,25 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../domain/models/user_center.dart';
+import '../../domain/repositories/profile_repository.dart';
 import '../../domain/repositories/user_center_repository.dart';
 
 class GrowthScreen extends StatefulWidget {
   const GrowthScreen({
     super.key,
     required this.repository,
+    required this.profiles,
     required this.session,
     required this.onLogin,
     this.demo = false,
   });
 
   final UserCenterRepository repository;
+  final ProfileRepository profiles;
   final Session session;
   final VoidCallback onLogin;
   final bool demo;
@@ -29,13 +33,15 @@ class _GrowthScreenState extends State<GrowthScreen> {
   bool _loading = false;
   bool _signingIn = false;
   String? _error;
+  late int _generation;
 
   @override
   void initState() {
     super.initState();
+    _generation = widget.session.generation;
     widget.session.addListener(_onSessionChanged);
     if (widget.session.isLoggedIn) {
-      _load();
+      unawaited(_load());
     }
   }
 
@@ -47,47 +53,73 @@ class _GrowthScreenState extends State<GrowthScreen> {
 
   void _onSessionChanged() {
     if (!mounted) return;
+    if (_generation != widget.session.generation) {
+      _generation = widget.session.generation;
+      setState(() {
+        _summary = null;
+        _error = null;
+        _loading = false;
+        _signingIn = false;
+      });
+      if (widget.session.isLoggedIn) {
+        unawaited(_load());
+      }
+      return;
+    }
     if (!widget.session.isLoggedIn) {
       setState(() {
         _summary = null;
         _error = null;
         _loading = false;
+        _signingIn = false;
       });
     } else if (_summary == null && !_loading) {
-      _load();
+      unawaited(_load());
     }
   }
 
   Future<void> _load() async {
     if (!widget.session.isLoggedIn || _loading) return;
+    final owner = widget.session.generation;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
       final result = await widget.repository.growthSummary();
-      if (mounted) {
-        setState(() => _summary = result);
-      }
+      if (!mounted || owner != widget.session.generation) return;
+      setState(() => _summary = result);
     } catch (exception) {
-      if (mounted) {
-        setState(
-          () => _error = formatUserError(exception, fallback: '加载成长信息失败，请稍后重试'),
-        );
-      }
+      if (!mounted || owner != widget.session.generation) return;
+      setState(
+        () => _error = formatUserError(exception, fallback: '加载成长信息失败，请稍后重试'),
+      );
     } finally {
-      if (mounted) {
+      if (mounted && owner == widget.session.generation) {
         setState(() => _loading = false);
       }
     }
   }
 
+  Future<void> _refreshProfile(int owner) async {
+    if (widget.demo || !widget.session.isLoggedIn) return;
+    try {
+      final refreshed = await widget.profiles.getMyProfile();
+      if (mounted && owner == widget.session.generation) {
+        widget.session.syncProfile(refreshed);
+      }
+    } catch (_) {
+      /* Profile balance refresh is best-effort. */
+    }
+  }
+
   Future<void> _signIn() async {
     if (_signingIn || !widget.session.isLoggedIn) return;
+    final owner = widget.session.generation;
     setState(() => _signingIn = true);
     try {
       final reward = await widget.repository.signIn();
-      if (!mounted) return;
+      if (!mounted || owner != widget.session.generation) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -96,8 +128,10 @@ class _GrowthScreenState extends State<GrowthScreen> {
         ),
       );
       await _load();
+      if (!mounted || owner != widget.session.generation) return;
+      await _refreshProfile(owner);
     } catch (exception) {
-      if (mounted) {
+      if (mounted && owner == widget.session.generation) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(formatUserError(exception, fallback: '签到失败，请稍后重试')),
@@ -105,7 +139,7 @@ class _GrowthScreenState extends State<GrowthScreen> {
         );
       }
     } finally {
-      if (mounted) {
+      if (mounted && owner == widget.session.generation) {
         setState(() => _signingIn = false);
       }
     }

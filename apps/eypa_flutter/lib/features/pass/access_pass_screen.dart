@@ -74,6 +74,18 @@ class _AccessPassScreenState extends State<AccessPassScreen> {
     }
   }
 
+  Future<void> _refreshProfile(int owner) async {
+    if (!widget.session.isLoggedIn || widget.demo) return;
+    try {
+      final refreshed = await widget.profiles.getMyProfile();
+      if (mounted && owner == widget.session.generation) {
+        widget.session.syncProfile(refreshed);
+      }
+    } catch (_) {
+      /* Profile balance refresh is best-effort. */
+    }
+  }
+
   Future<void> _load() async {
     final owner = widget.session.generation;
     setState(() {
@@ -94,6 +106,8 @@ class _AccessPassScreenState extends State<AccessPassScreen> {
         _loading = false;
       });
     }
+    if (!mounted || owner != widget.session.generation) return;
+    await _refreshProfile(owner);
   }
 
   Future<void> _openPurchaseDialog(AccessPassPlan plan) async {
@@ -120,17 +134,13 @@ class _AccessPassScreenState extends State<AccessPassScreen> {
         onOpenGrowth: widget.onOpenGrowth,
       ),
     );
-    if (!mounted || purchased != true) return;
+    if (!mounted || purchased != true || owner != widget.session.generation) {
+      return;
+    }
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text('已成功办理「${plan.name}」')));
     unawaited(_load());
-    try {
-      final refreshed = await widget.profiles.getMyProfile();
-      if (mounted && owner == widget.session.generation) {
-        widget.session.syncProfile(refreshed);
-      }
-    } catch (_) {}
   }
 
   @override
@@ -185,6 +195,7 @@ class _AccessPassScreenState extends State<AccessPassScreen> {
                 child: RefreshIndicator(
                   onRefresh: _load,
                   child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.all(20),
                     children: [
                       _buildPointsBalanceHeader(theme, scheme),
