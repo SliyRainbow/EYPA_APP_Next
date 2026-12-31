@@ -22,6 +22,7 @@ import '../comments/comments_view_model.dart';
 import '../literature/literature_chapter_tile.dart';
 import '../playback/background_music.dart';
 import '../playback/danmaku_control_pill.dart';
+import '../playback/danmaku_list_sheet.dart';
 import '../playback/danmaku_overlay.dart';
 import '../playback/danmaku_settings_sheet.dart';
 import '../playback/episode_picker.dart';
@@ -613,6 +614,27 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
     );
   }
 
+  Future<void> _openDanmakuList() async {
+    await showDanmakuListSheet(
+      context,
+      listenable: Listenable.merge([
+        widget.model,
+        widget.model.danmakuItemsListenable,
+        _settings,
+      ]),
+      itemsBuilder: () => widget.model.danmakuItems,
+      settingsBuilder: () => _settings.danmakuSettings,
+      onSeek: (target) {
+        final clamped = clampDanmakuSeekPosition(
+          target,
+          widget.player.duration,
+        );
+        unawaited(widget.player.seek(clamped));
+        widget.model.updateDanmakuPosition(clamped);
+      },
+    );
+  }
+
   String _resumeKeyFor(Resource resource, int episodeIndex) {
     if (episodeIndex >= 0 && episodeIndex < resource.episodes.length) {
       final ep = resource.episodes[episodeIndex];
@@ -1061,6 +1083,7 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
                         danmakuSettings: _settings.danmakuSettings,
                         onToggleDanmaku: model.toggleDanmakuEnabled,
                         onComposeDanmaku: _openDanmakuComposer,
+                        onOpenDanmakuList: _openDanmakuList,
                         onOpenDanmakuSettings: _openDanmakuSettings,
                         subtitleTracks: model.activeSubtitleTracks,
                         activeSubtitleTrackId: model.activeSubtitleTrackId,
@@ -1157,12 +1180,14 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
                             key: const ValueKey('video-danmaku-pill'),
                             composeKey: const ValueKey('video-danmaku-compose'),
                             toggleKey: const ValueKey('video-danmaku-toggle'),
+                            listKey: const ValueKey('video-danmaku-list'),
                             settingsKey: const ValueKey(
                               'video-danmaku-settings',
                             ),
                             enabled: danmakuEnabled,
                             onToggle: model.toggleDanmakuEnabled,
                             onCompose: _openDanmakuComposer,
+                            onOpenList: _openDanmakuList,
                             onSettings: _openDanmakuSettings,
                             placeholder: '点我发弹幕',
                             toggleLeading: false,

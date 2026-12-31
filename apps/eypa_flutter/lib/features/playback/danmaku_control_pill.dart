@@ -12,6 +12,7 @@ class DanmakuControlPill extends StatefulWidget {
     required this.enabled,
     this.onToggle,
     this.onCompose,
+    this.onOpenList,
     this.onSettings,
     this.placeholder = '点我发弹幕',
     this.toggleLeading = false,
@@ -20,12 +21,14 @@ class DanmakuControlPill extends StatefulWidget {
     this.composeMaxWidth = 160,
     this.composeKey,
     this.toggleKey,
+    this.listKey,
     this.settingsKey,
   });
 
   final bool enabled;
   final VoidCallback? onToggle;
   final VoidCallback? onCompose;
+  final VoidCallback? onOpenList;
   final VoidCallback? onSettings;
   final String placeholder;
 
@@ -39,6 +42,7 @@ class DanmakuControlPill extends StatefulWidget {
   final double composeMaxWidth;
   final Key? composeKey;
   final Key? toggleKey;
+  final Key? listKey;
   final Key? settingsKey;
 
   @override
@@ -110,18 +114,29 @@ class _DanmakuControlPillState extends State<DanmakuControlPill>
       builder: (context, constraints) {
         final hasToggle = widget.onToggle != null;
         final hasSettings = widget.onSettings != null;
+        final hasList = widget.onOpenList != null;
         final toggleWidth = hasToggle
             ? (constraints.maxWidth.isFinite
                   ? math.min(baseToggleWidth, constraints.maxWidth)
                   : baseToggleWidth)
             : 0.0;
         const baseSettingsWidth = 32.0;
-        final settingsReserved = hasSettings ? (baseSettingsWidth + 1.0) : 0.0;
-        final boundedMax = constraints.maxWidth.isFinite
-            ? (constraints.maxWidth - toggleWidth - settingsReserved - 2).clamp(
-                0.0,
-                widget.composeMaxWidth,
-              )
+        const baseListWidth = 32.0;
+        final remainingAfterToggle = constraints.maxWidth.isFinite
+            ? math.max(0.0, constraints.maxWidth - toggleWidth - 2.0)
+            : double.infinity;
+        final canFitSettings =
+            hasSettings && remainingAfterToggle >= (baseSettingsWidth + 1.0);
+        final remainingAfterSettings = canFitSettings
+            ? remainingAfterToggle - (baseSettingsWidth + 1.0)
+            : remainingAfterToggle;
+        final canFitList =
+            hasList && remainingAfterSettings >= (baseListWidth + 1.0);
+        final remainingAfterList = canFitList
+            ? remainingAfterSettings - (baseListWidth + 1.0)
+            : remainingAfterSettings;
+        final boundedMax = remainingAfterList.isFinite
+            ? remainingAfterList.clamp(0.0, widget.composeMaxWidth)
             : widget.composeMaxWidth;
         final maxBoxWidth = math.max(0.0, boundedMax - 1);
         final minBoxWidth = math.min(widget.composeMinWidth, maxBoxWidth);
@@ -162,7 +177,7 @@ class _DanmakuControlPillState extends State<DanmakuControlPill>
               )
             : const SizedBox.shrink();
 
-        final settingsButton = hasSettings
+        final settingsButton = canFitSettings
             ? Tooltip(
                 message: '弹幕设置',
                 child: InkWell(
@@ -174,6 +189,27 @@ class _DanmakuControlPillState extends State<DanmakuControlPill>
                     child: Center(
                       child: Icon(
                         Icons.tune_rounded,
+                        size: isOverlay ? 16.5 : 16,
+                        color: textColor,
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            : null;
+
+        final listButton = canFitList
+            ? Tooltip(
+                message: '弹幕列表',
+                child: InkWell(
+                  key: widget.listKey,
+                  onTap: widget.onOpenList,
+                  child: SizedBox(
+                    width: baseListWidth,
+                    height: height,
+                    child: Center(
+                      child: Icon(
+                        Icons.format_list_bulleted_rounded,
                         size: isOverlay ? 16.5 : 16,
                         color: textColor,
                       ),
@@ -205,7 +241,9 @@ class _DanmakuControlPillState extends State<DanmakuControlPill>
                       maxBoxWidth >= 44 &&
                       factor > 0.001;
                   final showSettings = settingsButton != null && factor > 0.001;
-                  final showCollapsible = showCompose || showSettings;
+                  final showList = listButton != null && factor > 0.001;
+                  final showCollapsible =
+                      showCompose || showSettings || showList;
 
                   final composeBox = showCompose
                       ? ConstrainedBox(
@@ -247,6 +285,27 @@ class _DanmakuControlPillState extends State<DanmakuControlPill>
                     color: dividerColor,
                   );
 
+                  final orderedItems = widget.toggleLeading
+                      ? <Widget>[
+                          if (showSettings) settingsButton,
+                          if (showList) listButton,
+                          ?composeBox,
+                        ]
+                      : <Widget>[
+                          ?composeBox,
+                          if (showList) listButton,
+                          if (showSettings) settingsButton,
+                        ];
+
+                  final collapsibleChildren = <Widget>[
+                    if (widget.toggleLeading && hasToggle) divider,
+                    for (var i = 0; i < orderedItems.length; i++) ...[
+                      if (i > 0) divider,
+                      orderedItems[i],
+                    ],
+                    if (!widget.toggleLeading && hasToggle) divider,
+                  ];
+
                   final collapsibleSegment = showCollapsible
                       ? IgnorePointer(
                           ignoring: !widget.enabled,
@@ -260,21 +319,7 @@ class _DanmakuControlPillState extends State<DanmakuControlPill>
                                 opacity: _opacity.value,
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
-                                  children: widget.toggleLeading
-                                      ? [
-                                          if (hasToggle) divider,
-                                          if (showSettings) settingsButton,
-                                          if (showSettings && showCompose)
-                                            divider,
-                                          ?composeBox,
-                                        ]
-                                      : [
-                                          ?composeBox,
-                                          if (showCompose && showSettings)
-                                            divider,
-                                          if (showSettings) settingsButton,
-                                          if (hasToggle) divider,
-                                        ],
+                                  children: collapsibleChildren,
                                 ),
                               ),
                             ),
