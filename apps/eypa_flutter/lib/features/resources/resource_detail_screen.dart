@@ -651,7 +651,6 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
     await showDanmakuListSheet(
       context,
       listenable: Listenable.merge([
-        widget.model,
         widget.model.danmakuItemsListenable,
         _settings,
       ]),

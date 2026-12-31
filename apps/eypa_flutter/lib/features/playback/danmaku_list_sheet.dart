@@ -54,7 +54,7 @@ Future<void> showDanmakuListSheet(
   );
 }
 
-class _DanmakuListSheet extends StatelessWidget {
+class _DanmakuListSheet extends StatefulWidget {
   const _DanmakuListSheet({
     required this.listenable,
     required this.itemsBuilder,
@@ -68,19 +68,42 @@ class _DanmakuListSheet extends StatelessWidget {
   final ValueChanged<Duration> onSeek;
 
   @override
+  State<_DanmakuListSheet> createState() => _DanmakuListSheetState();
+}
+
+class _DanmakuListSheetState extends State<_DanmakuListSheet> {
+  List<VideoDanmakuItem>? _lastRawItems;
+  DanmakuSettings? _lastSettings;
+  List<VideoDanmakuItem> _visibleItems = const [];
+
+  List<VideoDanmakuItem> _visibleItemsFor(
+    List<VideoDanmakuItem> rawItems,
+    DanmakuSettings settings,
+  ) {
+    if (identical(rawItems, _lastRawItems) && settings == _lastSettings) {
+      return _visibleItems;
+    }
+    final filter = settings.compileFilter();
+    _lastRawItems = rawItems;
+    _lastSettings = settings;
+    _visibleItems = rawItems
+        .where(filter.shouldDisplay)
+        .toList(growable: false);
+    return _visibleItems;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final maxHeight = MediaQuery.sizeOf(context).height * 0.72;
 
     return ListenableBuilder(
-      listenable: listenable,
+      listenable: widget.listenable,
       builder: (context, _) {
-        final rawItems = itemsBuilder();
-        final filter = settingsBuilder().compileFilter();
-        final visibleItems = rawItems
-            .where(filter.shouldDisplay)
-            .toList(growable: false);
+        final rawItems = widget.itemsBuilder();
+        final settings = widget.settingsBuilder();
+        final visibleItems = _visibleItemsFor(rawItems, settings);
         final hiddenCount = rawItems.length - visibleItems.length;
 
         return ConstrainedBox(
@@ -167,7 +190,7 @@ class _DanmakuListSheet extends StatelessWidget {
                       return InkWell(
                         key: ValueKey('danmaku-list-item-$index'),
                         onTap: () {
-                          onSeek(_danmakuSeekDuration(item.timeSeconds));
+                          widget.onSeek(_danmakuSeekDuration(item.timeSeconds));
                           Navigator.of(context).pop();
                         },
                         child: Padding(

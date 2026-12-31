@@ -60,6 +60,10 @@ class DanmakuSettings {
     r'\([^)]*[+*][^)]*\)[+*{]|([+*])\1',
   );
 
+  static final Expando<DanmakuFilter> _filterCache = Expando<DanmakuFilter>(
+    'DanmakuSettings.filter',
+  );
+
   final double opacity;
   final double speed;
   final double fontSize;
@@ -73,10 +77,7 @@ class DanmakuSettings {
   /// Effective scroll duration in seconds derived from [speed].
   double get scrollDurationSec => baseScrollDurationSec / speed;
 
-  /// Validates a user-entered regex pattern, returning a localized error message
-  /// if invalid, overlong, or potentially catastrophic, or `null` if valid.
-  static String? validateRegex(String rawPattern) {
-    final pattern = rawPattern.trim();
+  static String? _validateRegexStructure(String pattern) {
     if (pattern.isEmpty) return '请输入正则表达式';
     if (pattern.length > maxRegexLength) {
       return '正则表达式长度不能超过 $maxRegexLength 个字符';
@@ -84,6 +85,15 @@ class DanmakuSettings {
     if (_nestedQuantifierPattern.hasMatch(pattern)) {
       return '正则表达式包含嵌套重复量词，可能影响性能';
     }
+    return null;
+  }
+
+  /// Validates a user-entered regex pattern, returning a localized error message
+  /// if invalid, overlong, or potentially catastrophic, or `null` if valid.
+  static String? validateRegex(String rawPattern) {
+    final pattern = rawPattern.trim();
+    final structuralError = _validateRegexStructure(pattern);
+    if (structuralError != null) return structuralError;
     try {
       RegExp(pattern, caseSensitive: false);
     } on FormatException {
@@ -121,7 +131,7 @@ class DanmakuSettings {
     return result;
   }
 
-  DanmakuFilter compileFilter() => DanmakuFilter._(this);
+  DanmakuFilter compileFilter() => _filterCache[this] ??= DanmakuFilter._(this);
 
   bool shouldDisplay(VideoDanmakuItem item) =>
       compileFilter().shouldDisplay(item);
@@ -205,8 +215,9 @@ class DanmakuFilter {
 
   static List<RegExp> _compileRegexes(List<String> patterns) {
     final compiled = <RegExp>[];
-    for (final pattern in patterns) {
-      if (DanmakuSettings.validateRegex(pattern) != null) continue;
+    for (final rawPattern in patterns) {
+      final pattern = rawPattern.trim();
+      if (DanmakuSettings._validateRegexStructure(pattern) != null) continue;
       try {
         compiled.add(RegExp(pattern, caseSensitive: false));
       } on FormatException {

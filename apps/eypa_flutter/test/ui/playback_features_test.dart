@@ -1,5 +1,7 @@
 // ignore_for_file: prefer_initializing_formals
 
+import 'dart:collection';
+
 import 'package:eypa/app/app_settings.dart';
 import 'package:eypa/domain/models/danmaku_settings.dart';
 import 'package:eypa/domain/models/playback_resume.dart';
@@ -108,6 +110,36 @@ class _PlaybackTestAdapter extends PlaybackAdapter {
       const SizedBox.expand(key: ValueKey('playback-test-surface'));
 }
 
+class _CountingList<T> extends ListBase<T> {
+  _CountingList(this._inner);
+
+  final List<T> _inner;
+  int whereCalls = 0;
+
+  @override
+  int get length => _inner.length;
+
+  @override
+  set length(int value) => throw UnsupportedError('unmodifiable');
+
+  @override
+  T operator [](int index) => _inner[index];
+
+  @override
+  void operator []=(int index, T value) =>
+      throw UnsupportedError('unmodifiable');
+
+  @override
+  Iterable<T> where(bool Function(T element) test) {
+    whereCalls++;
+    return super.where(test);
+  }
+}
+
+class _UnrelatedNotifier extends ChangeNotifier {
+  void ping() => notifyListeners();
+}
+
 void main() {
   group('DanmakuSettings shield filtering & safe regex validation', () {
     test('filters scroll, top, and bottom modes independently', () {
@@ -179,6 +211,54 @@ void main() {
         expect(sanitized.blockedRegexes, [r'^ok\d+$']);
       },
     );
+
+    test(
+      'compileFilter memoizes compiled filter per DanmakuSettings instance',
+      () {
+        const defaults = DanmakuSettings.defaults();
+        expect(
+          identical(defaults.compileFilter(), defaults.compileFilter()),
+          isTrue,
+        );
+
+        final custom = DanmakuSettings(
+          blockedKeywords: const ['剧透'],
+          blockedRegexes: const [r'^刷屏\d+$'],
+        );
+        final first = custom.compileFilter();
+        final second = custom.compileFilter();
+        expect(identical(first, second), isTrue);
+
+        final updated = custom.copyWith(allowTop: false);
+        final updatedFilter = updated.compileFilter();
+        expect(identical(first, updatedFilter), isFalse);
+        expect(
+          first.shouldDisplay(
+            const VideoDanmakuItem(text: '顶部弹幕', timeSeconds: 1, mode: 1),
+          ),
+          isTrue,
+        );
+        expect(
+          updatedFilter.shouldDisplay(
+            const VideoDanmakuItem(text: '顶部弹幕', timeSeconds: 1, mode: 1),
+          ),
+          isFalse,
+        );
+      },
+    );
+
+    test('validateRegex preserves exact localized error messages', () {
+      expect(DanmakuSettings.validateRegex('   '), '请输入正则表达式');
+      expect(
+        DanmakuSettings.validateRegex(
+          'a' * (DanmakuSettings.maxRegexLength + 1),
+        ),
+        '正则表达式长度不能超过 ${DanmakuSettings.maxRegexLength} 个字符',
+      );
+      expect(DanmakuSettings.validateRegex(r'(a+)+$'), '正则表达式包含嵌套重复量词，可能影响性能');
+      expect(DanmakuSettings.validateRegex('[unclosed('), '正则表达式语法无效');
+      expect(DanmakuSettings.validateRegex(r'  ^正常\d+$  '), isNull);
+    });
   });
 
   group('PlaybackResumeHistory LRU cap & 5s edge clamping', () {
@@ -894,6 +974,81 @@ void main() {
         expect(find.text('共 0 条'), findsOneWidget);
         expect(find.text('已屏蔽 1 条'), findsOneWidget);
         expect(find.text('当前弹幕已被屏蔽规则过滤'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'skips re-filtering when unrelated listenable or AppSettings updates notify',
+      (tester) async {
+        final initialItems = _CountingList<VideoDanmakuItem>(const [
+          VideoDanmakuItem(messageId: '1', text: '正常弹幕', timeSeconds: 5),
+          VideoDanmakuItem(messageId: '2', text: '前方剧透预警', timeSeconds: 10),
+        ]);
+        final itemsNotifier = ValueNotifier<List<VideoDanmakuItem>>(
+          initialItems,
+        );
+        final appSettings = AppSettings(store: MemoryPreferencesStore());
+        final unrelated = _UnrelatedNotifier();
+        addTearDown(itemsNotifier.dispose);
+        addTearDown(appSettings.dispose);
+        addTearDown(unrelated.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => ElevatedButton(
+                  onPressed: () => showDanmakuListSheet(
+                    context,
+                    listenable: Listenable.merge([
+                      itemsNotifier,
+                      appSettings,
+                      unrelated,
+                    ]),
+                    itemsBuilder: () => itemsNotifier.value,
+                    settingsBuilder: () => appSettings.danmakuSettings,
+                    onSeek: (_) {},
+                  ),
+                  child: const Text('打开缓存列表'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('打开缓存列表'));
+        await tester.pumpAndSettle();
+
+        expect(initialItems.whereCalls, 1);
+        expect(find.text('共 2 条'), findsOneWidget);
+
+        // Unrelated AppSettings and merged listenable notifications must not rescan.
+        appSettings.setAutoPlayNextEpisode(true);
+        unrelated.ping();
+        await tester.pump();
+        expect(initialItems.whereCalls, 1);
+        expect(find.text('共 2 条'), findsOneWidget);
+
+        // Changing danmakuSettings triggers a rescan and updates counts.
+        appSettings.setDanmakuSettings(
+          DanmakuSettings(blockedKeywords: const ['剧透']),
+        );
+        await tester.pump();
+        expect(initialItems.whereCalls, 2);
+        expect(find.text('共 1 条'), findsOneWidget);
+        expect(find.text('已屏蔽 1 条'), findsOneWidget);
+
+        // Replacing itemsNotifier value with a new list scans the new list once.
+        final updatedItems = _CountingList<VideoDanmakuItem>(const [
+          VideoDanmakuItem(messageId: '1', text: '正常弹幕', timeSeconds: 5),
+          VideoDanmakuItem(messageId: '2', text: '前方剧透预警', timeSeconds: 10),
+          VideoDanmakuItem(messageId: '3', text: '新增弹幕', timeSeconds: 15),
+        ]);
+        itemsNotifier.value = updatedItems;
+        await tester.pump();
+        expect(updatedItems.whereCalls, 1);
+        expect(find.text('共 2 条'), findsOneWidget);
+        expect(find.text('已屏蔽 1 条'), findsOneWidget);
       },
     );
 
