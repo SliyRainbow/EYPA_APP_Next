@@ -454,6 +454,115 @@ void main() {
       expect(model.trendingTerms.map((t) => t.term), ['登录后热词']);
     },
   );
+
+  test(
+    'setCategorySort reloads page 1 with the selected sort and preserves or resets appropriately',
+    () async {
+      final repository = _CategorySortTestRepository();
+      final model = DiscoverViewModel(repository);
+      addTearDown(model.dispose);
+
+      // Home feed ignores setCategorySort.
+      await model.setCategorySort(CategoryFeedSort.trending);
+      expect(model.categorySort, CategoryFeedSort.latest);
+      expect(repository.categoryCalls, isEmpty);
+
+      // Load category page 1 & page 2 with default 'latest'.
+      await model.refresh(category: ResourceKind.video.index);
+      await model.loadNext();
+      expect(model.categorySort, CategoryFeedSort.latest);
+      expect(repository.categoryCalls, [
+        (
+          page: 1,
+          category: ResourceKind.video.index,
+          taxonomyKey: null,
+          sort: 'latest',
+        ),
+        (
+          page: 2,
+          category: ResourceKind.video.index,
+          taxonomyKey: null,
+          sort: 'latest',
+        ),
+      ]);
+
+      // Switch to 'trending' -> reloads page 1 and discards old items.
+      await model.setCategorySort(CategoryFeedSort.trending);
+      expect(model.categorySort, CategoryFeedSort.trending);
+      expect(repository.categoryCalls.last, (
+        page: 1,
+        category: ResourceKind.video.index,
+        taxonomyKey: null,
+        sort: 'trending',
+      ));
+
+      // Re-selecting the same sort is a no-op.
+      final countBefore = repository.categoryCalls.length;
+      await model.setCategorySort(CategoryFeedSort.trending);
+      expect(repository.categoryCalls.length, countBefore);
+
+      // Selecting a taxonomy preserves the active category sort.
+      await model.selectTaxonomy('pmv');
+      expect(model.categorySort, CategoryFeedSort.trending);
+      expect(repository.categoryCalls.last, (
+        page: 1,
+        category: ResourceKind.video.index,
+        taxonomyKey: 'pmv',
+        sort: 'trending',
+      ));
+
+      // Reloading the same category preserves the active sort and taxonomy.
+      await model.reload();
+      expect(model.categorySort, CategoryFeedSort.trending);
+      expect(repository.categoryCalls.last, (
+        page: 1,
+        category: ResourceKind.video.index,
+        taxonomyKey: 'pmv',
+        sort: 'trending',
+      ));
+
+      // Switch to 'recommended'.
+      await model.setCategorySort(CategoryFeedSort.recommended);
+      expect(model.categorySort, CategoryFeedSort.recommended);
+      expect(repository.categoryCalls.last, (
+        page: 1,
+        category: ResourceKind.video.index,
+        taxonomyKey: 'pmv',
+        sort: 'recommended',
+      ));
+
+      // Switching to another category resets sort to 'latest'.
+      await model.refresh(category: ResourceKind.music.index);
+      expect(model.categorySort, CategoryFeedSort.latest);
+      expect(repository.categoryCalls.last, (
+        page: 1,
+        category: ResourceKind.music.index,
+        taxonomyKey: null,
+        sort: 'latest',
+      ));
+    },
+  );
+}
+
+class _CategorySortTestRepository extends DemoResourceRepository {
+  final categoryCalls =
+      <({int page, int category, String? taxonomyKey, String sort})>[];
+
+  @override
+  Future<PageSlice<Resource>> categoryFeed(
+    int page, {
+    required int category,
+    String? taxonomyKey,
+    String sort = 'latest',
+  }) async {
+    categoryCalls.add((
+      page: page,
+      category: category,
+      taxonomyKey: taxonomyKey,
+      sort: sort,
+    ));
+    return PageSlice(resources(page * 10, 2), page < 2);
+  }
 }
 
 class _TrendingTestRepository extends DemoResourceRepository {

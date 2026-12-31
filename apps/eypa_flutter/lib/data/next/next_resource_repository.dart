@@ -271,17 +271,24 @@ class NextResourceRepository
     return categoryFeed(page, category: category);
   }
 
+  static const _categoryFeedSorts = {'latest', 'trending', 'recommended'};
+
   @override
   Future<PageSlice<Resource>> categoryFeed(
     int page, {
     required int category,
     String? taxonomyKey,
+    String sort = 'latest',
   }) {
     final type = nextContentTypes[category];
     final normalizedKey = taxonomyKey?.trim().toLowerCase();
     final hasKey = normalizedKey != null && normalizedKey.isNotEmpty;
+    final candidateSort = sort.trim().toLowerCase();
+    final normalizedSort = _categoryFeedSorts.contains(candidateSort)
+        ? candidateSort
+        : 'latest';
     return _cursor.page(
-      '${client.session.generation}:feed:$type:${hasKey ? normalizedKey : ''}',
+      '${client.session.generation}:feed:$type:$normalizedSort:${hasKey ? normalizedKey : ''}',
       page,
       (cursor) async => jsonObject(
         await client.request(
@@ -289,7 +296,7 @@ class NextResourceRepository
           '/api/v1/content/feed',
           query: {
             'type': type,
-            'sort': 'latest',
+            'sort': normalizedSort,
             'size': '20',
             if (hasKey) 'category': normalizedKey,
             'cursor': ?cursor,

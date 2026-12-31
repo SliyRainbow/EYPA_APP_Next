@@ -904,31 +904,96 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   Widget? _buildTaxonomyBar(BuildContext context) {
     if (_searching || widget.model.category == null) return null;
     final terms = widget.model.activeTaxonomyTerms;
-    if (terms.isEmpty) return null;
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: ChoiceChip(
-              visualDensity: VisualDensity.compact,
-              label: const Text('全部'),
-              selected: widget.model.taxonomyKey == null,
-              onSelected: (_) => widget.model.selectTaxonomy(null),
+    final sortSelector = _buildCategorySortSelector(context);
+    if (terms.isEmpty) {
+      return Align(alignment: Alignment.centerLeft, child: sortSelector);
+    }
+    return Row(
+      children: [
+        Expanded(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    visualDensity: VisualDensity.compact,
+                    label: const Text('全部'),
+                    selected: widget.model.taxonomyKey == null,
+                    onSelected: (_) => widget.model.selectTaxonomy(null),
+                  ),
+                ),
+                for (final term in terms)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      label: Text(term.nameZh),
+                      selected: widget.model.taxonomyKey == term.key,
+                      onSelected: (_) => widget.model.selectTaxonomy(term.key),
+                    ),
+                  ),
+              ],
             ),
           ),
-          for (final term in terms)
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: ChoiceChip(
-                visualDensity: VisualDensity.compact,
-                label: Text(term.nameZh),
-                selected: widget.model.taxonomyKey == term.key,
-                onSelected: (_) => widget.model.selectTaxonomy(term.key),
+        ),
+        const SizedBox(width: 8),
+        sortSelector,
+      ],
+    );
+  }
+
+  Widget _buildCategorySortSelector(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final activeSort = widget.model.categorySort;
+    return DecoratedBox(
+      key: const ValueKey('discover-category-sort-bar'),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(3),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final option in CategoryFeedSort.values)
+              Semantics(
+                button: true,
+                selected: activeSort == option,
+                child: Material(
+                  color: activeSort == option
+                      ? scheme.secondaryContainer
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(999),
+                  child: InkWell(
+                    key: ValueKey('discover-category-sort-${option.apiValue}'),
+                    borderRadius: BorderRadius.circular(999),
+                    onTap: () => widget.model.setCategorySort(option),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      child: Text(
+                        option.label,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: activeSort == option
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          color: activeSort == option
+                              ? scheme.onSecondaryContainer
+                              : scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1307,6 +1372,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                   queryKey: (
                     widget.model.category,
                     widget.model.taxonomyKey,
+                    widget.model.categorySort,
                     widget.model.query,
                     widget.model.homeMode,
                     widget.model.searchFilter,
