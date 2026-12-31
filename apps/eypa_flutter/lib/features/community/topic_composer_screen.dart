@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/media/image_attachment_controller.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/error_formatter.dart';
+import '../../design_system/components/discard_changes_dialog.dart';
 import '../../design_system/components/image_attachment_tile.dart';
 import '../../domain/models/comment.dart';
 import '../../domain/models/community_post.dart';
@@ -127,24 +128,12 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
     if (_confirmingDiscard || !mounted) return;
     _confirmingDiscard = true;
     try {
-      final discard = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('放弃当前编辑？'),
-          content: const Text('当前帖子内容尚未保存，离开后将丢失已填写的草稿。'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('继续编辑'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('放弃'),
-            ),
-          ],
-        ),
+      final discard = await showDiscardChangesDialog(
+        context,
+        title: '放弃当前编辑？',
+        content: '当前帖子内容尚未保存，离开后将丢失已填写的草稿。',
       );
-      if (discard == true && mounted) {
+      if (discard && mounted) {
         setState(() => _allowPop = true);
         Navigator.of(context).pop();
       }
