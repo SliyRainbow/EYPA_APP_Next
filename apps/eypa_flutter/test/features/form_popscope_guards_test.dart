@@ -5,6 +5,7 @@ import 'package:eypa/design_system/app_theme.dart';
 import 'package:eypa/domain/models/collection_folder.dart';
 import 'package:eypa/domain/models/commerce.dart';
 import 'package:eypa/domain/models/recommendation_preferences.dart';
+import 'package:eypa/domain/models/resource.dart';
 import 'package:eypa/domain/models/user_center.dart';
 import 'package:eypa/domain/models/user_profile.dart';
 import 'package:eypa/features/collections/collection_folder_dialog.dart';
@@ -12,6 +13,7 @@ import 'package:eypa/features/discover/interest_onboarding_sheet.dart';
 import 'package:eypa/features/mall/address_editor_sheet.dart';
 import 'package:eypa/features/mall/orders_screen.dart';
 import 'package:eypa/features/pass/access_pass_screen.dart';
+import 'package:eypa/features/playback/danmaku_overlay.dart';
 import 'package:eypa/features/profile/edit_profile_sheet.dart';
 import 'package:eypa/features/profile/profile_view_model.dart';
 import 'package:eypa/features/resources/collection_picker_sheet.dart';
@@ -670,5 +672,148 @@ void main() {
       await tester.pumpAndSettle();
       expect(sheetFinder, findsNothing);
     });
+  });
+
+  group('DanmakuComposerSheet PopScope guard', () {
+    testWidgets(
+      'allows pop when idle, blocks pop while sending, recovers from errors/exceptions, and pops cleanly on success',
+      (tester) async {
+        Future<bool> Function(VideoDanmakuItem)? onSendHandler;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () {
+                    showDanmakuComposerSheet(
+                      context,
+                      currentSeconds: 12.5,
+                      onSend: (item) => onSendHandler!(item),
+                    );
+                  },
+                  child: const Text('打开弹幕输入'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final inputFinder = find.byKey(const ValueKey('danmaku-input'));
+        final sendButtonFinder = find.widgetWithText(FilledButton, '发送');
+
+        // 1. Idle sheet allows pop.
+        await tester.tap(find.text('打开弹幕输入'));
+        await tester.pumpAndSettle();
+        expect(inputFinder, findsOneWidget);
+        final idleScope = tester.widget<PopScope<Object?>>(
+          find.byWidgetPredicate((widget) => widget is PopScope<Object?>),
+        );
+        expect(idleScope.canPop, isTrue);
+
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(inputFinder, findsNothing);
+
+        // 2. While onSend is in flight, PopScope blocks pop; returning false
+        // recovers cleanly, preserves draft text, shows error, and allows pop.
+        final falseCompleter = Completer<bool>();
+        onSendHandler = (_) => falseCompleter.future;
+
+        await tester.tap(find.text('打开弹幕输入'));
+        await tester.pumpAndSettle();
+        await tester.enterText(inputFinder, '测试弹幕失败');
+        await tester.tap(sendButtonFinder);
+        await tester.pump();
+
+        final sendingScope = tester.widget<PopScope<Object?>>(
+          find.byWidgetPredicate((widget) => widget is PopScope<Object?>),
+        );
+        expect(sendingScope.canPop, isFalse);
+
+        await tester.binding.handlePopRoute();
+        await tester.pump();
+        expect(inputFinder, findsOneWidget);
+
+        falseCompleter.complete(false);
+        await tester.pumpAndSettle();
+
+        expect(find.text('弹幕发送失败，请稍后重试'), findsOneWidget);
+        expect(
+          tester.widget<TextField>(inputFinder).controller?.text,
+          '测试弹幕失败',
+        );
+        final afterFalseScope = tester.widget<PopScope<Object?>>(
+          find.byWidgetPredicate((widget) => widget is PopScope<Object?>),
+        );
+        expect(afterFalseScope.canPop, isTrue);
+
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(inputFinder, findsNothing);
+
+        // 3. When onSend throws an unexpected exception, sheet recovers and
+        // unlocks PopScope instead of staying permanently stuck.
+        final errorCompleter = Completer<bool>();
+        onSendHandler = (_) => errorCompleter.future;
+
+        await tester.tap(find.text('打开弹幕输入'));
+        await tester.pumpAndSettle();
+        await tester.enterText(inputFinder, '测试弹幕异常');
+        await tester.tap(sendButtonFinder);
+        await tester.pump();
+
+        final throwingScope = tester.widget<PopScope<Object?>>(
+          find.byWidgetPredicate((widget) => widget is PopScope<Object?>),
+        );
+        expect(throwingScope.canPop, isFalse);
+
+        await tester.binding.handlePopRoute();
+        await tester.pump();
+        expect(inputFinder, findsOneWidget);
+
+        errorCompleter.completeError(Exception('unexpected network error'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('弹幕发送失败，请稍后重试'), findsOneWidget);
+        expect(
+          tester.widget<TextField>(inputFinder).controller?.text,
+          '测试弹幕异常',
+        );
+        final afterExceptionScope = tester.widget<PopScope<Object?>>(
+          find.byWidgetPredicate((widget) => widget is PopScope<Object?>),
+        );
+        expect(afterExceptionScope.canPop, isTrue);
+
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(inputFinder, findsNothing);
+
+        // 4. While onSend is in flight, PopScope blocks pop; returning true
+        // pops the sheet cleanly on completion.
+        final successCompleter = Completer<bool>();
+        onSendHandler = (_) => successCompleter.future;
+
+        await tester.tap(find.text('打开弹幕输入'));
+        await tester.pumpAndSettle();
+        await tester.enterText(inputFinder, '测试弹幕成功');
+        await tester.tap(sendButtonFinder);
+        await tester.pump();
+
+        final successSendingScope = tester.widget<PopScope<Object?>>(
+          find.byWidgetPredicate((widget) => widget is PopScope<Object?>),
+        );
+        expect(successSendingScope.canPop, isFalse);
+
+        await tester.binding.handlePopRoute();
+        await tester.pump();
+        expect(inputFinder, findsOneWidget);
+
+        successCompleter.complete(true);
+        await tester.pumpAndSettle();
+        expect(inputFinder, findsNothing);
+      },
+    );
   });
 }
