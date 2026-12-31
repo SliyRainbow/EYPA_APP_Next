@@ -13,6 +13,7 @@ abstract interface class ResourceRepository {
   Future<FollowingFeedPage> followingFeed(
     int page, {
     FollowingFeedSource source = FollowingFeedSource.all,
+    int? authorId,
   });
   Future<List<SuggestedCreator>> suggestedCreators({int size = 8});
   Future<PageSlice<Resource>> page(int page, {String? query, int? category});

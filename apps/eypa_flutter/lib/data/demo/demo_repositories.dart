@@ -354,11 +354,18 @@ class DemoResourceRepository implements ResourceRepository {
   Future<FollowingFeedPage> followingFeed(
     int page, {
     FollowingFeedSource source = FollowingFeedSource.all,
+    int? authorId,
   }) async {
     if (page > 1) {
       return FollowingFeedPage(const [], false, followingAnyone: true);
     }
+    final normalizedAuthorId = authorId != null && authorId > 0
+        ? authorId
+        : null;
     final filtered = _demoFollowingItems.where((item) {
+      if (normalizedAuthorId != null && item.authorId != normalizedAuthorId) {
+        return false;
+      }
       return switch (source) {
         FollowingFeedSource.all => true,
         FollowingFeedSource.content => item is FollowingContentItem,
