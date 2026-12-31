@@ -126,28 +126,31 @@ class OrderDetailViewModel extends SessionViewModel {
     error = null;
     notifyListeners();
     try {
-      final result = await repository.orderDetail(orderId);
+      final orderFuture = repository.orderDetail(orderId);
+      final profileFuture = _fetchBestEffortProfile();
+      final claimsFuture = _fetchBestEffortAfterSales();
+
+      final result = await orderFuture;
       if (token != revision) return;
-      if (profiles != null && isLoggedIn) {
-        try {
-          final loadedProfile = await profiles!.getMyProfile();
-          if (token == revision) {
-            profile = loadedProfile;
-          }
-        } catch (_) {
-          /* Wallet balance preview is best-effort alongside order details. */
-        }
-      }
+
+      final shouldLoadEvaluations = result.status == OrderStatus.fulfilled;
+      final shouldLoadChannels = result.canPay && result.isCashPayable && !demo;
+      final Future<Map<int, MyOrderEvaluation>> evaluationsFuture =
+          shouldLoadEvaluations
+          ? _fetchEvaluationsMap(token)
+          : Future.value(const <int, MyOrderEvaluation>{});
+      final Future<void> channelsFuture = shouldLoadChannels
+          ? _loadChannels(token)
+          : Future<void>.value();
+
+      final loadedProfile = await profileFuture;
+      final loadedClaims = await claimsFuture;
+      final loadedEvaluations = await evaluationsFuture;
+      await channelsFuture;
       if (token != revision) return;
-      List<AfterSaleClaim> loadedClaims = const [];
-      try {
-        loadedClaims = await repository.orderAfterSales(orderId);
-      } catch (_) {}
-      if (token != revision) return;
-      Map<int, MyOrderEvaluation> loadedEvaluations = const {};
-      if (result.status == OrderStatus.fulfilled) {
-        loadedEvaluations = await _fetchEvaluationsMap(token);
-        if (token != revision) return;
+
+      if (loadedProfile != null) {
+        profile = loadedProfile;
       }
       order = result;
       claims = loadedClaims;
@@ -155,9 +158,7 @@ class OrderDetailViewModel extends SessionViewModel {
       if (!result.canPay) {
         awaitingOnlinePayment = false;
       }
-      if (result.canPay && result.isCashPayable && !demo) {
-        await _loadChannels(token);
-      } else {
+      if (!shouldLoadChannels) {
         channels = const [];
         selectedChannel = null;
       }
@@ -170,6 +171,25 @@ class OrderDetailViewModel extends SessionViewModel {
         loading = false;
         notifyListeners();
       }
+    }
+  }
+
+  Future<UserProfile?> _fetchBestEffortProfile() async {
+    final repo = profiles;
+    if (repo == null || !isLoggedIn) return null;
+    try {
+      return await repo.getMyProfile();
+    } catch (_) {
+      /* Wallet balance preview is best-effort alongside order details. */
+      return null;
+    }
+  }
+
+  Future<List<AfterSaleClaim>> _fetchBestEffortAfterSales() async {
+    try {
+      return await repository.orderAfterSales(orderId);
+    } catch (_) {
+      return const [];
     }
   }
 
