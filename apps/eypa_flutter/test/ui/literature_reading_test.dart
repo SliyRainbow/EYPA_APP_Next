@@ -3,9 +3,15 @@ import 'package:eypa/app/app_router.dart';
 import 'package:eypa/app/app_settings.dart';
 import 'package:eypa/core/auth/session.dart';
 import 'package:eypa/core/network/api_client.dart';
+import 'package:eypa/data/demo/demo_repositories.dart';
 import 'package:eypa/data/demo/memory_token_store.dart';
+import 'package:eypa/domain/models/comment.dart';
 import 'package:eypa/domain/models/literature.dart';
+import 'package:eypa/domain/models/page_slice.dart';
 import 'package:eypa/domain/models/resource.dart';
+import 'package:eypa/domain/repositories/comment_repository.dart';
+import 'package:eypa/features/comments/comments_panel.dart';
+import 'package:eypa/features/comments/comments_sheet.dart';
 import 'package:eypa/features/literature/literature_chapter_tile.dart';
 import 'package:eypa/features/literature/literature_reader_screen.dart';
 import 'package:eypa/platform/preferences/preferences_store.dart';
@@ -14,6 +20,24 @@ import 'package:flutter_test/flutter_test.dart';
 import '../support/literature_fixture.dart';
 import '../support/ui_dependencies.dart';
 
+class _RecordingCommentRepository extends DemoCommentRepository {
+  final requestedWorkIds = <int>[];
+
+  @override
+  Future<PageSlice<Comment>> page(
+    int id,
+    int page, {
+    CommentSort sort = CommentSort.recent,
+    bool authorOnly = false,
+  }) async {
+    requestedWorkIds.add(id);
+    if (page > 1) return PageSlice(const [], false);
+    return PageSlice([
+      Comment(101, '读者甲', '', '这一章写得太精彩了！', '刚刚', authorId: 21),
+    ], false);
+  }
+}
+
 Future<AppDependencies> openBook(
   WidgetTester tester,
   Resource book,
@@ -21,12 +45,14 @@ Future<AppDependencies> openBook(
   double scale = 1,
   Session? session,
   AppSettings? settings,
+  CommentRepository? comments,
 }) async {
   final deps = testDependencies(
     resources: LiteratureResources(book),
     literature: chapters,
     sessionOverride: session,
     settings: settings,
+    comments: comments,
   );
   addTearDown(() async {
     await tester.pumpWidget(const SizedBox.shrink());
@@ -252,6 +278,128 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('继续阅读 · 第 1 章 (60%)'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'reader bottom bar comments button opens modal CommentsPanel for the work and preserves chapter and scroll position on close',
+    (tester) async {
+      final commentsRepo = _RecordingCommentRepository();
+      final longBody = List.generate(
+        60,
+        (i) => '<p>第 $i 段正文，用于验证打开与关闭评论弹窗后保持阅读进度。</p>',
+      ).join();
+      final source = LiteratureFixture()
+        ..handler = (_, id) async => literatureChapter(id, body: longBody);
+
+      await openBook(tester, literatureBook(), source, comments: commentsRepo);
+      await tester.tap(find.text('开始阅读'));
+      await tester.pumpAndSettle();
+
+      // Switch to chapter 2 and scroll to mid-chapter.
+      await tester.tap(find.text('下一章'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('literature-chapter-title')),
+        findsOneWidget,
+      );
+      expect(find.text('第二章'), findsOneWidget);
+
+      final scrollView = tester.widget<CustomScrollView>(
+        find.byType(CustomScrollView).last,
+      );
+      final controller = scrollView.controller!;
+      expect(controller.position.maxScrollExtent, greaterThan(0));
+      final savedOffset = controller.position.maxScrollExtent * 0.45;
+      controller.jumpTo(savedOffset);
+      await tester.pump();
+      final readsBeforeComments = List<int>.from(source.reads);
+
+      // Open comments from reader bottom bar.
+      await tester.tap(
+        find.byKey(const ValueKey('literature-toolbar-comments-button')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CommentsSheet), findsOneWidget);
+      expect(find.byType(CommentsPanel), findsOneWidget);
+      expect(commentsRepo.requestedWorkIds, contains(9));
+      expect(
+        find.textContaining('这一章写得太精彩了！', findRichText: true),
+        findsOneWidget,
+      );
+
+      // Close comments sheet and verify chapter + scroll position are preserved.
+      await tester.tap(find.byTooltip('关闭评论'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CommentsSheet), findsNothing);
+      expect(find.byType(LiteratureReaderScreen), findsOneWidget);
+      final reader = tester.widget<LiteratureReaderScreen>(
+        find.byType(LiteratureReaderScreen),
+      );
+      expect(reader.model.chapterId, 12);
+      expect(reader.model.chapter?.title, '第二章');
+      expect(source.reads, readsBeforeComments);
+      expect(controller.offset, closeTo(savedOffset, 1.0));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'chapter-end footer comments button opens modal CommentsPanel for the work and preserves chapter and scroll position on close',
+    (tester) async {
+      final commentsRepo = _RecordingCommentRepository();
+      final longBody = List.generate(
+        40,
+        (i) => '<p>第 $i 段正文，用于验证章末评论按钮打开弹窗并保持滚动位置。</p>',
+      ).join();
+      final source = LiteratureFixture()
+        ..handler = (_, id) async => literatureChapter(id, body: longBody);
+
+      await openBook(tester, literatureBook(), source, comments: commentsRepo);
+      await tester.tap(find.text('开始阅读'));
+      await tester.pumpAndSettle();
+
+      final scrollView = tester.widget<CustomScrollView>(
+        find.byType(CustomScrollView).last,
+      );
+      final controller = scrollView.controller!;
+      expect(controller.position.maxScrollExtent, greaterThan(0));
+      controller.jumpTo(controller.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+
+      final savedOffset = controller.offset;
+      final readsBeforeComments = List<int>.from(source.reads);
+
+      final footerButton = find.byKey(
+        const ValueKey('literature-footer-comments-button'),
+      );
+      expect(footerButton, findsOneWidget);
+      await tester.tap(footerButton);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CommentsSheet), findsOneWidget);
+      expect(find.byType(CommentsPanel), findsOneWidget);
+      expect(commentsRepo.requestedWorkIds, contains(9));
+      expect(
+        find.textContaining('这一章写得太精彩了！', findRichText: true),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byTooltip('关闭评论'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CommentsSheet), findsNothing);
+      expect(find.byType(LiteratureReaderScreen), findsOneWidget);
+      final reader = tester.widget<LiteratureReaderScreen>(
+        find.byType(LiteratureReaderScreen),
+      );
+      expect(reader.model.chapterId, 11);
+      expect(reader.model.chapter?.title, '第一章');
+      expect(source.reads, readsBeforeComments);
+      expect(controller.offset, closeTo(savedOffset, 1.0));
+      expect(tester.takeException(), isNull);
     },
   );
 }

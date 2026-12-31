@@ -15,11 +15,13 @@ class LiteratureReaderScreen extends StatefulWidget {
     required this.model,
     required this.images,
     this.settings,
+    this.onComments,
   });
 
   final LiteratureReaderViewModel model;
   final MediaImageCache images;
   final AppSettings? settings;
+  final VoidCallback? onComments;
 
   @override
   State<LiteratureReaderScreen> createState() => _LiteratureReaderScreenState();
@@ -150,6 +152,12 @@ class _LiteratureReaderScreenState extends State<LiteratureReaderScreen>
       }
     }
     unawaited(widget.model.load(id));
+  }
+
+  void _openComments() {
+    final onComments = widget.onComments;
+    if (onComments == null || widget.model.identityInvalid) return;
+    onComments();
   }
 
   ({Color paper, Color bar, Color ink, Color muted}) _palette(
@@ -439,12 +447,39 @@ class _LiteratureReaderScreenState extends State<LiteratureReaderScreen>
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.all(24),
-                  child: Text(
-                    chapter.nextId == null ? '已读到最后一章' : '本章完',
-                    textAlign: TextAlign.center,
-                    style: Theme.of(
-                      context,
-                    ).textTheme.bodySmall?.copyWith(color: palette.muted),
+                  child: Column(
+                    children: [
+                      Text(
+                        chapter.nextId == null ? '已读到最后一章' : '本章完',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(
+                          context,
+                        ).textTheme.bodySmall?.copyWith(color: palette.muted),
+                      ),
+                      if (widget.onComments != null) ...[
+                        const SizedBox(height: 16),
+                        OutlinedButton.icon(
+                          key: const ValueKey(
+                            'literature-footer-comments-button',
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: palette.ink,
+                            side: BorderSide(
+                              color: palette.muted.withValues(alpha: 0.4),
+                            ),
+                          ),
+                          onPressed: model.identityInvalid
+                              ? null
+                              : _openComments,
+                          icon: const Icon(Icons.chat_bubble_outline, size: 18),
+                          label: Text(
+                            model.book.comments > 0
+                                ? '查看评论 (${model.book.comments})'
+                                : '查看评论',
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
               ),
@@ -510,6 +545,16 @@ class _LiteratureReaderScreenState extends State<LiteratureReaderScreen>
                       onPressed: model.identityInvalid ? null : _contents,
                       icon: const Icon(Icons.format_list_bulleted),
                     ),
+                    if (widget.onComments != null)
+                      IconButton(
+                        key: const ValueKey(
+                          'literature-toolbar-comments-button',
+                        ),
+                        tooltip: '评论',
+                        color: palette.ink,
+                        onPressed: model.identityInvalid ? null : _openComments,
+                        icon: const Icon(Icons.chat_bubble_outline),
+                      ),
                     Expanded(
                       child: TextButton(
                         style: TextButton.styleFrom(
