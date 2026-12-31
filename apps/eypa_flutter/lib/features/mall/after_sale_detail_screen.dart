@@ -891,7 +891,7 @@ class _ReturnShipmentSheetState extends State<_ReturnShipmentSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     return PopScope(
       canPop: _allowPop || !_isDirty,
       onPopInvokedWithResult: (didPop, _) {
@@ -1045,7 +1045,7 @@ class _EscalateRebuttalSheetState extends State<_EscalateRebuttalSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     return PopScope(
       canPop: _allowPop || (!_isDirty && !_uploading),
       onPopInvokedWithResult: (didPop, _) {
