@@ -10,7 +10,7 @@ const _playableSubtitleFormats = {'VTT', 'SRT', 'ASS', 'SSA'};
 
 ResourceKind contentKind(dynamic value) {
   final index = nextContentTypes.indexOf('$value');
-  if (index < 0) throw const ApiException('NEXT 作品类型无效');
+  if (index < 0) throw const ApiException('暂不支持该作品类型');
   return ResourceKind.values[index];
 }
 
@@ -54,7 +54,7 @@ Resource decodeResource(
   final content = objectOrEmpty(data['content']);
   final preview = objectOrEmpty(data['preview']);
   if (content.isNotEmpty && content['kind'] != data['type']) {
-    throw const ApiException('NEXT 作品详情类型不一致');
+    throw const ApiException('作品详情数据异常，请稍后重试');
   }
   final author = objectOrEmpty(data['author']),
       stats = objectOrEmpty(data['stats']);

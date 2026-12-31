@@ -392,4 +392,91 @@ void main() {
     await tester.pumpAndSettle();
     expect(opened, 9001);
   });
+
+  testWidgets(
+    'AfterSaleDetailScreen renders localized refund statuses and non-empty failure reasons',
+    (tester) async {
+      final repo = _RefundTestCommerceRepository();
+      final deps = testDependencies(commerce: repo);
+      addTearDown(deps.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AfterSaleDetailScreen(
+            repository: repo,
+            afterSaleId: 9001,
+            session: deps.session,
+            images: deps.images,
+            imagePicker: const DemoImagePickerService(),
+            demo: true,
+            onGallery: (_, _) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final refundHeading = find.text('退款记录');
+      await _scrollAndReveal(tester, refundHeading);
+      expect(refundHeading, findsOneWidget);
+
+      expect(find.text('单号 RF1001 · 退款成功 · ¥68.00'), findsOneWidget);
+      expect(find.text('单号 RF1002 · 退款失败 · ¥68.00'), findsOneWidget);
+      expect(find.text('单号 RF1003 · 结果待确认 · 120 积分'), findsOneWidget);
+      expect(find.text('单号 RF1004 · 退款处理中 · ¥12.00'), findsOneWidget);
+
+      expect(find.textContaining('SUCCEEDED'), findsNothing);
+      expect(find.textContaining('FAILED'), findsNothing);
+      expect(find.textContaining('UNKNOWN'), findsNothing);
+      expect(find.textContaining('PROCESSING'), findsNothing);
+
+      final failureReasonFinder = find.text('失败原因：原支付渠道退款受限');
+      expect(failureReasonFinder, findsOneWidget);
+      expect(find.textContaining('失败原因：'), findsOneWidget);
+
+      final failureText = tester.widget<Text>(failureReasonFinder);
+      final expectedErrorColor = Theme.of(
+        tester.element(failureReasonFinder),
+      ).colorScheme.error;
+      expect(failureText.style?.color, expectedErrorColor);
+    },
+  );
+}
+
+class _RefundTestCommerceRepository extends DemoCommerceRepository {
+  @override
+  Future<AfterSaleDetail> afterSaleDetail(int afterSaleId) async {
+    final base = await super.afterSaleDetail(afterSaleId);
+    return AfterSaleDetail(
+      claim: base.claim,
+      events: base.events,
+      refunds: const [
+        AfterSaleRefund(
+          id: 1,
+          refundNo: 'RF1001',
+          amount: '68.00',
+          status: AfterSaleRefundStatus.succeeded,
+        ),
+        AfterSaleRefund(
+          id: 2,
+          refundNo: 'RF1002',
+          amount: '68.00',
+          status: AfterSaleRefundStatus.failed,
+          failureReason: '原支付渠道退款受限',
+        ),
+        AfterSaleRefund(
+          id: 3,
+          refundNo: 'RF1003',
+          points: 120,
+          status: AfterSaleRefundStatus.pendingConfirmation,
+          failureReason: '   ',
+        ),
+        AfterSaleRefund(
+          id: 4,
+          refundNo: 'RF1004',
+          amount: '12.00',
+          status: AfterSaleRefundStatus.processing,
+        ),
+      ],
+    );
+  }
 }

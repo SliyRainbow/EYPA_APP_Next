@@ -40,7 +40,7 @@ class NextCredentials {
         seconds == null ||
         seconds <= 0 ||
         seconds > 86400) {
-      throw const ApiException('NEXT 未返回有效的 OAuth 令牌', statusCode: 401);
+      throw const ApiException('登录凭证无效，请重新登录', statusCode: 401);
     }
     return NextCredentials(
       access,

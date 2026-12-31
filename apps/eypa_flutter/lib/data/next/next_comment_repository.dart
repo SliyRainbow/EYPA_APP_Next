@@ -179,7 +179,7 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
     _checkGeneration();
     final owner = client.session.generation;
     if (authorOnly && !forum) {
-      return Future.error(const ApiException('NEXT 作品评论不支持只看作者'));
+      return Future.error(const ApiException('作品评论暂不支持只看作者'));
     }
     return _cursor.page(
       '${client.session.generation}:$id:$sort:$authorOnly',
@@ -386,7 +386,7 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
   @override
   Future<bool> toggleSticky(int commentId) async {
     if (forum) {
-      throw const ApiException('NEXT 社区回复暂不支持置顶');
+      throw const ApiException('社区回复暂不支持置顶');
     }
     final owner = client.session.generation;
     final entry = _entry(commentId);

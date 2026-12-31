@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:eypa/core/network/api_client.dart';
 import 'package:eypa/data/next/next_commerce_repository.dart';
+import 'package:eypa/data/next/next_enum_codec.dart';
 import 'package:eypa/domain/models/commerce.dart';
 import 'package:eypa/domain/models/user_center.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -246,6 +247,122 @@ void main() {
       expect(detail.events.last.actor, AfterSaleActor.merchant);
       expect(detail.refunds, hasLength(1));
       expect(detail.refunds.single.refundNo, 'RF001');
+      expect(detail.refunds.single.status, AfterSaleRefundStatus.succeeded);
+    },
+  );
+
+  test(
+    'decodeAfterSaleRefundStatus decodes all backend values, whitespace, and fallbacks',
+    () {
+      expect(
+        decodeAfterSaleRefundStatus('PROCESSING'),
+        AfterSaleRefundStatus.processing,
+      );
+      expect(AfterSaleRefundStatus.processing.label, '退款处理中');
+      expect(
+        decodeAfterSaleRefundStatus(' processing '),
+        AfterSaleRefundStatus.processing,
+      );
+
+      expect(
+        decodeAfterSaleRefundStatus('SUCCEEDED'),
+        AfterSaleRefundStatus.succeeded,
+      );
+      expect(AfterSaleRefundStatus.succeeded.label, '退款成功');
+      expect(
+        decodeAfterSaleRefundStatus('succeeded'),
+        AfterSaleRefundStatus.succeeded,
+      );
+
+      expect(
+        decodeAfterSaleRefundStatus('FAILED'),
+        AfterSaleRefundStatus.failed,
+      );
+      expect(AfterSaleRefundStatus.failed.label, '退款失败');
+      expect(
+        decodeAfterSaleRefundStatus(' failed '),
+        AfterSaleRefundStatus.failed,
+      );
+
+      expect(
+        decodeAfterSaleRefundStatus('UNKNOWN'),
+        AfterSaleRefundStatus.pendingConfirmation,
+      );
+      expect(AfterSaleRefundStatus.pendingConfirmation.label, '结果待确认');
+      expect(
+        decodeAfterSaleRefundStatus(' unknown '),
+        AfterSaleRefundStatus.pendingConfirmation,
+      );
+
+      expect(decodeAfterSaleRefundStatus(''), AfterSaleRefundStatus.unknown);
+      expect(decodeAfterSaleRefundStatus('   '), AfterSaleRefundStatus.unknown);
+      expect(
+        decodeAfterSaleRefundStatus('FUTURE_STATUS'),
+        AfterSaleRefundStatus.unknown,
+      );
+      expect(AfterSaleRefundStatus.unknown.label, '未知状态');
+    },
+  );
+
+  test(
+    'afterSaleDetail decodes typed refund statuses and failureReason',
+    () async {
+      final fixture = NextFixture((request) {
+        if (request.url.path == '/api/v1/commerce/claims/502') {
+          return {
+            'afterSale': _claimJson(id: 502, status: 'REFUNDING'),
+            'timeline': const [],
+            'refunds': [
+              {
+                'id': 901,
+                'refundNo': 'RF-PROC',
+                'method': 'ALIPAY',
+                'amount': '68.00',
+                'status': 'PROCESSING',
+              },
+              {
+                'id': 902,
+                'refundNo': 'RF-FAIL',
+                'method': 'WECHAT',
+                'amount': '68.00',
+                'status': 'FAILED',
+                'failureReason': '原路退回通道繁忙，请稍后重试',
+              },
+              {
+                'id': 903,
+                'refundNo': 'RF-UNK',
+                'method': 'ALIPAY',
+                'amount': '68.00',
+                'status': 'UNKNOWN',
+              },
+              {
+                'id': 904,
+                'refundNo': 'RF-NEW',
+                'method': 'BALANCE',
+                'amount': '68.00',
+                'status': 'UNRECOGNIZED_FUTURE',
+              },
+            ],
+          };
+        }
+        throw StateError(
+          'Unexpected request: ${request.method} ${request.url}',
+        );
+      });
+      addTearDown(fixture.dispose);
+      await fixture.session.authorize();
+      final repo = NextCommerceRepository(fixture.client);
+
+      final detail = await repo.afterSaleDetail(502);
+      expect(detail.refunds, hasLength(4));
+      expect(detail.refunds[0].status, AfterSaleRefundStatus.processing);
+      expect(detail.refunds[1].status, AfterSaleRefundStatus.failed);
+      expect(detail.refunds[1].failureReason, '原路退回通道繁忙，请稍后重试');
+      expect(
+        detail.refunds[2].status,
+        AfterSaleRefundStatus.pendingConfirmation,
+      );
+      expect(detail.refunds[3].status, AfterSaleRefundStatus.unknown);
     },
   );
 

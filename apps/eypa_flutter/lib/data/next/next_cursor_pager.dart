@@ -27,11 +27,13 @@ class NextCursorPager<T> {
     final query = state;
     final operation = () async {
       final result = await fetch(query.cursors[page]);
-      if (result['hasMore'] is! bool) throw const ApiException('NEXT 游标分页响应无效');
+      if (result['hasMore'] is! bool) {
+        throw const ApiException('列表数据格式异常，请稍后重试');
+      }
       final cursor = result['nextCursor'];
       if (result['hasMore'] == true &&
           (cursor == null || '$cursor'.isEmpty || '$cursor'.length > 256)) {
-        throw const ApiException('NEXT 未返回有效的下一页游标');
+        throw const ApiException('未能获取下一页数据，请刷新重试');
       }
       if (identical(_queries[key], query) && result['hasMore'] == true) {
         query.cursors[page + 1] = '$cursor';

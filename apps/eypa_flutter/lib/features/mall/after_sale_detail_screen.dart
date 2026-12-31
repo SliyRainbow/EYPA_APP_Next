@@ -517,9 +517,24 @@ class _SummaryCard extends StatelessWidget {
               for (final refund in refunds)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 4),
-                  child: Text(
-                    '单号 ${refund.refundNo} · ${refund.status}${refund.amount != null ? ' · ¥${refund.amount}' : ''}${refund.points != null && refund.points! > 0 ? ' · ${refund.points} 积分' : ''}',
-                    style: theme.textTheme.bodySmall,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '单号 ${refund.refundNo} · ${refund.status.label}${refund.amount != null ? ' · ¥${refund.amount}' : ''}${refund.points != null && refund.points! > 0 ? ' · ${refund.points} 积分' : ''}',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      if (refund.failureReason.trim().isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            '失败原因：${refund.failureReason.trim()}',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.error,
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
             ],
