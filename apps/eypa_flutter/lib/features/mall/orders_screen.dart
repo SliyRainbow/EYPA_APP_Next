@@ -18,6 +18,8 @@ import '../../domain/repositories/commerce_repository.dart';
 import '../../domain/repositories/profile_repository.dart';
 import '../../platform/images/image_picker_service.dart';
 import '../../platform/oauth/oauth_launcher.dart';
+import '../commerce/online_payment_support.dart';
+import '../commerce/payment_channel_selector.dart';
 import 'order_detail_view_model.dart';
 
 const int _orderSearchMaxLength = 80;
@@ -486,17 +488,15 @@ class OrderDetailScreen extends StatefulWidget {
   State<OrderDetailScreen> createState() => _OrderDetailScreenState();
 }
 
-class _OrderDetailScreenState extends State<OrderDetailScreen>
-    with WidgetsBindingObserver {
+class _OrderDetailScreenState extends State<OrderDetailScreen> {
   late final OrderDetailViewModel model;
-  StreamSubscription<Uri>? _paymentCallbackSub;
+  late final OnlinePaymentReturnObserver _paymentReturnObserver;
   bool _reordering = false;
   bool _contactingShop = false;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     model = OrderDetailViewModel(
       widget.repository,
       widget.orderId,
@@ -505,8 +505,10 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
       profiles: widget.profiles,
       demo: widget.demo,
     )..addListener(_changed);
-    _paymentCallbackSub = widget.oauth?.paymentCallbacks.listen(
-      _onPaymentCallback,
+    _paymentReturnObserver = OnlinePaymentReturnObserver(
+      oauth: widget.oauth,
+      onResume: _onAppResumed,
+      onCallback: _onPaymentCallback,
     );
   }
 
@@ -516,15 +518,13 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    unawaited(_paymentCallbackSub?.cancel());
+    _paymentReturnObserver.dispose();
     model.dispose();
     super.dispose();
   }
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && model.awaitingOnlinePayment) {
+  void _onAppResumed() {
+    if (model.awaitingOnlinePayment) {
       unawaited(_syncPayment(automatic: true));
     }
   }
@@ -1173,21 +1173,11 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
                               ),
                               if (model.channels.isNotEmpty) ...[
                                 const SizedBox(height: 12),
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  children: [
-                                    for (final channel in model.channels)
-                                      ChoiceChip(
-                                        label: Text(channel.label),
-                                        selected:
-                                            model.selectedChannel == channel,
-                                        onSelected: actionDisabled
-                                            ? null
-                                            : (_) =>
-                                                  model.selectChannel(channel),
-                                      ),
-                                  ],
+                                PaymentChannelSelector(
+                                  channels: model.channels,
+                                  selectedChannel: model.selectedChannel,
+                                  enabled: !actionDisabled,
+                                  onSelected: model.selectChannel,
                                 ),
                               ],
                               if (model.awaitingOnlinePayment) ...[
@@ -1401,8 +1391,7 @@ class CheckoutResultsScreen extends StatefulWidget {
   State<CheckoutResultsScreen> createState() => _CheckoutResultsScreenState();
 }
 
-class _CheckoutResultsScreenState extends State<CheckoutResultsScreen>
-    with WidgetsBindingObserver {
+class _CheckoutResultsScreenState extends State<CheckoutResultsScreen> {
   late final Map<int, OrderStatus> _statuses = {
     for (final row in widget.receipts) row.id: row.status,
   };
@@ -1413,7 +1402,7 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen>
   int? _awaitingOrderId;
   int? _awaitingGroupId;
   Set<int> _awaitingGroupOrderIds = const {};
-  StreamSubscription<Uri>? _paymentCallbackSub;
+  late final OnlinePaymentReturnObserver _paymentReturnObserver;
 
   bool get _sessionValid =>
       widget.session.generation == widget.generation &&
@@ -1459,23 +1448,21 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen>
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _paymentCallbackSub = widget.oauth?.paymentCallbacks.listen(
-      _onPaymentCallback,
+    _paymentReturnObserver = OnlinePaymentReturnObserver(
+      oauth: widget.oauth,
+      onResume: _onAppResumed,
+      onCallback: _onPaymentCallback,
     );
     unawaited(_loadChannels());
   }
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    unawaited(_paymentCallbackSub?.cancel());
+    _paymentReturnObserver.dispose();
     super.dispose();
   }
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) return;
+  void _onAppResumed() {
     final pendingGroupId = _awaitingGroupId;
     if (pendingGroupId != null && _hasPendingAwaitingGroupOrders) {
       unawaited(_syncPaymentGroup(pendingGroupId, automatic: true));
@@ -1517,11 +1504,14 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen>
     );
     if (!hasCashPending) return;
     try {
-      final loaded = await repo.paymentChannels();
+      final loaded = await loadOnlinePaymentChannels(
+        repo,
+        currentSelection: _selectedChannel,
+      );
       if (!mounted || !_sessionValid) return;
       setState(() {
-        _channels = loaded;
-        _selectedChannel = loaded.isEmpty ? null : loaded.first;
+        _channels = loaded.channels;
+        _selectedChannel = loaded.selectedChannel;
       });
     } catch (_) {
       /* Buyers can still open individual order details. */
@@ -1584,7 +1574,13 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen>
           _awaitingGroupId = null;
           _awaitingGroupOrderIds = const {};
         });
-        unawaited(_refreshProfile());
+        unawaited(
+          refreshSessionProfile(
+            profiles: widget.profiles,
+            session: widget.session,
+            isValid: () => _sessionValid,
+          ),
+        );
         _showSnack('订单支付状态已更新');
         return;
       }
@@ -1642,14 +1638,26 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen>
         }
       });
       if (synced.status.isPaid) {
-        unawaited(_refreshProfile());
+        unawaited(
+          refreshSessionProfile(
+            profiles: widget.profiles,
+            session: widget.session,
+            isValid: () => _sessionValid,
+          ),
+        );
         _showSnack(
           updatedCount > 0 ? '合并支付成功，$updatedCount 笔订单状态已更新' : '合并支付成功，订单状态已更新',
         );
       } else if (synced.status == PaymentGroupStatus.cancelled) {
         _showSnack('该合并支付单已失效，请重新发起支付');
       } else if (synced.status == PaymentGroupStatus.unapplied) {
-        unawaited(_refreshProfile());
+        unawaited(
+          refreshSessionProfile(
+            profiles: widget.profiles,
+            session: widget.session,
+            isValid: () => _sessionValid,
+          ),
+        );
         _showSnack('合并支付状态异常，款项将进入退款处理，请查看订单详情');
       } else if (!automatic) {
         _showSnack('暂未查询到支付完成记录，请稍后再试');
@@ -1697,7 +1705,13 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen>
       setState(() => _statuses[receipt.id] = initiation.order.status);
       if (!initiation.order.canPay) {
         if (_awaitingOrderId == receipt.id) _awaitingOrderId = null;
-        unawaited(_refreshProfile());
+        unawaited(
+          refreshSessionProfile(
+            profiles: widget.profiles,
+            session: widget.session,
+            isValid: () => _sessionValid,
+          ),
+        );
         _showSnack('订单支付状态已更新');
         return;
       }
@@ -1740,7 +1754,13 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen>
         }
       });
       if (!updated.canPay) {
-        unawaited(_refreshProfile());
+        unawaited(
+          refreshSessionProfile(
+            profiles: widget.profiles,
+            session: widget.session,
+            isValid: () => _sessionValid,
+          ),
+        );
         _showSnack(
           updated.status == OrderStatus.paid
               ? '支付成功，订单状态已更新'
@@ -1757,19 +1777,6 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen>
       if (mounted) {
         setState(() => _busyOrderId = null);
       }
-    }
-  }
-
-  Future<void> _refreshProfile() async {
-    final repo = widget.profiles;
-    if (repo == null) return;
-    try {
-      final refreshed = await repo.getMyProfile();
-      if (_sessionValid) {
-        widget.session.syncProfile(refreshed);
-      }
-    } catch (_) {
-      /* Profile balance refresh is best-effort. */
     }
   }
 
@@ -1820,21 +1827,12 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen>
                                 ),
                               ),
                               const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [
-                                  for (final channel in _channels)
-                                    ChoiceChip(
-                                      label: Text(channel.label),
-                                      selected: _selectedChannel == channel,
-                                      onSelected: _busy
-                                          ? null
-                                          : (_) => setState(
-                                              () => _selectedChannel = channel,
-                                            ),
-                                    ),
-                                ],
+                              PaymentChannelSelector(
+                                channels: _channels,
+                                selectedChannel: _selectedChannel,
+                                enabled: !_busy,
+                                onSelected: (channel) =>
+                                    setState(() => _selectedChannel = channel),
                               ),
                             ],
                             if (canPayBatch) ...[

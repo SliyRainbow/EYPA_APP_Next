@@ -12,6 +12,7 @@ import '../../domain/repositories/commerce_repository.dart';
 import '../../domain/repositories/profile_repository.dart';
 import '../../domain/repositories/user_center_repository.dart';
 import '../../platform/oauth/oauth_launcher.dart';
+import '../commerce/online_payment_support.dart';
 import 'wallet_recharge_sheet.dart';
 
 /// Displays the signed-in user's points and account balance summary
@@ -42,8 +43,7 @@ class WalletScreen extends StatefulWidget {
   State<WalletScreen> createState() => _WalletScreenState();
 }
 
-class _WalletScreenState extends State<WalletScreen>
-    with WidgetsBindingObserver {
+class _WalletScreenState extends State<WalletScreen> {
   late final PagedListViewModel<WalletRecord> _pointsList = PagedListViewModel(
     (page) =>
         widget.repository.walletRecords(page, type: WalletRecordType.points),
@@ -58,23 +58,23 @@ class _WalletScreenState extends State<WalletScreen>
   PendingWalletRecharge? _pendingRecharge;
   bool _syncingPending = false;
   bool _sheetOpen = false;
-  StreamSubscription<Uri>? _paymentCallbackSub;
+  late final OnlinePaymentReturnObserver _paymentReturnObserver;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     widget.session.addListener(_onSessionChanged);
-    _paymentCallbackSub = widget.oauth?.paymentCallbacks.listen(
-      _onPaymentCallback,
+    _paymentReturnObserver = OnlinePaymentReturnObserver(
+      oauth: widget.oauth,
+      onResume: _onAppResumed,
+      onCallback: _onPaymentCallback,
     );
   }
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
+    _paymentReturnObserver.dispose();
     widget.session.removeListener(_onSessionChanged);
-    unawaited(_paymentCallbackSub?.cancel());
     _pointsList.dispose();
     _balanceList.dispose();
     super.dispose();
@@ -92,11 +92,8 @@ class _WalletScreenState extends State<WalletScreen>
     setState(() {});
   }
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed &&
-        !_sheetOpen &&
-        _pendingRecharge != null) {
+  void _onAppResumed() {
+    if (!_sheetOpen && _pendingRecharge != null) {
       unawaited(_syncPendingRecharge(automatic: true));
     }
   }
@@ -175,7 +172,11 @@ class _WalletScreenState extends State<WalletScreen>
       final result = await commerce.syncWalletRecharge(pending.payNo);
       if (!mounted || owner != widget.session.generation) return;
       if (result.status.isPaid) {
-        await _refreshProfile(owner);
+        await refreshSessionProfile(
+          profiles: widget.profiles,
+          session: widget.session,
+          isValid: () => owner == widget.session.generation,
+        );
         if (!mounted || owner != widget.session.generation) return;
         setState(() => _pendingRecharge = null);
         unawaited(_balanceList.refresh());
@@ -194,19 +195,6 @@ class _WalletScreenState extends State<WalletScreen>
       if (mounted) {
         setState(() => _syncingPending = false);
       }
-    }
-  }
-
-  Future<void> _refreshProfile(int owner) async {
-    final profiles = widget.profiles;
-    if (profiles == null) return;
-    try {
-      final refreshed = await profiles.getMyProfile();
-      if (owner == widget.session.generation) {
-        widget.session.syncProfile(refreshed);
-      }
-    } catch (_) {
-      /* Profile balance refresh is best-effort. */
     }
   }
 
