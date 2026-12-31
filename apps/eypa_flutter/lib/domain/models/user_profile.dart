@@ -1,3 +1,15 @@
+class UserProfileStorefront {
+  const UserProfileStorefront({
+    required this.merchantId,
+    required this.shopName,
+    this.activeProductCount = 0,
+  });
+
+  final int merchantId;
+  final String shopName;
+  final int activeProductCount;
+}
+
 class UserProfile {
   const UserProfile(
     this.id,
@@ -34,6 +46,7 @@ class UserProfile {
     this.followingListVisible = true,
     this.isFollowing = false,
     this.isCurrentUser = false,
+    this.storefront,
   });
 
   final int id;
@@ -46,6 +59,7 @@ class UserProfile {
   final String gender, race, location, birthday, birthdayMonthDay, ipLocation;
   final bool followerListVisible, followingListVisible;
   final bool isFollowing, isCurrentUser;
+  final UserProfileStorefront? storefront;
 
   /// Unified favorite sum matching the website's `totalFavoriteCount` rule.
   int get totalFavorites => favorites + favoriteTopics + favoriteProducts;

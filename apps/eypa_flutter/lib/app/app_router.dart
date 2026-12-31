@@ -304,6 +304,16 @@ class AppRouter {
     onUserCollections: (id, name) => userCollections(context, id, name),
     onOpenResource: userId != null ? (item) => resource(context, item) : null,
     onOpenTopic: userId != null ? (post) => community(context, post) : null,
+    onOpenShopfront: (storefront) => shopfront(
+      context,
+      storefront.merchantId,
+      initialShop: storefront.shopName.isEmpty
+          ? null
+          : StorefrontShop(
+              id: storefront.merchantId,
+              displayName: storefront.shopName,
+            ),
+    ),
     onRelation: (id, relation) => relations(context, id, relation),
     onChat: (id, name, avatar) => chat(context, id, name, avatar: avatar),
   );

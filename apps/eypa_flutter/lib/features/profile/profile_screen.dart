@@ -31,6 +31,7 @@ class ProfileScreen extends StatefulWidget {
     this.onUserCollections,
     this.onOpenResource,
     this.onOpenTopic,
+    this.onOpenShopfront,
     this.onHistory,
     this.onGrowth,
     this.onDocs,
@@ -63,6 +64,7 @@ class ProfileScreen extends StatefulWidget {
   final void Function(int id, String name)? onUserCollections;
   final ValueChanged<Resource>? onOpenResource;
   final ValueChanged<CommunityPost>? onOpenTopic;
+  final ValueChanged<UserProfileStorefront>? onOpenShopfront;
   final void Function(int id, String name, String avatar) onChat;
   final void Function(int id, UserRelation relation) onRelation;
   final bool demo;
@@ -401,6 +403,12 @@ class _ProfileScreenState extends State<ProfileScreen>
         : () {},
     onForumTopics: !isAccountPage && model.showPublicTabs
         ? () => _selectPublicTab(PublicProfileTab.posts)
+        : null,
+    onOpenStorefront:
+        profile.storefront != null &&
+            !model.isRestrictedProfile &&
+            widget.onOpenShopfront != null
+        ? () => widget.onOpenShopfront!(profile.storefront!)
         : null,
     onEditProfile: canEditOwn
         ? () => showEditProfileSheet(context, model: model)

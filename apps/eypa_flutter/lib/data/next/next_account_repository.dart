@@ -264,6 +264,20 @@ class _PendingAuthorization {
   final callback = Completer<Uri>();
 }
 
+UserProfileStorefront? _decodeStorefront(dynamic raw) {
+  if (raw is! Map) return null;
+  final map = jsonObject(raw);
+  final merchantId = int.tryParse('${map['merchantId'] ?? ''}'.trim());
+  if (merchantId == null || merchantId <= 0) return null;
+  final shopName = plainText(map['shopName']).trim();
+  final activeCount = number(map['activeProductCount']);
+  return UserProfileStorefront(
+    merchantId: merchantId,
+    shopName: shopName,
+    activeProductCount: activeCount < 0 ? 0 : activeCount,
+  );
+}
+
 UserProfile decodeProfile(JsonMap data, {bool current = false}) {
   final decorations = objectOrEmpty(data['decorations']);
   final titleObj = objectOrEmpty(decorations['title']);
@@ -322,5 +336,6 @@ UserProfile decodeProfile(JsonMap data, {bool current = false}) {
     followingListVisible: data['followingListVisible'] != false,
     isFollowing: data['followed'] == true,
     isCurrentUser: current,
+    storefront: _decodeStorefront(data['storefront']),
   );
 }

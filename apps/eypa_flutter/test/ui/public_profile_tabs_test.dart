@@ -1,3 +1,4 @@
+import 'package:eypa/app/app_router.dart';
 import 'package:eypa/data/demo/demo_repositories.dart';
 import 'package:eypa/domain/models/collection_folder.dart';
 import 'package:eypa/domain/models/comment.dart';
@@ -5,6 +6,7 @@ import 'package:eypa/domain/models/community_post.dart';
 import 'package:eypa/domain/models/page_slice.dart';
 import 'package:eypa/domain/models/resource.dart';
 import 'package:eypa/domain/models/user_profile.dart';
+import 'package:eypa/features/mall/shopfront_screen.dart';
 import 'package:eypa/features/profile/profile_screen.dart';
 import 'package:eypa/features/profile/profile_view_model.dart';
 import 'package:flutter/material.dart';
@@ -445,6 +447,105 @@ void main() {
 
       expect(find.text('重试后加载出的帖子'), findsNothing);
       expect(find.text('切换账号后的新帖子'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'public profile displays Shopfront CTA chip when storefront is present and navigates to ShopfrontScreen with merchantId',
+    (tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final profiles = _StubProfileRepo({
+        10: const UserProfile(
+          10,
+          '开店创作者',
+          '',
+          '',
+          '欢迎逛逛我的小店',
+          storefront: UserProfileStorefront(
+            merchantId: 8801,
+            shopName: '暮光周边工坊',
+            activeProductCount: 12,
+          ),
+        ),
+        11: const UserProfile(
+          11,
+          '零商品创作者',
+          '',
+          '',
+          '新品筹备中',
+          storefront: UserProfileStorefront(
+            merchantId: 8802,
+            shopName: '新开概念店',
+            activeProductCount: 0,
+          ),
+        ),
+        12: const UserProfile(12, '普通创作者', '', '', '暂无店铺'),
+      });
+      final deps = testDependencies(profiles: profiles);
+      addTearDown(deps.dispose);
+      final router = AppRouter(deps);
+
+      // 1. Creator with storefront and activeProductCount > 0: renders name + count and navigates to ShopfrontScreen.
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const ValueKey('storefront-case-1'),
+          home: Builder(
+            builder: (context) => router.profileView(context, userId: 10),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final ctaFinder = find.byKey(const ValueKey('profile-storefront-cta'));
+      expect(ctaFinder, findsOneWidget);
+      expect(find.text('暮光周边工坊'), findsOneWidget);
+      expect(find.text('12 件商品'), findsOneWidget);
+
+      await tester.tap(ctaFinder);
+      await tester.pumpAndSettle();
+
+      final shopfrontFinder = find.byType(ShopfrontScreen);
+      expect(shopfrontFinder, findsOneWidget);
+      final shopfrontWidget = tester.widget<ShopfrontScreen>(shopfrontFinder);
+      expect(shopfrontWidget.model.merchantId, 8801);
+
+      // 2. Creator with storefront and activeProductCount == 0: renders shop name without product count.
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const ValueKey('storefront-case-2'),
+          home: Builder(
+            builder: (context) => router.profileView(context, userId: 11),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('profile-storefront-cta')),
+        findsOneWidget,
+      );
+      expect(find.text('新开概念店'), findsOneWidget);
+      expect(find.text('0 件商品'), findsNothing);
+
+      // 3. Creator without storefront: CTA chip is hidden.
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const ValueKey('storefront-case-3'),
+          home: Builder(
+            builder: (context) => router.profileView(context, userId: 12),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('profile-storefront-cta')),
+        findsNothing,
+      );
     },
   );
 }
