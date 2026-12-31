@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
+import '../../core/utils/clipboard_utils.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/content_report_dialog.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
@@ -21,6 +22,7 @@ class CommunityDetailScreen extends StatefulWidget {
     required this.onComments,
     required this.onLogin,
     this.onOpenTopic,
+    this.onOpenTag,
   });
 
   final CommunityDetailViewModel model;
@@ -28,6 +30,7 @@ class CommunityDetailScreen extends StatefulWidget {
   final ValueChanged<int> onAuthor;
   final VoidCallback onComments, onLogin;
   final ValueChanged<CommunityPost>? onOpenTopic;
+  final ValueChanged<String>? onOpenTag;
 
   @override
   State<CommunityDetailScreen> createState() => _CommunityDetailScreenState();
@@ -76,6 +79,9 @@ class _CommunityDetailScreenState extends State<CommunityDetailScreen> {
           imagePicker: widget.model.imagePicker,
           onUploadImage: widget.model.uploadTopicImage,
           imageCache: widget.images,
+          onSearchMentionUsers: widget.model.profiles == null
+              ? null
+              : widget.model.searchMentionUsers,
           onUpdate: widget.model.updateTopic,
         ),
       ),
@@ -465,22 +471,47 @@ class _CommunityDetailScreenState extends State<CommunityDetailScreen> {
                             runSpacing: 6,
                             children: [
                               for (final tag in post.tags)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 9,
-                                    vertical: 3,
+                                Material(
+                                  color: scheme.secondaryContainer.withValues(
+                                    alpha: 0.65,
                                   ),
-                                  decoration: BoxDecoration(
-                                    color: scheme.secondaryContainer.withValues(
-                                      alpha: 0.65,
-                                    ),
+                                  borderRadius: BorderRadius.circular(999),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: InkWell(
+                                    key: ValueKey('community-topic-tag-$tag'),
                                     borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: Text(
-                                    '#$tag',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: scheme.onSecondaryContainer,
+                                    onTap: widget.onOpenTag == null
+                                        ? null
+                                        : () => widget.onOpenTag!(tag),
+                                    onLongPress: () => copyToClipboard(
+                                      tag,
+                                      context: context,
+                                      feedbackMessage: '已复制标签 #$tag',
+                                    ),
+                                    child: ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        minHeight: 36,
+                                      ),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 11,
+                                          vertical: 6,
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              '#$tag',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w500,
+                                                color:
+                                                    scheme.onSecondaryContainer,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
                                     ),
                                   ),
                                 ),

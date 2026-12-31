@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:html/parser.dart' as html;
 import '../../core/network/api_client.dart';
+import '../../domain/models/comment.dart';
 import '../../domain/models/community_post.dart';
 import '../../domain/models/page_slice.dart';
 import '../../domain/models/user_center.dart';
@@ -45,6 +46,26 @@ class NextCommunityRepository implements CommunityRepository {
     return extractNextHtmlImageUrls(fragment);
   }
 
+  static List<CommentMention> parseEditableMentions(String rawHtml) {
+    if (rawHtml.trim().isEmpty || !rawHtml.contains('data-mention')) {
+      return const [];
+    }
+    final fragment = html.parseFragment(rawHtml);
+    final mentions = <CommentMention>[];
+    for (final el in fragment.querySelectorAll('span[data-mention]')) {
+      final id =
+          int.tryParse((el.attributes['data-mention'] ?? '').trim()) ?? 0;
+      final rawName = el.text.trim();
+      final name = rawName.startsWith('@')
+          ? rawName.substring(1).trim()
+          : rawName;
+      if (id > 0 && name.isNotEmpty) {
+        mentions.add(CommentMention(id: id, name: name));
+      }
+    }
+    return List.unmodifiable(mentions);
+  }
+
   static String _editablePlainText(String rawHtml) {
     if (rawHtml.trim().isEmpty) return '';
     final normalized = rawHtml
@@ -71,22 +92,54 @@ class NextCommunityRepository implements CommunityRepository {
     return valid;
   }
 
+  static String _escapeParagraphText(String text) => const HtmlEscape(
+    HtmlEscapeMode.element,
+  ).convert(text).replaceAll('\n', '<br>');
+
+  static String _serializeParagraphBlock(
+    String source,
+    int blockStart,
+    int blockEnd,
+    List<CommentMentionClaim> claims,
+  ) {
+    final buffer = StringBuffer('<p>');
+    var cursor = blockStart;
+    for (final claim in claims) {
+      if (claim.start < blockStart || claim.end > blockEnd) continue;
+      if (claim.start < cursor) continue;
+      buffer.write(_escapeParagraphText(source.substring(cursor, claim.start)));
+      buffer.write(
+        '<span data-mention="${claim.id}">@${_escapeParagraphText(claim.name)}</span>',
+      );
+      cursor = claim.end;
+    }
+    buffer.write(_escapeParagraphText(source.substring(cursor, blockEnd)));
+    buffer.write('</p>');
+    return buffer.toString();
+  }
+
   static String _paragraphsToHtml(
     String rawBody, {
     List<String> images = const [],
+    List<CommentMention> mentions = const [],
   }) {
     final trimmed = rawBody.trim();
-    final textHtml = trimmed.isEmpty
-        ? ''
-        : trimmed
-              .split(RegExp(r'\n{2,}'))
-              .map(
-                (block) =>
-                    '<p>${const HtmlEscape(HtmlEscapeMode.element).convert(block).replaceAll('\n', '<br>')}</p>',
-              )
-              .join();
+    final textBuffer = StringBuffer();
+    if (trimmed.isNotEmpty) {
+      final claims = claimCommentMentions(trimmed, mentions);
+      var blockStart = 0;
+      for (final match in RegExp(r'\n{2,}').allMatches(trimmed)) {
+        textBuffer.write(
+          _serializeParagraphBlock(trimmed, blockStart, match.start, claims),
+        );
+        blockStart = match.end;
+      }
+      textBuffer.write(
+        _serializeParagraphBlock(trimmed, blockStart, trimmed.length, claims),
+      );
+    }
     final imageHtml = serializeNextHtmlImageTags(images);
-    return '$textHtml$imageHtml';
+    return '${textBuffer.toString()}$imageHtml';
   }
 
   ForumPoll? _decodePoll(dynamic raw) {
@@ -165,6 +218,10 @@ class NextCommunityRepository implements CommunityRepository {
     final resolveEditableImages = rawHtml.trim().isEmpty
         ? null
         : () => cachedEditableImages ??= parseEditableImages(rawHtml);
+    List<CommentMention>? cachedEditableMentions;
+    final resolveEditableMentions = rawHtml.trim().isEmpty
+        ? null
+        : () => cachedEditableMentions ??= parseEditableMentions(rawHtml);
     return CommunityPost(
       id: identifier(value['id']),
       title: plainText(value['title']),
@@ -178,6 +235,7 @@ class NextCommunityRepository implements CommunityRepository {
       editableText: '',
       resolveEditableText: resolveEditableText,
       resolveEditableImages: resolveEditableImages,
+      resolveEditableMentions: resolveEditableMentions,
       plate: plainText(value['boardName']),
       boardSlug: '${value['boardSlug'] ?? ''}',
       topicSubject: topicSubject,
@@ -451,7 +509,11 @@ class NextCommunityRepository implements CommunityRepository {
     if (rawBody.isEmpty && validImages.isEmpty) {
       throw const ApiException('请填写帖子正文内容');
     }
-    final paragraphs = _paragraphsToHtml(rawBody, images: validImages);
+    final paragraphs = _paragraphsToHtml(
+      rawBody,
+      images: validImages,
+      mentions: draft.mentions,
+    );
     final cleanTags = draft.tags
         .map((tag) => tag.trim())
         .where((tag) => tag.isNotEmpty && tag.length <= 24)
@@ -530,6 +592,7 @@ class NextCommunityRepository implements CommunityRepository {
             'content': _paragraphsToHtml(
               content ?? '',
               images: validImages ?? const [],
+              mentions: patch.mentions ?? const [],
             ),
           'topic': ?subject,
           'tags': ?cleanTags,

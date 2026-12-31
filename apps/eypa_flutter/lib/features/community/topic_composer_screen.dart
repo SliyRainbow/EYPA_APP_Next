@@ -3,10 +3,12 @@ import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../design_system/components/media_image.dart';
+import '../../domain/models/comment.dart';
 import '../../domain/models/community_post.dart';
 import '../../domain/models/message_content.dart';
 import '../../domain/models/user_center.dart';
 import '../../platform/images/image_picker_service.dart';
+import '../comments/mention_picker.dart';
 import '../messaging/smiley_picker.dart';
 
 enum _TopicImageStatus { uploading, uploaded, failed }
@@ -41,6 +43,7 @@ class TopicComposerScreen extends StatefulWidget {
     this.imagePicker,
     this.onUploadImage,
     this.imageCache,
+    this.onSearchMentionUsers,
   });
 
   static const int maxImages = 6;
@@ -54,6 +57,7 @@ class TopicComposerScreen extends StatefulWidget {
   final ImagePickerService? imagePicker;
   final Future<String> Function(UploadableImage image)? onUploadImage;
   final MediaImageCache? imageCache;
+  final MentionUserSearch? onSearchMentionUsers;
 
   bool get isEditing => editingPost != null;
 
@@ -82,6 +86,8 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
   String? _error;
   late final List<String> _tags;
   late final List<_TopicImageAttachment> _attachments;
+  late final List<CommentMention> _mentions;
+  ActiveMentionQuery? _activeMention;
   int _attachmentSeq = 0;
   late final String _initialTitle;
   late final String _initialBody;
@@ -90,6 +96,8 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
   late final bool _initialIsQuestion;
   late final List<String> _initialTags;
   late final List<String> _initialImages;
+
+  bool get _canMention => widget.onSearchMentionUsers != null;
 
   bool get _canAttachImages =>
       widget.imagePicker != null && widget.onUploadImage != null;
@@ -185,11 +193,14 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
 
     _title = TextEditingController(text: _initialTitle)
       ..addListener(_syncDirty);
-    _body = TextEditingController(text: _initialBody)..addListener(_syncDirty);
+    _body = TextEditingController(text: _initialBody)
+      ..addListener(_syncDirty)
+      ..addListener(_syncActiveMention);
     _subjectInput = TextEditingController(text: _initialSubject)
       ..addListener(_syncDirty);
     _tagInput.addListener(_syncDirty);
     _tags = [..._initialTags];
+    _mentions = [...?editing?.editableMentions];
     _attachments = [
       for (var i = 0; i < _initialImages.length; i++)
         _TopicImageAttachment(
@@ -220,6 +231,7 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
   void dispose() {
     _title.removeListener(_syncDirty);
     _body.removeListener(_syncDirty);
+    _body.removeListener(_syncActiveMention);
     _subjectInput.removeListener(_syncDirty);
     _tagInput.removeListener(_syncDirty);
     _title.dispose();
@@ -236,6 +248,56 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
 
   void _insertSmiley(Smiley smiley) {
     insertSmileyIntoController(_body, smiley);
+  }
+
+  void _syncActiveMention() {
+    final next = _canMention ? detectActiveMentionQuery(_body.value) : null;
+    if (next?.start == _activeMention?.start &&
+        next?.end == _activeMention?.end &&
+        next?.query == _activeMention?.query) {
+      return;
+    }
+    if (mounted) {
+      setState(() => _activeMention = next);
+    }
+  }
+
+  void _insertMention(CommentMention mention, {ActiveMentionQuery? replacing}) {
+    final inserted = insertMentionIntoController(
+      _body,
+      mention,
+      replacing: replacing,
+    );
+    if (!inserted) return;
+    _mentions.add(CommentMention(id: mention.id, name: mention.name.trim()));
+    setState(() => _activeMention = null);
+  }
+
+  Future<void> _openMentionPicker() async {
+    final searchUsers = widget.onSearchMentionUsers;
+    if (searchUsers == null || _submitting) return;
+    final replacing = _activeMention;
+    if (_showSmileys) {
+      setState(() => _showSmileys = false);
+    }
+    final picked = await showMentionPickerSheet(
+      context,
+      searchUsers: searchUsers,
+      initialQuery: replacing?.query ?? '',
+    );
+    if (!mounted) return;
+    if (picked != null) {
+      _insertMention(picked, replacing: replacing);
+    }
+    _bodyFocus.requestFocus();
+  }
+
+  List<CommentMention> _resolvedMentions(String body) {
+    if (_mentions.isEmpty || body.isEmpty) return const [];
+    return [
+      for (final claim in claimCommentMentions(body, _mentions))
+        CommentMention(id: claim.id, name: claim.name),
+    ];
   }
 
   Future<void> _pickAndUploadImage() async {
@@ -426,6 +488,7 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
       _error = null;
     });
     try {
+      final resolvedMentions = _resolvedMentions(body);
       final CommunityPost result;
       if (widget.isEditing) {
         result = await widget.onUpdate!(
@@ -435,6 +498,7 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
             subject: subject,
             tags: _tags,
             images: uploadedImages,
+            mentions: resolvedMentions,
             version: widget.editingPost!.version,
           ),
         );
@@ -449,6 +513,7 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
             poll: pollDraft,
             tags: _tags,
             images: uploadedImages,
+            mentions: resolvedMentions,
           ),
         );
       }
@@ -679,6 +744,16 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
                             ),
                             label: Text(_showSmileys ? '返回键盘' : '插入表情'),
                           ),
+                        if (_canMention)
+                          OutlinedButton.icon(
+                            key: const ValueKey('topic-mention-button'),
+                            onPressed: _submitting ? null : _openMentionPicker,
+                            icon: const Icon(
+                              Icons.alternate_email_rounded,
+                              size: 18,
+                            ),
+                            label: const Text('提及用户'),
+                          ),
                       ],
                     ),
                     const SizedBox(height: 8),
@@ -731,6 +806,17 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
                   ],
                 ),
               ),
+              if (_canMention && _activeMention != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: MentionSuggestionStrip(
+                    query: _activeMention!.query,
+                    searchUsers: widget.onSearchMentionUsers!,
+                    onSelected: (mention) =>
+                        _insertMention(mention, replacing: _activeMention),
+                    onOpenPicker: _openMentionPicker,
+                  ),
+                ),
               if (_showSmileys && widget.smileyCategories.isNotEmpty)
                 SizedBox(
                   height: 210,

@@ -1,3 +1,5 @@
+import 'comment.dart';
+
 enum CommunityFeed { latest, popular, featured, question, poll }
 
 enum CommunitySort {
@@ -192,8 +194,10 @@ class CreateForumTopic {
     this.poll,
     Iterable<String> tags = const [],
     Iterable<String> images = const [],
+    Iterable<CommentMention> mentions = const [],
   }) : tags = List.unmodifiable(tags),
-       images = List.unmodifiable(images);
+       images = List.unmodifiable(images),
+       mentions = List.unmodifiable(mentions);
 
   final String boardSlug;
   final String title;
@@ -203,6 +207,7 @@ class CreateForumTopic {
   final ForumPollDraft? poll;
   final List<String> tags;
   final List<String> images;
+  final List<CommentMention> mentions;
 }
 
 class UpdateForumTopic {
@@ -212,15 +217,18 @@ class UpdateForumTopic {
     this.subject,
     Iterable<String>? tags,
     Iterable<String>? images,
+    Iterable<CommentMention>? mentions,
     this.version,
   }) : tags = tags == null ? null : List.unmodifiable(tags),
-       images = images == null ? null : List.unmodifiable(images);
+       images = images == null ? null : List.unmodifiable(images),
+       mentions = mentions == null ? null : List.unmodifiable(mentions);
 
   final String? title;
   final String? content;
   final String? subject;
   final List<String>? tags;
   final List<String>? images;
+  final List<CommentMention>? mentions;
   final int? version;
 }
 
@@ -238,6 +246,8 @@ class CommunityPost {
     this._resolveEditableText,
     this._editableImages = const [],
     this._resolveEditableImages,
+    this._editableMentions = const [],
+    this._resolveEditableMentions,
     this.boardSlug = '',
     this.topicSubject = '',
     this.type = 'DISCUSSION',
@@ -266,6 +276,8 @@ class CommunityPost {
   final String Function()? _resolveEditableText;
   final List<String> _editableImages;
   final List<String> Function()? _resolveEditableImages;
+  final List<CommentMention> _editableMentions;
+  final List<CommentMention> Function()? _resolveEditableMentions;
   final String plate, boardSlug, topicSubject, type, date, lastActive, cover;
   final ForumPoll? poll;
   final bool canReply, isSticky, isFeatured, solved, isFavorited;
@@ -275,6 +287,8 @@ class CommunityPost {
   String get editableText => _resolveEditableText?.call() ?? _editableText;
   List<String> get editableImages =>
       _resolveEditableImages?.call() ?? _editableImages;
+  List<CommentMention> get editableMentions =>
+      _resolveEditableMentions?.call() ?? _editableMentions;
   bool get isQuestion => type.toUpperCase() == 'QUESTION';
 
   CommunityPost copyWith({
@@ -293,6 +307,8 @@ class CommunityPost {
     resolveEditableText: _resolveEditableText,
     editableImages: _editableImages,
     resolveEditableImages: _resolveEditableImages,
+    editableMentions: _editableMentions,
+    resolveEditableMentions: _resolveEditableMentions,
     plate: plate,
     boardSlug: boardSlug,
     topicSubject: topicSubject,
