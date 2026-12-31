@@ -1,11 +1,17 @@
+import 'dart:async';
+
 import 'package:eypa/data/demo/demo_repositories.dart';
 import 'package:eypa/design_system/app_theme.dart';
 import 'package:eypa/domain/models/collection_folder.dart';
 import 'package:eypa/domain/models/commerce.dart';
+import 'package:eypa/domain/models/recommendation_preferences.dart';
+import 'package:eypa/domain/models/user_center.dart';
 import 'package:eypa/domain/models/user_profile.dart';
 import 'package:eypa/features/collections/collection_folder_dialog.dart';
+import 'package:eypa/features/discover/interest_onboarding_sheet.dart';
 import 'package:eypa/features/mall/address_editor_sheet.dart';
 import 'package:eypa/features/mall/orders_screen.dart';
+import 'package:eypa/features/pass/access_pass_screen.dart';
 import 'package:eypa/features/profile/edit_profile_sheet.dart';
 import 'package:eypa/features/profile/profile_view_model.dart';
 import 'package:eypa/features/resources/collection_picker_sheet.dart';
@@ -29,6 +35,53 @@ class _WritableProfileRepository extends DemoProfileRepository {
       location: patch.location ?? current.location,
       birthday: patch.birthday ?? current.birthday,
       isCurrentUser: true,
+    );
+  }
+}
+
+class _PointsProfileRepository extends DemoProfileRepository {
+  @override
+  Future<UserProfile> getMyProfile() async =>
+      const UserProfile(1, 'member', '', '', '', points: '200');
+}
+
+class _ControlledPassUserCenter extends DemoUserCenterRepository {
+  Future<WalletPurchaseReceipt> Function()? onPurchasePass;
+
+  @override
+  Future<AccessPassOverview> passOverview() async => AccessPassOverview(
+    pass: null,
+    plans: const [
+      AccessPassPlan(
+        id: 1,
+        name: '基础通行证月卡',
+        description: '积分兑换畅享社区内容',
+        rating: PassRating.teen,
+        durationDays: 30,
+        pricePoints: 100,
+        change: PassChangeKind.grant,
+      ),
+    ],
+  );
+
+  @override
+  Future<WalletPurchaseReceipt> purchasePass({
+    required int planId,
+    required WalletPaymentMethod method,
+    required String confirmedPrice,
+    bool acceptShorterPass = false,
+    bool ageAttested = false,
+  }) {
+    final handler = onPurchasePass;
+    if (handler != null) return handler();
+    return Future.value(
+      WalletPurchaseReceipt(
+        purchaseNo: 'PASS-1',
+        itemOrPlanId: planId,
+        paymentMethod: method,
+        paidPoints: 100,
+        expiresAt: '2027-01-29',
+      ),
     );
   }
 }
@@ -423,5 +476,199 @@ void main() {
         expect(find.text('评价商品'), findsNothing);
       },
     );
+  });
+
+  group('PassPurchaseSheet PopScope guard', () {
+    testWidgets(
+      'displays 确认兑换 label, allows pop when idle, blocks pop while submitting, and re-enables pop after error',
+      (tester) async {
+        final profiles = _PointsProfileRepository();
+        final userCenter = _ControlledPassUserCenter();
+        final deps = testDependencies(
+          userCenter: userCenter,
+          profiles: profiles,
+        );
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          deps.dispose();
+        });
+        await deps.session.authorize();
+        deps.session.syncProfile(await profiles.getMyProfile());
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: AccessPassScreen(
+              repository: userCenter,
+              profiles: profiles,
+              session: deps.session,
+              onLogin: () {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Open sheet: verify points-only 确认兑换 label and idle PopScope allows pop.
+        await tester.tap(find.text('立即开通'));
+        await tester.pumpAndSettle();
+        final confirmButton = find.byKey(
+          const ValueKey('pass-confirm-purchase'),
+        );
+        expect(confirmButton, findsOneWidget);
+        expect(find.text('确认兑换'), findsOneWidget);
+        expect(find.text('确认支付'), findsNothing);
+
+        final idleScope = tester.widget<PopScope<Object?>>(
+          find.byWidgetPredicate((widget) => widget is PopScope<Object?>),
+        );
+        expect(idleScope.canPop, isTrue);
+
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(confirmButton, findsNothing);
+
+        // 2. While purchasePass is in flight, PopScope blocks dismissal.
+        final completer = Completer<WalletPurchaseReceipt>();
+        userCenter.onPurchasePass = () => completer.future;
+
+        await tester.tap(find.text('立即开通'));
+        await tester.pumpAndSettle();
+        await tester.tap(confirmButton);
+        await tester.pump();
+
+        final inFlightScope = tester.widget<PopScope<Object?>>(
+          find.byWidgetPredicate((widget) => widget is PopScope<Object?>),
+        );
+        expect(inFlightScope.canPop, isFalse);
+
+        await tester.binding.handlePopRoute();
+        await tester.pump();
+        expect(confirmButton, findsOneWidget);
+
+        // 3. Once submission settles with an error, PopScope re-enables pop.
+        completer.completeError(Exception('network timeout'));
+        await tester.pumpAndSettle();
+
+        final settledScope = tester.widget<PopScope<Object?>>(
+          find.byWidgetPredicate((widget) => widget is PopScope<Object?>),
+        );
+        expect(settledScope.canPop, isTrue);
+
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(confirmButton, findsNothing);
+      },
+    );
+  });
+
+  group('InterestOnboardingSheet PopScope guard', () {
+    testWidgets('allows pop when idle and blocks pop while saving or skipping', (
+      tester,
+    ) async {
+      final overview = InterestOverview(
+        onboardingPending: true,
+        options: const [
+          InterestOption(tagId: 1, name: '动画', selected: true),
+          InterestOption(tagId: 2, name: '音乐', selected: false),
+        ],
+      );
+      Future<void> Function(List<int>)? onSaveHandler;
+      Future<void> Function()? onSkipHandler;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () {
+                  showModalBottomSheet<bool>(
+                    context: context,
+                    isScrollControlled: true,
+                    useSafeArea: true,
+                    showDragHandle: true,
+                    builder: (_) => InterestOnboardingSheet(
+                      overview: overview,
+                      onSave: (ids) => onSaveHandler!(ids),
+                      onSkip: () => onSkipHandler!(),
+                    ),
+                  );
+                },
+                child: const Text('打开兴趣引导'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final sheetFinder = find.byKey(
+        const ValueKey('interest-onboarding-sheet'),
+      );
+
+      // 1. Idle sheet allows pop.
+      await tester.tap(find.text('打开兴趣引导'));
+      await tester.pumpAndSettle();
+      expect(sheetFinder, findsOneWidget);
+      final idleScope = tester.widget<PopScope<Object?>>(
+        find.byWidgetPredicate((widget) => widget is PopScope<Object?>),
+      );
+      expect(idleScope.canPop, isTrue);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(sheetFinder, findsNothing);
+
+      // 2. While onSave is in flight, PopScope blocks pop; after error it allows pop.
+      final saveCompleter = Completer<void>();
+      onSaveHandler = (_) => saveCompleter.future;
+
+      await tester.tap(find.text('打开兴趣引导'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('onboarding-save-button')));
+      await tester.pump();
+
+      final savingScope = tester.widget<PopScope<Object?>>(
+        find.byWidgetPredicate((widget) => widget is PopScope<Object?>),
+      );
+      expect(savingScope.canPop, isFalse);
+
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(sheetFinder, findsOneWidget);
+
+      saveCompleter.completeError(Exception('save failed'));
+      await tester.pumpAndSettle();
+
+      final afterErrorScope = tester.widget<PopScope<Object?>>(
+        find.byWidgetPredicate((widget) => widget is PopScope<Object?>),
+      );
+      expect(afterErrorScope.canPop, isTrue);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(sheetFinder, findsNothing);
+
+      // 3. While onSkip is in flight, PopScope blocks pop; on completion sheet pops cleanly.
+      final skipCompleter = Completer<void>();
+      onSkipHandler = () => skipCompleter.future;
+
+      await tester.tap(find.text('打开兴趣引导'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('onboarding-skip-button')));
+      await tester.pump();
+
+      final skippingScope = tester.widget<PopScope<Object?>>(
+        find.byWidgetPredicate((widget) => widget is PopScope<Object?>),
+      );
+      expect(skippingScope.canPop, isFalse);
+
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(sheetFinder, findsOneWidget);
+
+      skipCompleter.complete();
+      await tester.pumpAndSettle();
+      expect(sheetFinder, findsNothing);
+    });
   });
 }
