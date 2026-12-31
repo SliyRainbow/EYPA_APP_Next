@@ -180,14 +180,48 @@ class _ProfileScreenState extends State<ProfileScreen>
     }
   }
 
+  Future<bool?> _confirmBlock() {
+    final rawName = widget.model.profile?.name.trim() ?? '';
+    final targetName = rawName.isEmpty ? '该用户' : rawName;
+    return showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('拉黑用户'),
+        content: Text(
+          '拉黑 $targetName 后，双方将无法互相发送私信、关注、评论或提及对方，且会自动解除互相关注关系。你可以随时在聊天页、用户主页或隐私设置中解除拉黑。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('确认拉黑'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _toggleBlock() async {
     if (!widget.model.isLoggedIn) {
       widget.onLogin();
       return;
     }
+    final owner = widget.model.session.generation;
     final wasBlocked = widget.model.blocked;
+    if (!wasBlocked) {
+      final confirmed = await _confirmBlock();
+      if (confirmed != true ||
+          !mounted ||
+          owner != widget.model.session.generation ||
+          widget.model.blocked != wasBlocked) {
+        return;
+      }
+    }
     final ok = await widget.model.toggleBlock();
-    if (!mounted || !ok) return;
+    if (!mounted || !ok || owner != widget.model.session.generation) return;
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text(wasBlocked ? '已解除拉黑该用户' : '已拉黑该用户')));
