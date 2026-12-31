@@ -97,6 +97,93 @@ class NextMessageRepository
   static String _payloadText(JsonMap payload, String key) =>
       plainText(payload[key]).trim();
 
+  static final RegExp _whitespacePattern = RegExp(r'\s+');
+
+  static String _previewText(dynamic value) => nextMessagePreview(
+    plainText(value),
+  ).replaceAll(_whitespacePattern, ' ').trim();
+
+  static String _firstPreviewText(JsonMap payload, List<String> keys) {
+    for (final key in keys) {
+      final text = _previewText(payload[key]);
+      if (text.isNotEmpty) return text;
+    }
+    return '';
+  }
+
+  static String _titled(String prefix, String subject) =>
+      subject.isNotEmpty ? '$prefix · $subject' : prefix;
+
+  static ({String title, String body})? _forumOrCommentCopy(
+    String rawType,
+    JsonMap payload,
+    String subjectTitle,
+  ) {
+    final reason = _previewText(payload['reason']);
+    switch (rawType) {
+      case 'FORUM_TOPIC_APPROVED':
+        return (title: _titled('帖子审核通过', subjectTitle), body: '你的帖子已通过审核，已经公开');
+      case 'FORUM_TOPIC_REJECTED':
+        return (
+          title: _titled('帖子未通过审核', subjectTitle),
+          body: reason.isNotEmpty
+              ? '你的帖子未通过审核，修改后可以重新提交 · 原因：$reason'
+              : '你的帖子未通过审核，修改后可以重新提交',
+        );
+      case 'FORUM_TOPIC_FEATURED':
+        return (title: _titled('帖子已被设为精华', subjectTitle), body: '你的帖子已被设为精华');
+      case 'FORUM_TOPIC_MOVED':
+        final boardName = _previewText(payload['boardName']);
+        return (
+          title: _titled('帖子已被移动板块', subjectTitle),
+          body: boardName.isNotEmpty
+              ? '你的帖子已被移动至「$boardName」板块'
+              : '你的帖子已被移动至其他板块',
+        );
+      case 'FORUM_ACCEPT':
+        return (title: _titled('回复已被采纳', subjectTitle), body: '你的回复已被采纳为最佳答案');
+      case 'FORUM_TOPIC_SCORED':
+        return (title: _titled('帖子收到评分', subjectTitle), body: '你的帖子收到了新的评分');
+      case 'FORUM_REPLY_HIGHLIGHTED':
+        return (title: _titled('回复已被高亮', subjectTitle), body: '你的回复已被设为高亮');
+      case 'FORUM_MODERATOR_APPROVED':
+        final boardTitle = subjectTitle.isNotEmpty
+            ? subjectTitle
+            : _previewText(payload['boardName']);
+        final lead = boardTitle.isNotEmpty
+            ? '你申请成为「$boardTitle」版主已通过'
+            : '你的版主申请已通过';
+        return (
+          title: _titled('版主申请已通过', boardTitle),
+          body: reason.isNotEmpty ? '$lead · 原因：$reason' : lead,
+        );
+      case 'FORUM_MODERATOR_REJECTED':
+        final boardTitle = subjectTitle.isNotEmpty
+            ? subjectTitle
+            : _previewText(payload['boardName']);
+        final lead = boardTitle.isNotEmpty
+            ? '你申请成为「$boardTitle」版主未通过'
+            : '你的版主申请未通过';
+        return (
+          title: _titled('版主申请未通过', boardTitle),
+          body: reason.isNotEmpty ? '$lead · 原因：$reason' : lead,
+        );
+      case 'COMMENT_DELETED':
+        final excerpt = _previewText(payload['excerpt']);
+        final parts = <String>[
+          '你的评论已被管理员删除',
+          if (reason.isNotEmpty) '原因：$reason',
+          if (excerpt.isNotEmpty) '评论内容：$excerpt',
+        ];
+        return (
+          title: _titled('评论已被删除', subjectTitle),
+          body: parts.join(' · '),
+        );
+      default:
+        return null;
+    }
+  }
+
   static ({String title, String lead})? _commerceOrReviewCopy(
     String rawType,
     String rawTargetType,
@@ -260,10 +347,13 @@ class NextMessageRepository
         targetSection = 'reports';
       }
     }
-    final subjectTitle = plainText(
-      payload['topicTitle'] ?? payload['articleTitle'] ?? payload['title'],
-    ).trim();
+    final subjectTitle = _firstPreviewText(payload, const [
+      'topicTitle',
+      'articleTitle',
+      'title',
+    ]);
     final commerceOrReview = _commerceOrReviewCopy(rawType, rawTargetType);
+    final forumOrComment = _forumOrCommentCopy(rawType, payload, subjectTitle);
     final fallbackTitle = isModeration
         ? switch (rawType) {
             'MODERATION_REPORT_RESOLVED' ||
@@ -274,8 +364,12 @@ class NextMessageRepository
             'MODERATION_APPEAL_REJECTED' => '处罚申诉结果',
             _ => '社区治理通知',
           }
-        : commerceOrReview?.title ?? '社区通知';
-    final title = rawType.startsWith('CONTENT_') && commerceOrReview != null
+        : rawType == 'FORUM_REPLY_LIKE'
+        ? '回复收到点赞'
+        : forumOrComment?.title ?? commerceOrReview?.title ?? '社区通知';
+    final title = forumOrComment != null
+        ? forumOrComment.title
+        : rawType.startsWith('CONTENT_') && commerceOrReview != null
         ? (subjectTitle.isNotEmpty
               ? '${commerceOrReview.title} · $subjectTitle'
               : commerceOrReview.title)
@@ -293,8 +387,10 @@ class NextMessageRepository
       ),
     );
     final trimmedBody = rawBody.trim();
-    final String body;
-    if (commerceOrReview != null) {
+    final String formattedBody;
+    if (forumOrComment != null) {
+      formattedBody = forumOrComment.body;
+    } else if (commerceOrReview != null) {
       final parts = <String>[
         if (commerceOrReview.lead.isNotEmpty) commerceOrReview.lead,
         ..._commerceDetails(rawType, rawTargetType, payload),
@@ -305,18 +401,28 @@ class NextMessageRepository
           rawTargetType != 'WITHDRAWAL') {
         parts.add(trimmedBody);
       }
-      body = parts.isNotEmpty ? parts.join(' · ') : rawBody;
+      formattedBody = parts.isNotEmpty ? parts.join(' · ') : rawBody;
     } else {
-      body = switch (rawType) {
+      formattedBody = switch (rawType) {
         'ARTICLE_LIKE' =>
           trimmedBody.isNotEmpty
               ? '赞了你的作品：$trimmedBody'
               : (subjectTitle.isNotEmpty ? '赞了你的作品《$subjectTitle》' : '赞了你的作品'),
         'ARTICLE_COMMENT_LIKE' =>
           trimmedBody.isNotEmpty ? '赞了你的评论：$trimmedBody' : '赞了你的评论',
+        'FORUM_REPLY_LIKE' => () {
+          final replyExcerpt = _firstPreviewText(payload, const [
+            'excerpt',
+            'summary',
+            'content',
+            'message',
+          ]);
+          return replyExcerpt.isNotEmpty ? '赞了你的回复：$replyExcerpt' : '赞了你的回复';
+        }(),
         _ => rawBody,
       };
     }
+    final body = formattedBody.trim().isNotEmpty ? formattedBody : '请查看通知详情';
     return MessageSummary(
       '${identifier(value['id'])}',
       title,

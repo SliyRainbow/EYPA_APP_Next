@@ -568,6 +568,8 @@ void main() {
           expect(slice.items[3].targetKind, NotificationTargetKind.none);
 
           // COMMENT_DELETED navigates back to article but drops deleted commentId.
+          expect(slice.items[4].title, '评论已被删除 · 讨论帖');
+          expect(slice.items[4].body, '你的评论已被管理员删除');
           expect(slice.items[4].targetKind, NotificationTargetKind.article);
           expect(slice.items[4].targetResourceKind, ResourceKind.music);
           expect(slice.items[4].targetCommentId, isNull);
@@ -575,4 +577,570 @@ void main() {
       );
     },
   );
+
+  group('NextMessageRepository forum and comment notification formatting', () {
+    test(
+      'formats all 9 forum lifecycle and governance notification types via REST',
+      () async {
+        final fixture = NextFixture((request) {
+          expect(request.method, 'GET');
+          expect(request.url.path, '/api/v1/messages/notifications');
+          return {
+            'list': [
+              {
+                'id': '6001',
+                'type': 'FORUM_TOPIC_APPROVED',
+                'targetType': 'TOPIC',
+                'targetId': '101',
+                'read': false,
+                'createdAt': '2026-12-31T09:00:00Z',
+                'payload': {'topicTitle': '新手作曲指南'},
+              },
+              {
+                'id': '6002',
+                'type': 'FORUM_TOPIC_REJECTED',
+                'targetType': 'TOPIC',
+                'targetId': '102',
+                'read': false,
+                'createdAt': '2026-12-31T09:01:00Z',
+                'payload': {
+                  'topicTitle': '转载合集',
+                  'reason': '<p>请补充\n  原始出处</p>',
+                },
+              },
+              {
+                'id': '6003',
+                'type': 'FORUM_TOPIC_REJECTED',
+                'targetType': 'TOPIC',
+                'targetId': '103',
+                'read': false,
+                'createdAt': '2026-12-31T09:02:00Z',
+                'payload': {'topicTitle': '草稿测试', 'reason': '   '},
+              },
+              {
+                'id': '6004',
+                'type': 'FORUM_TOPIC_FEATURED',
+                'targetType': 'TOPIC',
+                'targetId': '104',
+                'read': false,
+                'createdAt': '2026-12-31T09:03:00Z',
+                'payload': {'topicTitle': '年度同人音乐盘点'},
+              },
+              {
+                'id': '6005',
+                'type': 'FORUM_TOPIC_MOVED',
+                'targetType': 'TOPIC',
+                'targetId': '105',
+                'read': false,
+                'createdAt': '2026-12-31T09:04:00Z',
+                'payload': {
+                  'topicTitle': '求助混音插件',
+                  'boardName': '<b>音乐</b>  交流区',
+                },
+              },
+              {
+                'id': '6006',
+                'type': 'FORUM_TOPIC_MOVED',
+                'targetType': 'TOPIC',
+                'targetId': '106',
+                'read': false,
+                'createdAt': '2026-12-31T09:05:00Z',
+                'payload': {'topicTitle': '旧帖归档', 'boardName': ''},
+              },
+              {
+                'id': '6007',
+                'type': 'FORUM_ACCEPT',
+                'targetType': 'TOPIC',
+                'targetId': '107',
+                'read': false,
+                'createdAt': '2026-12-31T09:06:00Z',
+                'payload': {'topicTitle': '如何配置音频采样率'},
+              },
+              {
+                'id': '6008',
+                'type': 'FORUM_TOPIC_SCORED',
+                'targetType': 'TOPIC',
+                'targetId': '108',
+                'read': false,
+                'createdAt': '2026-12-31T09:07:00Z',
+                'payload': {'topicTitle': '原创编曲分享'},
+              },
+              {
+                'id': '6009',
+                'type': 'FORUM_REPLY_HIGHLIGHTED',
+                'targetType': 'TOPIC',
+                'targetId': '109',
+                'read': false,
+                'createdAt': '2026-12-31T09:08:00Z',
+                'payload': {'topicTitle': '社区活动征集'},
+              },
+              {
+                'id': '6010',
+                'type': 'FORUM_MODERATOR_APPROVED',
+                'targetType': 'BOARD',
+                'targetId': '12',
+                'actorId': null,
+                'read': false,
+                'createdAt': '2026-12-31T09:09:00Z',
+                'payload': {'title': '同人音乐区', 'reason': '长期活跃且经验丰富'},
+              },
+              {
+                'id': '6011',
+                'type': 'FORUM_MODERATOR_APPROVED',
+                'targetType': 'BOARD',
+                'targetId': '13',
+                'actorId': null,
+                'read': true,
+                'createdAt': '2026-12-31T09:10:00Z',
+                'payload': {'title': '绘画交流区'},
+              },
+              {
+                'id': '6012',
+                'type': 'FORUM_MODERATOR_REJECTED',
+                'targetType': 'BOARD',
+                'targetId': '14',
+                'actorId': null,
+                'read': false,
+                'createdAt': '2026-12-31T09:11:00Z',
+                'payload': {'title': '综合讨论区', 'reason': '<p>近期在线时间不足</p>'},
+              },
+              {
+                'id': '6013',
+                'type': 'FORUM_MODERATOR_REJECTED',
+                'targetType': 'BOARD',
+                'targetId': '15',
+                'actorId': null,
+                'read': false,
+                'createdAt': '2026-12-31T09:12:00Z',
+                'payload': {'title': '文学创作区', 'reason': ''},
+              },
+            ],
+            'hasMore': false,
+          };
+        });
+        addTearDown(fixture.dispose);
+        await fixture.session.authorize();
+        final repo = NextMessageRepository(fixture.client);
+        addTearDown(repo.dispose);
+
+        final slice = await repo.page(
+          1,
+          private: false,
+          folder: MessageFolder.system,
+        );
+        expect(slice.items, hasLength(13));
+
+        expect(slice.items[0].title, '帖子审核通过 · 新手作曲指南');
+        expect(slice.items[0].body, '你的帖子已通过审核，已经公开');
+        expect(slice.items[0].targetKind, NotificationTargetKind.topic);
+        expect(slice.items[0].targetId, 101);
+
+        expect(slice.items[1].title, '帖子未通过审核 · 转载合集');
+        expect(slice.items[1].body, '你的帖子未通过审核，修改后可以重新提交 · 原因：请补充 原始出处');
+        expect(slice.items[1].targetKind, NotificationTargetKind.topic);
+
+        expect(slice.items[2].title, '帖子未通过审核 · 草稿测试');
+        expect(slice.items[2].body, '你的帖子未通过审核，修改后可以重新提交');
+        expect(slice.items[2].body, isNot(contains('原因：')));
+
+        expect(slice.items[3].title, '帖子已被设为精华 · 年度同人音乐盘点');
+        expect(slice.items[3].body, '你的帖子已被设为精华');
+        expect(slice.items[3].targetKind, NotificationTargetKind.topic);
+
+        expect(slice.items[4].title, '帖子已被移动板块 · 求助混音插件');
+        expect(slice.items[4].body, '你的帖子已被移动至「音乐 交流区」板块');
+        expect(slice.items[4].targetKind, NotificationTargetKind.topic);
+
+        expect(slice.items[5].title, '帖子已被移动板块 · 旧帖归档');
+        expect(slice.items[5].body, '你的帖子已被移动至其他板块');
+
+        expect(slice.items[6].title, '回复已被采纳 · 如何配置音频采样率');
+        expect(slice.items[6].body, '你的回复已被采纳为最佳答案');
+        expect(slice.items[6].targetKind, NotificationTargetKind.topic);
+
+        expect(slice.items[7].title, '帖子收到评分 · 原创编曲分享');
+        expect(slice.items[7].body, '你的帖子收到了新的评分');
+        expect(slice.items[7].targetKind, NotificationTargetKind.topic);
+
+        expect(slice.items[8].title, '回复已被高亮 · 社区活动征集');
+        expect(slice.items[8].body, '你的回复已被设为高亮');
+        expect(slice.items[8].targetKind, NotificationTargetKind.topic);
+
+        expect(slice.items[9].title, '版主申请已通过 · 同人音乐区');
+        expect(slice.items[9].body, '你申请成为「同人音乐区」版主已通过 · 原因：长期活跃且经验丰富');
+        expect(slice.items[9].targetKind, NotificationTargetKind.none);
+
+        expect(slice.items[10].title, '版主申请已通过 · 绘画交流区');
+        expect(slice.items[10].body, '你申请成为「绘画交流区」版主已通过');
+        expect(slice.items[10].body, isNot(contains('原因：')));
+
+        expect(slice.items[11].title, '版主申请未通过 · 综合讨论区');
+        expect(slice.items[11].body, '你申请成为「综合讨论区」版主未通过 · 原因：近期在线时间不足');
+        expect(slice.items[11].targetKind, NotificationTargetKind.none);
+
+        expect(slice.items[12].title, '版主申请未通过 · 文学创作区');
+        expect(slice.items[12].body, '你申请成为「文学创作区」版主未通过');
+        expect(slice.items[12].body, isNot(contains('原因：')));
+      },
+    );
+
+    test(
+      'formats FORUM_REPLY_LIKE with sanitized excerpt and blank fallback',
+      () async {
+        final fixture = NextFixture((_) {
+          return {
+            'list': [
+              {
+                'id': '6101',
+                'type': 'FORUM_REPLY_LIKE',
+                'targetType': 'TOPIC',
+                'targetId': '201',
+                'read': false,
+                'createdAt': '2026-12-31T09:20:00Z',
+                'payload': {
+                  'topicTitle': '编曲技巧交流',
+                  'actorName': '音游玩家',
+                  'excerpt': '<p>这个和弦进行\n  太好听了 [g=pony/pp_smile.gif]</p>',
+                },
+              },
+              {
+                'id': '6102',
+                'type': 'FORUM_REPLY_LIKE',
+                'targetType': 'TOPIC',
+                'targetId': '202',
+                'read': false,
+                'createdAt': '2026-12-31T09:21:00Z',
+                'payload': {
+                  'topicTitle': '编曲技巧交流',
+                  'actorName': '路人甲',
+                  'excerpt': '<p>   </p>',
+                },
+              },
+              {
+                'id': '6103',
+                'type': 'FORUM_REPLY_LIKE',
+                'targetType': 'TOPIC',
+                'targetId': '203',
+                'read': true,
+                'createdAt': '2026-12-31T09:22:00Z',
+                'payload': {},
+              },
+            ],
+            'hasMore': false,
+          };
+        });
+        addTearDown(fixture.dispose);
+        await fixture.session.authorize();
+        final repo = NextMessageRepository(fixture.client);
+        addTearDown(repo.dispose);
+
+        final slice = await repo.page(
+          1,
+          private: false,
+          folder: MessageFolder.likes,
+        );
+        expect(slice.items, hasLength(3));
+
+        expect(slice.items[0].title, '音游玩家 · 编曲技巧交流');
+        expect(slice.items[0].body, '赞了你的回复：这个和弦进行 太好听了 [表情]');
+        expect(slice.items[0].targetKind, NotificationTargetKind.topic);
+        expect(slice.items[0].targetId, 201);
+
+        expect(slice.items[1].title, '路人甲 · 编曲技巧交流');
+        expect(slice.items[1].body, '赞了你的回复');
+        expect(slice.items[1].targetKind, NotificationTargetKind.topic);
+
+        expect(slice.items[2].title, '回复收到点赞');
+        expect(slice.items[2].body, '赞了你的回复');
+      },
+    );
+
+    test(
+      'formats COMMENT_DELETED preserving both reason and excerpt while keeping article routing and null commentId',
+      () async {
+        final fixture = NextFixture((_) {
+          return {
+            'list': [
+              {
+                'id': '6201',
+                'type': 'COMMENT_DELETED',
+                'targetType': 'ARTICLE',
+                'targetId': '301',
+                'actorId': null,
+                'read': false,
+                'createdAt': '2026-12-31T09:30:00Z',
+                'payload': {
+                  'title': '星空下的独奏',
+                  'articleType': 'MUSIC',
+                  'commentId': '9001',
+                  'reason': '<b>包含广告引流</b>',
+                  'excerpt': '<p>点击链接\n  免费领取</p>',
+                },
+              },
+              {
+                'id': '6202',
+                'type': 'COMMENT_DELETED',
+                'targetType': 'ARTICLE',
+                'targetId': '302',
+                'actorId': null,
+                'read': false,
+                'createdAt': '2026-12-31T09:31:00Z',
+                'payload': {
+                  'title': '画集赏析',
+                  'articleType': 'GALLERY',
+                  'commentId': '9002',
+                  'reason': '违反社区友善规范',
+                },
+              },
+              {
+                'id': '6203',
+                'type': 'COMMENT_DELETED',
+                'targetType': 'ARTICLE',
+                'targetId': '303',
+                'actorId': null,
+                'read': false,
+                'createdAt': '2026-12-31T09:32:00Z',
+                'payload': {
+                  'title': '游戏评测',
+                  'articleType': 'GAME',
+                  'commentId': '9003',
+                  'excerpt': '剧透内容',
+                },
+              },
+            ],
+            'hasMore': false,
+          };
+        });
+        addTearDown(fixture.dispose);
+        await fixture.session.authorize();
+        final repo = NextMessageRepository(fixture.client);
+        addTearDown(repo.dispose);
+
+        final slice = await repo.page(
+          1,
+          private: false,
+          folder: MessageFolder.system,
+        );
+        expect(slice.items, hasLength(3));
+
+        final both = slice.items[0];
+        expect(both.title, '评论已被删除 · 星空下的独奏');
+        expect(both.body, '你的评论已被管理员删除 · 原因：包含广告引流 · 评论内容：点击链接 免费领取');
+        expect(both.targetKind, NotificationTargetKind.article);
+        expect(both.targetId, 301);
+        expect(both.targetResourceKind, ResourceKind.music);
+        expect(both.targetCommentId, isNull);
+
+        final reasonOnly = slice.items[1];
+        expect(reasonOnly.title, '评论已被删除 · 画集赏析');
+        expect(reasonOnly.body, '你的评论已被管理员删除 · 原因：违反社区友善规范');
+        expect(reasonOnly.targetKind, NotificationTargetKind.article);
+        expect(reasonOnly.targetResourceKind, ResourceKind.gallery);
+        expect(reasonOnly.targetCommentId, isNull);
+
+        final excerptOnly = slice.items[2];
+        expect(excerptOnly.title, '评论已被删除 · 游戏评测');
+        expect(excerptOnly.body, '你的评论已被管理员删除 · 评论内容：剧透内容');
+        expect(excerptOnly.targetKind, NotificationTargetKind.article);
+        expect(excerptOnly.targetResourceKind, ResourceKind.game);
+        expect(excerptOnly.targetCommentId, isNull);
+      },
+    );
+
+    test(
+      'formats all 11 forum and comment types plus unknown empty-payload fallback via realtime socket stream',
+      () async {
+        final fixture = NextFixture((_) => {'ticket': 'ticket'});
+        addTearDown(fixture.dispose);
+        await fixture.session.login('first', 'password');
+        final socket = SocketFixture(echo: false);
+        final connection = NextMessageConnection(
+          fixture.client,
+          connect: (_) async => socket,
+          timeout: const Duration(seconds: 20),
+        );
+        final repo = NextMessageRepository(
+          fixture.client,
+          connection: connection,
+        );
+        addTearDown(repo.dispose);
+
+        final events = <MessageEvent>[];
+        final sub = repo.events.listen(events.add);
+        addTearDown(sub.cancel);
+
+        repo.setForeground(true);
+        await waitForMessageCondition(
+          () => repo.connectionState == MessageConnectionState.connected,
+        );
+
+        final pushItems = <Map<String, Object?>>[
+          {
+            'id': '7001',
+            'type': 'FORUM_TOPIC_APPROVED',
+            'targetType': 'TOPIC',
+            'targetId': '401',
+            'read': false,
+            'createdAt': '2026-12-31T10:00:00Z',
+            'payload': {'topicTitle': '实时帖1'},
+          },
+          {
+            'id': '7002',
+            'type': 'FORUM_TOPIC_REJECTED',
+            'targetType': 'TOPIC',
+            'targetId': '402',
+            'read': false,
+            'createdAt': '2026-12-31T10:01:00Z',
+            'payload': {'topicTitle': '实时帖2', 'reason': '标题不清晰'},
+          },
+          {
+            'id': '7003',
+            'type': 'FORUM_TOPIC_FEATURED',
+            'targetType': 'TOPIC',
+            'targetId': '403',
+            'read': false,
+            'createdAt': '2026-12-31T10:02:00Z',
+            'payload': {'topicTitle': '实时帖3'},
+          },
+          {
+            'id': '7004',
+            'type': 'FORUM_TOPIC_MOVED',
+            'targetType': 'TOPIC',
+            'targetId': '404',
+            'read': false,
+            'createdAt': '2026-12-31T10:03:00Z',
+            'payload': {'topicTitle': '实时帖4', 'boardName': '问答求助'},
+          },
+          {
+            'id': '7005',
+            'type': 'FORUM_ACCEPT',
+            'targetType': 'TOPIC',
+            'targetId': '405',
+            'read': false,
+            'createdAt': '2026-12-31T10:04:00Z',
+            'payload': {'topicTitle': '实时帖5'},
+          },
+          {
+            'id': '7006',
+            'type': 'FORUM_TOPIC_SCORED',
+            'targetType': 'TOPIC',
+            'targetId': '406',
+            'read': false,
+            'createdAt': '2026-12-31T10:05:00Z',
+            'payload': {'topicTitle': '实时帖6'},
+          },
+          {
+            'id': '7007',
+            'type': 'FORUM_REPLY_HIGHLIGHTED',
+            'targetType': 'TOPIC',
+            'targetId': '407',
+            'read': false,
+            'createdAt': '2026-12-31T10:06:00Z',
+            'payload': {'topicTitle': '实时帖7'},
+          },
+          {
+            'id': '7008',
+            'type': 'FORUM_MODERATOR_APPROVED',
+            'targetType': 'BOARD',
+            'targetId': '21',
+            'actorId': null,
+            'read': false,
+            'createdAt': '2026-12-31T10:07:00Z',
+            'payload': {'title': '音乐板块', 'reason': '欢迎加入'},
+          },
+          {
+            'id': '7009',
+            'type': 'FORUM_MODERATOR_REJECTED',
+            'targetType': 'BOARD',
+            'targetId': '22',
+            'actorId': null,
+            'read': false,
+            'createdAt': '2026-12-31T10:08:00Z',
+            'payload': {'title': '视频板块'},
+          },
+          {
+            'id': '7010',
+            'type': 'FORUM_REPLY_LIKE',
+            'targetType': 'TOPIC',
+            'targetId': '410',
+            'read': false,
+            'createdAt': '2026-12-31T10:09:00Z',
+            'payload': {
+              'topicTitle': '实时帖10',
+              'actorName': '社区成员',
+              'excerpt': '写得很清楚',
+            },
+          },
+          {
+            'id': '7011',
+            'type': 'COMMENT_DELETED',
+            'targetType': 'ARTICLE',
+            'targetId': '511',
+            'actorId': null,
+            'read': false,
+            'createdAt': '2026-12-31T10:10:00Z',
+            'payload': {
+              'title': '实时作品',
+              'articleType': 'VIDEO',
+              'commentId': '999',
+              'reason': '刷屏内容',
+              'excerpt': '重复评论',
+            },
+          },
+          {
+            'id': '7012',
+            'type': 'FUTURE_UNKNOWN_EVENT',
+            'targetType': 'UNKNOWN',
+            'targetId': '0',
+            'read': false,
+            'createdAt': '2026-12-31T10:11:00Z',
+            'payload': <String, Object?>{},
+          },
+        ];
+
+        for (final item in pushItems) {
+          socket.message('notifications', item);
+        }
+
+        await waitForMessageCondition(
+          () => events.whereType<NotificationArrived>().length == 12,
+        );
+        final arrived = events
+            .whereType<NotificationArrived>()
+            .map((e) => e.notification)
+            .toList();
+
+        expect(arrived[0].title, '帖子审核通过 · 实时帖1');
+        expect(arrived[0].body, '你的帖子已通过审核，已经公开');
+        expect(arrived[1].title, '帖子未通过审核 · 实时帖2');
+        expect(arrived[1].body, '你的帖子未通过审核，修改后可以重新提交 · 原因：标题不清晰');
+        expect(arrived[2].title, '帖子已被设为精华 · 实时帖3');
+        expect(arrived[2].body, '你的帖子已被设为精华');
+        expect(arrived[3].title, '帖子已被移动板块 · 实时帖4');
+        expect(arrived[3].body, '你的帖子已被移动至「问答求助」板块');
+        expect(arrived[4].title, '回复已被采纳 · 实时帖5');
+        expect(arrived[4].body, '你的回复已被采纳为最佳答案');
+        expect(arrived[5].title, '帖子收到评分 · 实时帖6');
+        expect(arrived[5].body, '你的帖子收到了新的评分');
+        expect(arrived[6].title, '回复已被高亮 · 实时帖7');
+        expect(arrived[6].body, '你的回复已被设为高亮');
+        expect(arrived[7].title, '版主申请已通过 · 音乐板块');
+        expect(arrived[7].body, '你申请成为「音乐板块」版主已通过 · 原因：欢迎加入');
+        expect(arrived[8].title, '版主申请未通过 · 视频板块');
+        expect(arrived[8].body, '你申请成为「视频板块」版主未通过');
+        expect(arrived[9].title, '社区成员 · 实时帖10');
+        expect(arrived[9].body, '赞了你的回复：写得很清楚');
+        expect(arrived[9].targetKind, NotificationTargetKind.topic);
+        expect(arrived[10].title, '评论已被删除 · 实时作品');
+        expect(arrived[10].body, '你的评论已被管理员删除 · 原因：刷屏内容 · 评论内容：重复评论');
+        expect(arrived[10].targetKind, NotificationTargetKind.article);
+        expect(arrived[10].targetResourceKind, ResourceKind.video);
+        expect(arrived[10].targetCommentId, isNull);
+
+        // Unknown future type with empty payload still renders non-empty fallback.
+        expect(arrived[11].title, '社区通知');
+        expect(arrived[11].body, '请查看通知详情');
+      },
+    );
+  });
 }
