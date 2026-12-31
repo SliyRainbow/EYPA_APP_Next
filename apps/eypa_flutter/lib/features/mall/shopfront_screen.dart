@@ -1,58 +1,34 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import '../../core/auth/session.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/network/api_client.dart';
-import '../../core/paging/paged_list_view_model.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../design_system/components/user_avatar.dart';
 import '../../domain/models/commerce.dart';
-import '../../domain/models/page_slice.dart';
-import '../../domain/repositories/commerce_repository.dart';
+import 'storefront_catalog_view_model.dart';
+import 'storefront_catalog_widgets.dart';
 import 'storefront_filter_sheet.dart';
-import 'storefront_product_card.dart';
+import 'storefront_seller_helpers.dart';
 
-class ShopfrontViewModel extends PagedListViewModel<StorefrontProduct> {
+class ShopfrontViewModel extends StorefrontCatalogViewModel {
   ShopfrontViewModel(
-    CommerceRepository repository, {
-    required int merchantId,
-    Session? session,
-    StorefrontShop? initialShop,
-    ShopOffers? initialOffers,
-    bool demo = false,
-  }) : this._(
-         _ShopfrontQuery(repository, merchantId: merchantId),
-         merchantId: merchantId,
-         session: session,
-         initialShop: initialShop,
-         initialOffers: initialOffers,
-         demo: demo,
-       );
-
-  ShopfrontViewModel._(
-    this._query, {
+    super.repository, {
     required this.merchantId,
-    this.session,
+    super.session,
     StorefrontShop? initialShop,
     ShopOffers? initialOffers,
     this.demo = false,
   }) : shop = initialShop,
-       offers = initialOffers,
-       super(_query.fetch, (item) => item.id);
+       offers = initialOffers;
 
-  final _ShopfrontQuery _query;
   final int merchantId;
-  final Session? session;
   final bool demo;
 
-  CommerceRepository get repository => _query.repository;
-  StorefrontSort get sort => _query.sort;
-  String? get keyword => _query.keyword;
-  StorefrontFilter get filter => _query.filter;
-  bool get isLoggedIn => session?.isLoggedIn ?? false;
+  @override
+  String? get catalogMerchantId => '$merchantId';
 
   StorefrontShop? shop;
   ShopOffers? offers;
@@ -61,7 +37,6 @@ class ShopfrontViewModel extends PagedListViewModel<StorefrontProduct> {
   bool shopUnavailable = false;
   String shopUnavailableMessage = '该店铺已关闭或暂未营业';
   bool contacting = false;
-  bool _closed = false;
   int _shopRev = 0;
 
   Future<void> initialize() async {
@@ -73,7 +48,7 @@ class ShopfrontViewModel extends PagedListViewModel<StorefrontProduct> {
   }
 
   Future<void> loadShop() async {
-    if (_closed) return;
+    if (isClosed) return;
     final rev = ++_shopRev;
     shopLoading = true;
     shopError = null;
@@ -85,7 +60,7 @@ class ShopfrontViewModel extends PagedListViewModel<StorefrontProduct> {
           .catchError((_) => null);
       final loadedShop = await repository.getShop('$merchantId');
       final loadedOffers = await offersFuture;
-      if (_closed || rev != _shopRev) return;
+      if (isClosed || rev != _shopRev) return;
       if (loadedShop == null) {
         shopUnavailable = true;
         shopUnavailableMessage = '该店铺已关闭或暂未营业';
@@ -96,7 +71,7 @@ class ShopfrontViewModel extends PagedListViewModel<StorefrontProduct> {
         }
       }
     } on ApiException catch (e) {
-      if (_closed || rev != _shopRev) return;
+      if (isClosed || rev != _shopRev) return;
       if (e.statusCode == 404) {
         shopUnavailable = true;
         shopUnavailableMessage = '该店铺已关闭或暂未营业';
@@ -108,51 +83,18 @@ class ShopfrontViewModel extends PagedListViewModel<StorefrontProduct> {
         shopError = formatUserError(e, fallback: '加载店铺信息失败，请稍后重试');
       }
     } catch (e) {
-      if (_closed || rev != _shopRev) return;
+      if (isClosed || rev != _shopRev) return;
       shopError = formatUserError(e, fallback: '加载店铺信息失败，请稍后重试');
     } finally {
-      if (!_closed && rev == _shopRev) {
+      if (!isClosed && rev == _shopRev) {
         shopLoading = false;
         notifyListeners();
       }
     }
   }
 
-  Future<void> selectSort(StorefrontSort next) {
-    if (_closed || _query.sort == next) return Future.value();
-    _query.sort = next;
-    notifyListeners();
-    return refresh(discard: true);
-  }
-
-  Future<void> togglePriceSort() {
-    final next = sort == StorefrontSort.priceAsc
-        ? StorefrontSort.priceDesc
-        : StorefrontSort.priceAsc;
-    return selectSort(next);
-  }
-
-  Future<void> applyKeyword(String raw) {
-    if (_closed) return Future.value();
-    final trimmed = raw.trim();
-    final next = trimmed.isEmpty ? null : trimmed;
-    if (_query.keyword == next) return Future.value();
-    _query.keyword = next;
-    notifyListeners();
-    return refresh(discard: true);
-  }
-
-  Future<void> applyFilter(StorefrontFilter next) {
-    if (_closed || _query.filter == next) return Future.value();
-    _query.filter = next;
-    notifyListeners();
-    return refresh(discard: true);
-  }
-
-  Future<void> resetFilters() => applyFilter(StorefrontFilter.empty);
-
   Future<ShopContactTarget?> contact() async {
-    if (_closed || contacting || !isLoggedIn || demo || merchantId <= 0) {
+    if (isClosed || contacting || !isLoggedIn || demo || merchantId <= 0) {
       return null;
     }
     contacting = true;
@@ -160,38 +102,12 @@ class ShopfrontViewModel extends PagedListViewModel<StorefrontProduct> {
     try {
       return await repository.shopContact(merchantId);
     } finally {
-      if (!_closed) {
+      if (!isClosed) {
         contacting = false;
         notifyListeners();
       }
     }
   }
-
-  @override
-  void dispose() {
-    _closed = true;
-    super.dispose();
-  }
-}
-
-class _ShopfrontQuery {
-  _ShopfrontQuery(this.repository, {required this.merchantId});
-  final CommerceRepository repository;
-  final int merchantId;
-  String? keyword;
-  StorefrontSort sort = StorefrontSort.latest;
-  StorefrontFilter filter = StorefrontFilter.empty;
-
-  Future<PageSlice<StorefrontProduct>> fetch(int page) => repository.products(
-    page,
-    merchantId: '$merchantId',
-    keyword: keyword,
-    sort: sort,
-    currencyType: filter.currencyType,
-    minPrice: filter.minPrice,
-    maxPrice: filter.maxPrice,
-    inStockOnly: filter.inStockOnly,
-  );
 }
 
 class ShopfrontScreen extends StatefulWidget {
@@ -215,53 +131,31 @@ class ShopfrontScreen extends StatefulWidget {
 }
 
 class _ShopfrontScreenState extends State<ShopfrontScreen> {
-  final _search = TextEditingController();
-  final _scrollController = ScrollController();
-  bool _searching = false;
-  Timer? _debounce;
+  late final StorefrontSearchScrollController _catalogController;
 
   @override
   void initState() {
     super.initState();
-    _scrollController.addListener(_onScroll);
+    _catalogController = StorefrontSearchScrollController(
+      onLoadMore: widget.model.loadNext,
+      onApplyKeyword: widget.model.applyKeyword,
+    );
     unawaited(widget.model.initialize());
-  }
-
-  void _onScroll() {
-    if (!_scrollController.hasClients) return;
-    final pos = _scrollController.position;
-    if (pos.pixels >= pos.maxScrollExtent - 420) {
-      unawaited(widget.model.loadNext());
-    }
   }
 
   @override
   void dispose() {
-    _debounce?.cancel();
-    _scrollController.dispose();
-    _search.dispose();
+    _catalogController.dispose();
     widget.model.dispose();
     super.dispose();
   }
 
-  void _onSearchChanged(String value) {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 350), () {
-      unawaited(widget.model.applyKeyword(value));
-    });
-  }
-
   void _closeSearch() {
-    _debounce?.cancel();
-    _search.clear();
-    unawaited(widget.model.applyKeyword(''));
-    setState(() => _searching = false);
+    setState(_catalogController.closeSearch);
   }
 
   void _clearKeyword() {
-    _debounce?.cancel();
-    _search.clear();
-    unawaited(widget.model.applyKeyword(''));
+    _catalogController.clearKeyword();
   }
 
   Future<void> _openFilterSheet() async {
@@ -273,37 +167,22 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
     unawaited(widget.model.applyFilter(result));
   }
 
-  Future<void> _contactSeller() async {
-    final callback = widget.onContactSeller;
+  Future<void> _contactSeller() {
     final model = widget.model;
-    if (callback == null || model.contacting) return;
-    if (model.demo) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('离线演示不执行账号操作')));
-      return;
-    }
-    if (!model.isLoggedIn) {
-      widget.onLogin?.call();
-      return;
-    }
-    try {
-      final target = await model.contact();
-      if (!mounted || target == null) return;
-      final label = target.displayName.isNotEmpty
+    return contactStorefrontSeller(
+      context: context,
+      contacting: model.contacting,
+      demo: model.demo,
+      isLoggedIn: model.isLoggedIn,
+      loadContact: model.contact,
+      onContactSeller: widget.onContactSeller,
+      onLogin: widget.onLogin,
+      resolveLabel: (target) => target.displayName.isNotEmpty
           ? target.displayName
           : (target.shopName.isNotEmpty
                 ? target.shopName
-                : (model.shop?.displayName ?? '店铺客服'));
-      callback(target.userId, label, target.avatarUrl);
-    } catch (exception) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(formatUserError(exception, fallback: '联系客服失败，请稍后重试')),
-        ),
-      );
-    }
+                : (model.shop?.displayName ?? '店铺客服')),
+    );
   }
 
   @override
@@ -324,27 +203,27 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
 
         return Scaffold(
           appBar: AppBar(
-            titleSpacing: _searching ? 8 : null,
-            title: _searching
+            titleSpacing: _catalogController.searching ? 8 : null,
+            title: _catalogController.searching
                 ? SearchBar(
                     key: const ValueKey('shopfront-search-bar'),
-                    controller: _search,
+                    controller: _catalogController.searchController,
                     autoFocus: true,
                     hintText: '搜索店内商品…',
                     constraints: const BoxConstraints(minHeight: 42),
                     leading: const Icon(Icons.search, size: 19),
-                    onChanged: _onSearchChanged,
+                    onChanged: _catalogController.onSearchChanged,
                     onSubmitted: model.applyKeyword,
                   )
                 : Text(shopTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
             actions: [
-              if (_searching)
+              if (_catalogController.searching)
                 TextButton(onPressed: _closeSearch, child: const Text('取消'))
               else if (canSearch)
                 IconButton(
                   key: const ValueKey('shopfront-search-trigger'),
                   tooltip: '搜索店内商品',
-                  onPressed: () => setState(() => _searching = true),
+                  onPressed: () => setState(_catalogController.openSearch),
                   icon: const Icon(Icons.search_rounded),
                 ),
             ],
@@ -392,32 +271,24 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
           onRefresh: model.refreshAll,
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final width = constraints.maxWidth;
-              final textScale = MediaQuery.textScalerOf(context).scale(1);
-              final cols = width >= 960
-                  ? 4
-                  : width >= 640
-                  ? 3
-                  : (width < 340 && textScale > 1.6 ? 1 : 2);
-              final horizontalPadding = width > 640 ? 20.0 : 12.0;
-              final spacing = width > 640 ? 14.0 : 9.0;
-              final cardWidth =
-                  (width - horizontalPadding * 2 - spacing * (cols - 1)) / cols;
-              // 1:1 square image + title (2 lines) + price row (merchant row hidden)
-              final infoHeight =
-                  78.0 + (textScale - 1.0).clamp(0.0, 1.2) * 48.0;
-              final mainAxisExtent = cardWidth + infoHeight;
+              final metrics = StorefrontGridMetrics.resolve(
+                width: constraints.maxWidth,
+                textScale: MediaQuery.textScalerOf(context).scale(1),
+                narrowHorizontalPadding: 12.0,
+                baseInfoHeight: 78.0,
+                textScaleInfoFactor: 48.0,
+              );
 
               return CustomScrollView(
-                controller: _scrollController,
+                controller: _catalogController.scrollController,
                 physics: const AlwaysScrollableScrollPhysics(),
                 slivers: [
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: EdgeInsets.fromLTRB(
-                        horizontalPadding,
+                        metrics.horizontalPadding,
                         10,
-                        horizontalPadding,
+                        metrics.horizontalPadding,
                         8,
                       ),
                       child: _buildMerchantHeader(theme, scheme, model),
@@ -426,34 +297,19 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: EdgeInsets.fromLTRB(
-                        horizontalPadding,
+                        metrics.horizontalPadding,
                         2,
-                        horizontalPadding,
+                        metrics.horizontalPadding,
                         6,
                       ),
                       child: _buildFilterToolbar(theme, scheme, model),
                     ),
                   ),
                   if (model.loading && model.items.isEmpty)
-                    SliverPadding(
-                      padding: EdgeInsets.fromLTRB(
-                        horizontalPadding,
-                        4,
-                        horizontalPadding,
-                        24,
-                      ),
-                      sliver: SliverGrid.builder(
-                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: cols,
-                          mainAxisSpacing: spacing,
-                          crossAxisSpacing: spacing,
-                          mainAxisExtent: mainAxisExtent,
-                        ),
-                        itemCount: cols * 2,
-                        itemBuilder: (_, _) => const ShimmerSweep(
-                          child: SkeletonBlock(height: 240, radius: 16),
-                        ),
-                      ),
+                    StorefrontCatalogSkeletonSliver(
+                      metrics: metrics,
+                      topPadding: 4,
+                      skeletonHeight: 240,
                     )
                   else if (model.error != null && model.items.isEmpty)
                     SliverFillRemaining(
@@ -484,51 +340,19 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
                       ),
                     )
                   else ...[
-                    SliverPadding(
-                      padding: EdgeInsets.fromLTRB(
-                        horizontalPadding,
-                        4,
-                        horizontalPadding,
-                        24,
-                      ),
-                      sliver: SliverGrid.builder(
-                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: cols,
-                          mainAxisSpacing: spacing,
-                          crossAxisSpacing: spacing,
-                          mainAxisExtent: mainAxisExtent,
-                        ),
-                        itemCount: model.items.length,
-                        itemBuilder: (context, index) {
-                          final product = model.items[index];
-                          return StorefrontProductCard(
-                            product: product,
-                            images: widget.images,
-                            showMerchant: false,
-                            onTap: () => widget.onOpenProduct(product),
-                          );
-                        },
-                      ),
+                    StorefrontCatalogGridSliver(
+                      metrics: metrics,
+                      items: model.items,
+                      images: widget.images,
+                      onOpenProduct: widget.onOpenProduct,
+                      topPadding: 4,
+                      showMerchant: false,
                     ),
                     if (model.loading || model.error != null)
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.only(bottom: 24),
-                          child: Center(
-                            child: model.error != null
-                                ? TextButton.icon(
-                                    onPressed: model.loadNext,
-                                    icon: const Icon(Icons.refresh, size: 16),
-                                    label: const Text('加载失败，点击重试'),
-                                  )
-                                : const SizedBox.square(
-                                    dimension: 22,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  ),
-                          ),
-                        ),
+                      StorefrontCatalogFooterSliver(
+                        loading: model.loading,
+                        error: model.error,
+                        onRetry: model.loadNext,
                       ),
                   ],
                 ],
@@ -658,15 +482,13 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
                   spacing: 6,
                   runSpacing: 6,
                   children: [
-                    _offerPill(
-                      scheme,
-                      offers.shippingLabel,
+                    StorefrontOfferPill(
+                      text: offers.shippingLabel,
                       icon: Icons.local_shipping_outlined,
                     ),
                     for (final tier in offers.spendTiers)
-                      _offerPill(
-                        scheme,
-                        '满¥${tier.threshold}减¥${tier.discount}',
+                      StorefrontOfferPill(
+                        text: '满¥${tier.threshold}减¥${tier.discount}',
                         highlight: true,
                       ),
                   ],
@@ -690,82 +512,11 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
     );
   }
 
-  Widget _offerPill(
-    ColorScheme scheme,
-    String text, {
-    IconData? icon,
-    bool highlight = false,
-  }) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-    decoration: BoxDecoration(
-      color: highlight
-          ? scheme.primaryContainer.withValues(alpha: 0.72)
-          : scheme.surfaceContainerHigh,
-      borderRadius: BorderRadius.circular(7),
-    ),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (icon != null) ...[
-          Icon(
-            icon,
-            size: 13,
-            color: highlight
-                ? scheme.onPrimaryContainer
-                : scheme.onSurfaceVariant,
-          ),
-          const SizedBox(width: 4),
-        ],
-        Flexible(
-          child: Text(
-            text,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w600,
-              color: highlight
-                  ? scheme.onPrimaryContainer
-                  : scheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
-
-  Widget _sortButton(
-    ColorScheme scheme, {
-    required Key key,
-    required String label,
-    required bool selected,
-    required VoidCallback onPressed,
-  }) {
-    return TextButton(
-      key: key,
-      style: TextButton.styleFrom(
-        visualDensity: VisualDensity.compact,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        minimumSize: const Size(0, 32),
-        foregroundColor: selected ? scheme.primary : scheme.onSurfaceVariant,
-      ),
-      onPressed: onPressed,
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 12.5,
-          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-        ),
-      ),
-    );
-  }
-
   Widget _buildFilterToolbar(
     ThemeData theme,
     ColorScheme scheme,
     ShopfrontViewModel model,
   ) {
-    final priceSorted =
-        model.sort == StorefrontSort.priceAsc ||
-        model.sort == StorefrontSort.priceDesc;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -820,66 +571,14 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
             Expanded(
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    _sortButton(
-                      scheme,
-                      key: const ValueKey('shopfront-sort-latest'),
-                      label: '最新',
-                      selected: model.sort == StorefrontSort.latest,
-                      onPressed: () => model.selectSort(StorefrontSort.latest),
-                    ),
-                    _sortButton(
-                      scheme,
-                      key: const ValueKey('shopfront-sort-sales'),
-                      label: '销量',
-                      selected: model.sort == StorefrontSort.salesDesc,
-                      onPressed: () =>
-                          model.selectSort(StorefrontSort.salesDesc),
-                    ),
-                    _sortButton(
-                      scheme,
-                      key: const ValueKey('shopfront-sort-rating'),
-                      label: '好评',
-                      selected: model.sort == StorefrontSort.ratingDesc,
-                      onPressed: () =>
-                          model.selectSort(StorefrontSort.ratingDesc),
-                    ),
-                    TextButton(
-                      key: const ValueKey('shopfront-sort-price'),
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        minimumSize: const Size(0, 32),
-                        foregroundColor: priceSorted
-                            ? scheme.primary
-                            : scheme.onSurfaceVariant,
-                      ),
-                      onPressed: model.togglePriceSort,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            '价格',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: priceSorted
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                            ),
-                          ),
-                          Icon(
-                            model.sort == StorefrontSort.priceAsc
-                                ? Icons.arrow_upward_rounded
-                                : model.sort == StorefrontSort.priceDesc
-                                ? Icons.arrow_downward_rounded
-                                : Icons.unfold_more_rounded,
-                            size: 14,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+                child: StorefrontSortControls(
+                  sort: model.sort,
+                  onSelectSort: model.selectSort,
+                  onTogglePriceSort: model.togglePriceSort,
+                  latestKey: const ValueKey('shopfront-sort-latest'),
+                  salesKey: const ValueKey('shopfront-sort-sales'),
+                  ratingKey: const ValueKey('shopfront-sort-rating'),
+                  priceKey: const ValueKey('shopfront-sort-price'),
                 ),
               ),
             ),
