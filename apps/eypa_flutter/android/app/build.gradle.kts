@@ -85,7 +85,7 @@ android {
 }
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.20.0")
+    implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.exifinterface:exifinterface:1.4.1")
     constraints {
         implementation("com.google.guava:guava:33.8.0-android") {

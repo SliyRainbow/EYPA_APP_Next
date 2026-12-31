@@ -11,7 +11,7 @@
 - All platforms use the unified application identifier `com.eypa.app`. Android production release builds (`prodRelease`) require the existing external release keystore and must never fall back to debug signing.
 - Required shared checks (matching `.github/workflows/flutter.yml`):
   - From repo root:
-    - `node tools/check_version_parity.cjs` (CI enforces parity between `tools/version.json` and `apps/eypa_flutter/pubspec.yaml`)
+    - `node tools/check_version_parity.cjs` (CI enforces parity between `tools/version.json` and `apps/eypa_flutter/pubspec.yaml`, and between `tools/toolchains.json` `android.agp`/`android.gradle` and `apps/eypa_flutter/android/settings.gradle.kts` / `apps/eypa_flutter/android/gradle/wrapper/gradle-wrapper.properties`)
     - `node --test tools/harmony_signing.test.cjs tools/harmony_plugins.test.cjs tools/audit_dependencies.test.cjs tools/version_parity.test.cjs`
     - `node tools/audit_dependencies.cjs` (OSV dependency audit across `pubspec.lock`, `pubspec.ohos.lock`, and Android Gradle dependencies; time-bounded non-applicable advisories live in `tools/dependency-exposure.json`)
   - From `apps/eypa_flutter`:
@@ -19,6 +19,7 @@
     - `flutter analyze --no-pub`
     - `flutter test --no-pub`
     - `cd android && ./gradlew :app:lintDevRelease --console=plain` (for native Android changes)
+  - Branch protection: Repository administrators must maintain a GitHub `main` ruleset requiring the `flutter-ci-gate` status check to pass before merging pull requests (rulesets are configured in GitHub repository settings and cannot be enforced from Git commits alone).
   - Report HarmonyOS compilation and device verification separately. Performance claims require release measurements on devices.
 - Pre-commit hooks: Install [Lefthook](https://github.com/evilmartians/lefthook) and run `lefthook install` once in the repository root to enable `lefthook.yml` (runs `dart format`, `flutter analyze --no-pub`, `tools/` Node tests, and `check_version_parity.cjs` on staged files). Run `lefthook run pre-commit` to test hooks manually.
 - Public API smoke checks are opt-in and must not send private messages, alter favorites, consume downloads or log in with fabricated production accounts.
