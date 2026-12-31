@@ -250,6 +250,110 @@ void main() {
     );
 
     testWidgets(
+      'invokes onOpenTarget for live valid internal links and keeps missing or invalid links non-interactive',
+      (tester) async {
+        final profiles = _FakeModerationProfileRepository(
+          initialReports: const [
+            MyModerationReport(
+              id: '9201',
+              targetType: 'COMMENT',
+              targetId: '4021',
+              targetExcerpt: '可跳转的评论目标',
+              targetLink: '/articles/101#comment-4021',
+              reason: 'SPAM',
+              status: ModerationReportStatus.open,
+            ),
+            MyModerationReport(
+              id: '9202',
+              targetType: 'TOPIC',
+              targetId: '518',
+              targetExcerpt: '已删除帖子',
+              targetLink: '/community/518',
+              targetMissing: true,
+              reason: 'ABUSE',
+              status: ModerationReportStatus.resolved,
+            ),
+            MyModerationReport(
+              id: '9203',
+              targetType: 'ARTICLE',
+              targetId: '303',
+              targetExcerpt: '无链接记录',
+              targetLink: '',
+              reason: 'OTHER',
+              status: ModerationReportStatus.open,
+            ),
+            MyModerationReport(
+              id: '9204',
+              targetType: 'ARTICLE',
+              targetId: '304',
+              targetExcerpt: '协议相对外链',
+              targetLink: '//evil.example/articles/304',
+              reason: 'SPAM',
+              status: ModerationReportStatus.open,
+            ),
+            MyModerationReport(
+              id: '9205',
+              targetType: 'ARTICLE',
+              targetId: '305',
+              targetExcerpt: '外部绝对链接',
+              targetLink: 'https://evil.example/articles/305',
+              reason: 'SPAM',
+              status: ModerationReportStatus.open,
+            ),
+          ],
+        );
+        final session = Session(AccountFixture(), MemoryTokenStore());
+        addTearDown(session.dispose);
+        await session.login('first', 'password');
+        final opened = <MyModerationReport>[];
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: ModerationScreen(
+              profiles: profiles,
+              session: session,
+              onLogin: () {},
+              onOpenTarget: opened.add,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Live valid internal link renders affordance and invokes callback.
+        final liveAffordance = find.byKey(
+          const ValueKey('report-open-target-9201'),
+        );
+        expect(liveAffordance, findsOneWidget);
+        await tester.tap(liveAffordance);
+        await tester.pumpAndSettle();
+        expect(opened.map((r) => r.id), ['9201']);
+
+        // Missing, empty, protocol-relative, and external links stay non-interactive.
+        final reportsScrollable = find.descendant(
+          of: find.byKey(const ValueKey('moderation-reports-list')),
+          matching: find.byType(Scrollable),
+        );
+        for (final id in const ['9202', '9203', '9204', '9205']) {
+          expect(
+            find.byKey(ValueKey('report-open-target-$id')),
+            findsNothing,
+            reason: 'Report $id should not expose an open-target affordance',
+          );
+          final card = find.byKey(ValueKey('report-card-$id'));
+          await tester.scrollUntilVisible(
+            card,
+            200,
+            scrollable: reportsScrollable,
+          );
+          await tester.tap(card);
+          await tester.pumpAndSettle();
+        }
+        expect(opened.map((r) => r.id), ['9201']);
+      },
+    );
+
+    testWidgets(
       'renders My Sanctions tab, disables pending appeal button, and submits appeal via bottom sheet',
       (tester) async {
         final profiles = _FakeModerationProfileRepository();

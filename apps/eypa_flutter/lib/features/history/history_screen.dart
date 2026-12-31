@@ -8,14 +8,17 @@ import '../../design_system/components/media_image.dart';
 import '../../design_system/components/paged_list.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
+import '../../domain/models/recommendation_preferences.dart';
 import '../../domain/models/resource.dart';
 import '../../domain/models/user_center.dart';
+import '../../domain/repositories/resource_repository.dart';
 import '../../domain/repositories/user_center_repository.dart';
 
 class HistoryScreen extends StatefulWidget {
   const HistoryScreen({
     super.key,
     required this.repository,
+    required this.resources,
     required this.session,
     required this.images,
     required this.openResource,
@@ -24,6 +27,7 @@ class HistoryScreen extends StatefulWidget {
   });
 
   final UserCenterRepository repository;
+  final ResourceRepository resources;
   final Session session;
   final MediaImageCache images;
   final ValueChanged<Resource> openResource;
@@ -56,13 +60,24 @@ class _HistoryScreenState extends State<HistoryScreen> {
     (item) => '${item.resource.id}-${item.viewedAt}',
   );
   bool _clearing = false;
+  late int _generation;
+  RecommendationPrivacySettings _privacy =
+      const RecommendationPrivacySettings();
+  bool _privacyLoading = false;
+  bool _privacyLoaded = false;
+  bool _privacySaving = false;
+  String? _privacyError;
 
   bool get _hasActiveFilter => _selectedType != null || _keyword != null;
 
   @override
   void initState() {
     super.initState();
+    _generation = widget.session.generation;
     widget.session.addListener(_onSessionChanged);
+    if (widget.session.isLoggedIn) {
+      unawaited(_loadPrivacy());
+    }
   }
 
   @override
@@ -86,10 +101,84 @@ class _HistoryScreenState extends State<HistoryScreen> {
     _selectedType = null;
     _keyword = null;
     _list.reset();
+    final generationChanged = _generation != widget.session.generation;
+    if (generationChanged) {
+      _generation = widget.session.generation;
+      _privacy = const RecommendationPrivacySettings();
+      _privacyLoading = false;
+      _privacyLoaded = false;
+      _privacySaving = false;
+      _privacyError = null;
+    }
     if (widget.session.isLoggedIn) {
       unawaited(_list.loadNext());
+      if (generationChanged || (!_privacyLoaded && !_privacyLoading)) {
+        unawaited(_loadPrivacy());
+      }
     }
     setState(() {});
+  }
+
+  Future<void> _loadPrivacy() async {
+    if (!widget.session.isLoggedIn) return;
+    final owner = widget.session.generation;
+    setState(() {
+      _privacyLoading = true;
+      _privacyError = null;
+    });
+    try {
+      final privacy = await widget.resources.recommendationPrivacy();
+      if (!mounted || owner != widget.session.generation) return;
+      setState(() {
+        _privacy = privacy;
+        _privacyLoaded = true;
+        _privacyLoading = false;
+      });
+    } catch (exception) {
+      if (!mounted || owner != widget.session.generation) return;
+      setState(() {
+        _privacyError = formatUserError(
+          exception,
+          fallback: '加载浏览历史设置失败，请稍后重试',
+        );
+        _privacyLoading = false;
+      });
+    }
+  }
+
+  Future<void> _toggleHistoryEnabled(bool enabled) async {
+    if (_privacySaving ||
+        _privacyLoading ||
+        !_privacyLoaded ||
+        !widget.session.isLoggedIn) {
+      return;
+    }
+    final owner = widget.session.generation;
+    final previous = _privacy;
+    final next = previous.copyWith(historyEnabled: enabled);
+    setState(() {
+      _privacy = next;
+      _privacySaving = true;
+    });
+    try {
+      final saved = await widget.resources.updateRecommendationPrivacy(next);
+      if (!mounted || owner != widget.session.generation) return;
+      setState(() => _privacy = saved);
+    } catch (exception) {
+      if (!mounted || owner != widget.session.generation) return;
+      setState(() => _privacy = previous);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            formatUserError(exception, fallback: '更新浏览历史设置失败，请稍后重试'),
+          ),
+        ),
+      );
+    } finally {
+      if (mounted && owner == widget.session.generation) {
+        setState(() => _privacySaving = false);
+      }
+    }
   }
 
   void _selectType(ResourceKind? type) {
@@ -232,6 +321,131 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   constraints: const BoxConstraints(maxWidth: 840),
                   child: Column(
                     children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: scheme.surfaceContainerLow,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(
+                                    _privacyLoaded && !_privacy.historyEnabled
+                                        ? Icons.pause_circle_outline_rounded
+                                        : Icons.history_toggle_off_rounded,
+                                    size: 20,
+                                    color: scheme.primary,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          '记录浏览历史',
+                                          style: theme.textTheme.titleSmall
+                                              ?.copyWith(
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                        ),
+                                        Text(
+                                          _privacyLoading && !_privacyLoaded
+                                              ? '正在读取记录状态…'
+                                              : _privacyLoaded &&
+                                                    !_privacy.historyEnabled
+                                              ? '已暂停记录新的浏览内容'
+                                              : '自动同步最近阅读与观看过的作品',
+                                          style: theme.textTheme.bodySmall
+                                              ?.copyWith(
+                                                color: scheme.onSurfaceVariant,
+                                              ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Switch(
+                                    key: const ValueKey('history-pause-switch'),
+                                    value: _privacy.historyEnabled,
+                                    onChanged:
+                                        _privacyLoading ||
+                                            _privacySaving ||
+                                            !_privacyLoaded
+                                        ? null
+                                        : _toggleHistoryEnabled,
+                                  ),
+                                ],
+                              ),
+                              if (_privacyError != null && !_privacyLoaded)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          _privacyError!,
+                                          style: theme.textTheme.bodySmall
+                                              ?.copyWith(color: scheme.error),
+                                        ),
+                                      ),
+                                      TextButton(
+                                        key: const ValueKey(
+                                          'history-privacy-retry',
+                                        ),
+                                        onPressed: _privacyLoading
+                                            ? null
+                                            : _loadPrivacy,
+                                        child: const Text('重试'),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (_privacyLoaded && !_privacy.historyEnabled)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                          child: Container(
+                            key: const ValueKey('history-paused-banner'),
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 9,
+                            ),
+                            decoration: BoxDecoration(
+                              color: scheme.secondaryContainer,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.info_outline_rounded,
+                                  size: 18,
+                                  color: scheme.onSecondaryContainer,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    '浏览历史记录已暂停，新浏览的作品将不会被保存。',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: scheme.onSecondaryContainer,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                       Padding(
                         padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
                         child: TextField(

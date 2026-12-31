@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'package:eypa/app/app_dependencies.dart';
 import 'package:eypa/data/demo/demo_repositories.dart';
 import 'package:eypa/design_system/app_theme.dart';
 import 'package:eypa/domain/models/page_slice.dart';
+import 'package:eypa/domain/models/recommendation_preferences.dart';
 import 'package:eypa/domain/models/resource.dart';
 import 'package:eypa/domain/models/user_center.dart';
 import 'package:eypa/features/history/history_screen.dart';
@@ -80,18 +82,64 @@ ViewHistoryItem _entry(int id, String title, ResourceKind kind) =>
       ),
     );
 
-Future<void> _pumpHistory(
+class _FakePrivacyResourceRepository extends DemoResourceRepository {
+  _FakePrivacyResourceRepository({
+    RecommendationPrivacySettings initial =
+        const RecommendationPrivacySettings(),
+  }) : current = initial;
+
+  RecommendationPrivacySettings current;
+  int loadCalls = 0;
+  final List<RecommendationPrivacySettings> updateCalls = [];
+  Future<RecommendationPrivacySettings> Function()? onLoad;
+  Future<RecommendationPrivacySettings> Function(
+    RecommendationPrivacySettings next,
+  )?
+  onUpdate;
+
+  @override
+  Future<RecommendationPrivacySettings> recommendationPrivacy() async {
+    loadCalls++;
+    if (onLoad != null) {
+      return onLoad!();
+    }
+    return current;
+  }
+
+  @override
+  Future<RecommendationPrivacySettings> updateRecommendationPrivacy(
+    RecommendationPrivacySettings settings,
+  ) async {
+    updateCalls.add(settings);
+    if (onUpdate != null) {
+      return onUpdate!(settings);
+    }
+    current = settings;
+    return current;
+  }
+}
+
+Future<({AppDependencies deps, _FakePrivacyResourceRepository resources})>
+_pumpHistory(
   WidgetTester tester,
-  _FakeHistoryRepository repo,
-) async {
-  final deps = testDependencies(userCenter: repo);
+  _FakeHistoryRepository repo, {
+  _FakePrivacyResourceRepository? resources,
+  bool loggedIn = true,
+  bool settle = true,
+}) async {
+  final privacyRepo = resources ?? _FakePrivacyResourceRepository();
+  final deps = testDependencies(userCenter: repo, resources: privacyRepo);
   addTearDown(deps.dispose);
-  await deps.session.login('tester', 'password');
+  if (loggedIn) {
+    await deps.session.login('tester', 'password');
+  }
   await tester.pumpWidget(
     MaterialApp(
       theme: AppTheme.light(),
       home: HistoryScreen(
+        key: UniqueKey(),
         repository: repo,
+        resources: privacyRepo,
         session: deps.session,
         images: deps.images,
         openResource: (_) {},
@@ -99,7 +147,12 @@ Future<void> _pumpHistory(
       ),
     ),
   );
-  await tester.pumpAndSettle();
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    await tester.pump();
+  }
+  return (deps: deps, resources: privacyRepo);
 }
 
 void main() {
@@ -287,4 +340,229 @@ void main() {
     expect(find.text('星光视频第二集'), findsNothing);
     expect(find.text('没有找到符合条件的浏览记录'), findsOneWidget);
   });
+
+  testWidgets('renders enabled and paused initial states with paused banner', (
+    tester,
+  ) async {
+    final repo = _FakeHistoryRepository([
+      _entry(1, '星光视频第一集', ResourceKind.video),
+    ]);
+    final enabledResources = _FakePrivacyResourceRepository(
+      initial: const RecommendationPrivacySettings(
+        historyEnabled: true,
+        personalizedEnabled: false,
+      ),
+    );
+
+    await _pumpHistory(tester, repo, resources: enabledResources);
+
+    final enabledSwitch = tester.widget<Switch>(
+      find.byKey(const ValueKey('history-pause-switch')),
+    );
+    expect(enabledSwitch.value, isTrue);
+    expect(enabledSwitch.onChanged, isNotNull);
+    expect(find.byKey(const ValueKey('history-paused-banner')), findsNothing);
+
+    final pausedResources = _FakePrivacyResourceRepository(
+      initial: const RecommendationPrivacySettings(
+        historyEnabled: false,
+        personalizedEnabled: true,
+      ),
+    );
+    await _pumpHistory(tester, repo, resources: pausedResources);
+
+    final pausedSwitch = tester.widget<Switch>(
+      find.byKey(const ValueKey('history-pause-switch')),
+    );
+    expect(pausedSwitch.value, isFalse);
+    expect(pausedSwitch.onChanged, isNotNull);
+    expect(find.byKey(const ValueKey('history-paused-banner')), findsOneWidget);
+  });
+
+  testWidgets(
+    'optimistically toggles historyEnabled while preserving personalizedEnabled and disables switch in flight',
+    (tester) async {
+      final repo = _FakeHistoryRepository([
+        _entry(1, '星光视频第一集', ResourceKind.video),
+      ]);
+      final saveCompleter = Completer<RecommendationPrivacySettings>();
+      final resources = _FakePrivacyResourceRepository(
+        initial: const RecommendationPrivacySettings(
+          historyEnabled: true,
+          personalizedEnabled: false,
+        ),
+      )..onUpdate = (_) => saveCompleter.future;
+
+      await _pumpHistory(tester, repo, resources: resources);
+
+      await tester.tap(find.byKey(const ValueKey('history-pause-switch')));
+      await tester.pump();
+
+      // Optimistically paused and disabled while saving.
+      final inFlightSwitch = tester.widget<Switch>(
+        find.byKey(const ValueKey('history-pause-switch')),
+      );
+      expect(inFlightSwitch.value, isFalse);
+      expect(inFlightSwitch.onChanged, isNull);
+      expect(
+        find.byKey(const ValueKey('history-paused-banner')),
+        findsOneWidget,
+      );
+      expect(resources.updateCalls, hasLength(1));
+      expect(resources.updateCalls.single.historyEnabled, isFalse);
+      expect(resources.updateCalls.single.personalizedEnabled, isFalse);
+
+      saveCompleter.complete(
+        const RecommendationPrivacySettings(
+          historyEnabled: false,
+          personalizedEnabled: false,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final settledSwitch = tester.widget<Switch>(
+        find.byKey(const ValueKey('history-pause-switch')),
+      );
+      expect(settledSwitch.value, isFalse);
+      expect(settledSwitch.onChanged, isNotNull);
+      expect(
+        find.byKey(const ValueKey('history-paused-banner')),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'rolls back historyEnabled and shows SnackBar when privacy update fails',
+    (tester) async {
+      final repo = _FakeHistoryRepository([
+        _entry(1, '星光视频第一集', ResourceKind.video),
+      ]);
+      final resources =
+          _FakePrivacyResourceRepository(
+              initial: const RecommendationPrivacySettings(
+                historyEnabled: true,
+                personalizedEnabled: false,
+              ),
+            )
+            ..onUpdate = (_) async {
+              throw Exception('network down');
+            };
+
+      await _pumpHistory(tester, repo, resources: resources);
+
+      await tester.tap(find.byKey(const ValueKey('history-pause-switch')));
+      await tester.pumpAndSettle();
+
+      final rolledBackSwitch = tester.widget<Switch>(
+        find.byKey(const ValueKey('history-pause-switch')),
+      );
+      expect(rolledBackSwitch.value, isTrue);
+      expect(rolledBackSwitch.onChanged, isNotNull);
+      expect(find.byKey(const ValueKey('history-paused-banner')), findsNothing);
+      expect(find.byType(SnackBar), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'disables switch and shows retry action when initial privacy fetch fails, then recovers on retry',
+    (tester) async {
+      final repo = _FakeHistoryRepository([
+        _entry(1, '星光视频第一集', ResourceKind.video),
+      ]);
+      var shouldFail = true;
+      final resources = _FakePrivacyResourceRepository()
+        ..onLoad = () async {
+          if (shouldFail) {
+            throw Exception('privacy load failed');
+          }
+          return const RecommendationPrivacySettings(
+            historyEnabled: false,
+            personalizedEnabled: true,
+          );
+        };
+
+      await _pumpHistory(tester, repo, resources: resources);
+
+      final failedSwitch = tester.widget<Switch>(
+        find.byKey(const ValueKey('history-pause-switch')),
+      );
+      expect(failedSwitch.onChanged, isNull);
+      expect(
+        find.byKey(const ValueKey('history-privacy-retry')),
+        findsOneWidget,
+      );
+
+      shouldFail = false;
+      await tester.tap(find.byKey(const ValueKey('history-privacy-retry')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('history-privacy-retry')), findsNothing);
+      final recoveredSwitch = tester.widget<Switch>(
+        find.byKey(const ValueKey('history-pause-switch')),
+      );
+      expect(recoveredSwitch.value, isFalse);
+      expect(recoveredSwitch.onChanged, isNotNull);
+      expect(
+        find.byKey(const ValueKey('history-paused-banner')),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'reloads privacy on session changes and ignores stale responses from previous session generation',
+    (tester) async {
+      final repo = _FakeHistoryRepository([
+        _entry(1, '星光视频第一集', ResourceKind.video),
+      ]);
+      final staleCompleter = Completer<RecommendationPrivacySettings>();
+      var callIndex = 0;
+      final resources = _FakePrivacyResourceRepository()
+        ..onLoad = () {
+          callIndex++;
+          if (callIndex == 1) {
+            return staleCompleter.future;
+          }
+          return Future.value(
+            const RecommendationPrivacySettings(
+              historyEnabled: true,
+              personalizedEnabled: true,
+            ),
+          );
+        };
+
+      final handle = await _pumpHistory(
+        tester,
+        repo,
+        resources: resources,
+        settle: false,
+      );
+      expect(resources.loadCalls, 1);
+
+      // Logout and login again before first privacy request completes.
+      await handle.deps.session.logout();
+      await tester.pump();
+      await handle.deps.session.login('second', 'password');
+      await tester.pumpAndSettle();
+
+      expect(resources.loadCalls, 2);
+      expect(find.byKey(const ValueKey('history-paused-banner')), findsNothing);
+
+      // Complete stale request with historyEnabled: false — must be ignored.
+      staleCompleter.complete(
+        const RecommendationPrivacySettings(
+          historyEnabled: false,
+          personalizedEnabled: false,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final currentSwitch = tester.widget<Switch>(
+        find.byKey(const ValueKey('history-pause-switch')),
+      );
+      expect(currentSwitch.value, isTrue);
+      expect(find.byKey(const ValueKey('history-paused-banner')), findsNothing);
+    },
+  );
 }

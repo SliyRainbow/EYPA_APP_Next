@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import '../core/paging/paged_list_view_model.dart';
+import '../core/utils/error_formatter.dart';
 import '../domain/models/commerce.dart';
 import '../domain/models/community_post.dart';
 import '../domain/models/download_request.dart';
 import '../domain/models/message_content.dart';
 import '../domain/models/message_summary.dart';
+import '../domain/models/moderation.dart';
 import '../domain/models/resource.dart';
 import '../domain/models/user_center.dart';
 import '../domain/repositories/comment_repository.dart';
@@ -54,6 +56,7 @@ import '../features/settings/privacy_settings_screen.dart';
 import '../features/settings/settings_screen.dart';
 import '../features/wallet/wallet_screen.dart';
 import 'app_dependencies.dart';
+import 'moderation_target_link.dart';
 
 /// Compose each route once: rebuilding a route must not recreate its model or
 /// platform player. The screen owns and disposes the injected model.
@@ -428,6 +431,7 @@ class AppRouter {
     context,
     HistoryScreen(
       repository: dependencies.userCenter,
+      resources: dependencies.resources,
       session: dependencies.session,
       images: dependencies.images,
       demo: dependencies.demo,
@@ -584,10 +588,81 @@ class AppRouter {
       profiles: dependencies.profiles,
       session: dependencies.session,
       onLogin: () => login(context),
+      onOpenTarget: (report) => _openModerationTarget(context, report),
       initialTab: initialTab,
       demo: dependencies.demo,
     ),
   );
+
+  Future<void> _openModerationTarget(
+    BuildContext context,
+    MyModerationReport report,
+  ) async {
+    final target = parseModerationReportTarget(report);
+    if (target == null) return;
+    switch (target) {
+      case ModerationResourceTarget():
+        await resource(
+          context,
+          Resource(
+            id: target.resourceId,
+            title: report.targetExcerpt,
+            cover: '',
+            author: '',
+            authorId: 0,
+            avatar: '',
+            kind: target.kind,
+          ),
+          initialCommentId: target.commentId,
+        );
+      case ModerationCommunityTopicTarget():
+        await community(
+          context,
+          CommunityPost(
+            id: target.topicId,
+            title: report.targetExcerpt,
+            author: '',
+            avatar: '',
+            body: '',
+            plate: '',
+            date: '',
+          ),
+        );
+      case ModerationUserProfileTarget():
+        await profile(context, target.userId);
+      case ModerationWebFallbackTarget():
+        if (dependencies.demo) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('离线演示不支持打开外部网页目标')));
+          return;
+        }
+        final launcher = dependencies.oauth;
+        final uri = resolveSafeModerationWebUri(
+          dependencies.api.baseUri,
+          target.path,
+        );
+        if (launcher == null || uri == null) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('当前无法打开该目标链接')));
+          return;
+        }
+        try {
+          await launcher.openBrowser(uri);
+        } catch (exception) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  formatUserError(exception, fallback: '无法打开目标页面，请稍后重试'),
+                ),
+              ),
+            );
+          }
+        }
+    }
+  }
 
   Future<void> accountSecurity(BuildContext context) => _push(
     context,
