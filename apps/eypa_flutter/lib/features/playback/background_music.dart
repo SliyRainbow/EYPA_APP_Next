@@ -1,22 +1,29 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import '../../app/app_settings.dart';
 import '../../domain/models/resource.dart';
 import '../../platform/playback/media_session_service.dart';
 import '../../platform/playback/playback_adapter.dart';
+import 'music_shuffle_queue.dart';
 
 /// Detached active music player returned to a reopened detail route.
 typedef ReattachedMusicPlayer = ({
   PlaybackAdapter player,
   int episode,
   String? source,
+  bool shuffleEnabled,
+  List<int> shuffleOrder,
+  int shuffleCursor,
 });
 
 /// Owns at most one music player after its detail route is removed.
 /// Keeps no page, BuildContext, transport grant or view model.
 class BackgroundMusic extends ChangeNotifier {
-  BackgroundMusic(this._service);
+  BackgroundMusic(this._service, {math.Random? random})
+    : _shuffleQueue = MusicShuffleQueue(random: random);
   final MediaSessionService _service;
+  final MusicShuffleQueue _shuffleQueue;
   PlaybackAdapter? _player;
   Resource? _resource;
   List<Episode> _tracks = const [];
@@ -41,9 +48,12 @@ class BackgroundMusic extends ChangeNotifier {
   int get trackIndex => _index;
   MusicRepeatMode get repeatMode => _repeatMode;
   bool get autoPlayNext => _autoPlayNext;
+  bool get shuffleEnabled => _shuffleQueue.enabled;
+  List<int> get shuffleOrder => _shuffleQueue.order;
+  int get shuffleCursor => _shuffleQueue.cursor;
   bool get playing => _player?.playing ?? false;
-  bool get hasPrevious => _index > 0;
-  bool get hasNext => _index + 1 < _tracks.length;
+  bool get hasPrevious => _shuffleQueue.hasPrevious(_index);
+  bool get hasNext => _shuffleQueue.hasNext(_index);
   String? get error => _error;
   Listenable? get playbackListenable => _player;
 
@@ -93,6 +103,9 @@ class BackgroundMusic extends ChangeNotifier {
     Resource? resource,
     MusicRepeatMode repeatMode = MusicRepeatMode.off,
     bool autoPlayNext = false,
+    bool shuffleEnabled = false,
+    List<int>? shuffleOrder,
+    int? shuffleCursor,
   }) {
     if (_closed ||
         metadata.isVideo ||
@@ -108,6 +121,13 @@ class BackgroundMusic extends ChangeNotifier {
     _index = index;
     _repeatMode = repeatMode;
     _autoPlayNext = autoPlayNext;
+    _shuffleQueue.restore(
+      trackCount: _tracks.length,
+      enabled: shuffleEnabled,
+      activeIndex: index,
+      order: shuffleOrder,
+      cursor: shuffleCursor,
+    );
     _completedRevision = -1;
     _selecting = false;
     _player = player;
@@ -150,11 +170,15 @@ class BackgroundMusic extends ChangeNotifier {
     final activeSource = (episodeIndex >= 0 && episodeIndex < _tracks.length)
         ? _tracks[episodeIndex].url
         : player.currentSource;
+    final shuffleEnabled = _shuffleQueue.enabled;
+    final shuffleOrder = _shuffleQueue.order;
+    final shuffleCursor = _shuffleQueue.cursor;
     _revision++;
     _completedRevision = -1;
     _selecting = false;
     _repeatMode = MusicRepeatMode.off;
     _autoPlayNext = false;
+    _shuffleQueue.reset();
     _player = null;
     _resource = null;
     _metadata = null;
@@ -166,12 +190,27 @@ class BackgroundMusic extends ChangeNotifier {
     _service.detachOwner(this);
     player.removeListener(_sync);
     _changed();
-    return (player: player, episode: episodeIndex, source: activeSource);
+    return (
+      player: player,
+      episode: episodeIndex,
+      source: activeSource,
+      shuffleEnabled: shuffleEnabled,
+      shuffleOrder: shuffleOrder,
+      shuffleCursor: shuffleCursor,
+    );
   }
 
   void toggle() => unawaited(_player?.toggle());
-  void previous() => unawaited(_select(_index - 1));
-  void next() => unawaited(_select(_index + 1));
+
+  void previous() {
+    final target = _shuffleQueue.previous(_index);
+    if (target != null) unawaited(_select(target));
+  }
+
+  void next() {
+    final target = _shuffleQueue.next(_index);
+    if (target != null) unawaited(_select(target));
+  }
 
   Future<void> retry() async {
     final player = _player;
@@ -201,11 +240,15 @@ class BackgroundMusic extends ChangeNotifier {
       return;
     }
     final track = _tracks[index];
-    if (track.url.isEmpty) return;
+    if (track.url.isEmpty) {
+      _shuffleQueue.selectTrack(_index);
+      return;
+    }
     final token = ++_revision;
     _completedRevision = -1;
     _selecting = true;
     _index = index;
+    _shuffleQueue.selectTrack(index);
     _error = null;
     final metadata = MediaSessionMetadata(
       assetId:
@@ -215,7 +258,7 @@ class BackgroundMusic extends ChangeNotifier {
       album: old.album,
       durationMs: track.durationMs ?? 0,
       artworkBytes: old.artworkBytes,
-      canSkipPrevious: index > 0,
+      canSkipPrevious: hasPrevious,
       canSkipNext: hasNext,
     );
     _metadata = metadata;
@@ -289,20 +332,24 @@ class BackgroundMusic extends ChangeNotifier {
       case MusicRepeatMode.all:
         if (_tracks.isEmpty) return false;
         _completedRevision = _revision;
-        if (_index + 1 < _tracks.length) {
-          unawaited(_select(_index + 1));
+        final nextIndex = _shuffleQueue.next(_index);
+        if (nextIndex != null) {
+          unawaited(_select(nextIndex));
           return true;
         }
-        if (_tracks.length > 1) {
-          unawaited(_select(0));
+        final wrappedIndex = _shuffleQueue.wrapForRepeatAll(_index);
+        if (wrappedIndex != null) {
+          unawaited(_select(wrappedIndex));
           return true;
         }
         unawaited(_restartCurrentTrack(player));
         return true;
       case MusicRepeatMode.off:
-        if (!_autoPlayNext || _index + 1 >= _tracks.length) return false;
+        if (!_autoPlayNext) return false;
+        final nextIndex = _shuffleQueue.next(_index);
+        if (nextIndex == null) return false;
         _completedRevision = _revision;
-        unawaited(_select(_index + 1));
+        unawaited(_select(nextIndex));
         return true;
     }
   }
@@ -364,6 +411,7 @@ class BackgroundMusic extends ChangeNotifier {
     _selecting = false;
     _repeatMode = MusicRepeatMode.off;
     _autoPlayNext = false;
+    _shuffleQueue.reset();
     _player = null;
     _resource = null;
     _metadata = null;

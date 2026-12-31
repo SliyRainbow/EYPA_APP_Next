@@ -103,6 +103,8 @@ class AppRouter {
         images: dependencies.images,
         player: player,
         reattachedSource: reattached?.source,
+        reattachedShuffleOrder: reattached?.shuffleOrder,
+        reattachedShuffleCursor: reattached?.shuffleCursor,
         comments: CommentsViewModel(
           dependencies.comments,
           summary.id,

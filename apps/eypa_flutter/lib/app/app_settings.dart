@@ -51,6 +51,7 @@ class AppSettings extends ChangeNotifier {
   bool _autoPlayVideo = false;
   bool _autoPlayNextEpisode = false;
   MusicRepeatMode _musicRepeatMode = MusicRepeatMode.off;
+  bool _musicShuffleEnabled = false;
   DanmakuSettings _danmakuSettings = const DanmakuSettings.defaults();
   PlaybackResumeHistory _resumeHistory = PlaybackResumeHistory();
   SearchHistory _searchHistory = SearchHistory();
@@ -65,6 +66,7 @@ class AppSettings extends ChangeNotifier {
   bool get autoPlayVideo => _autoPlayVideo;
   bool get autoPlayNextEpisode => _autoPlayNextEpisode;
   MusicRepeatMode get musicRepeatMode => _musicRepeatMode;
+  bool get musicShuffleEnabled => _musicShuffleEnabled;
   DanmakuSettings get danmakuSettings => _danmakuSettings;
   List<String> get recentSearches => _searchHistory.entries;
 
@@ -173,6 +175,11 @@ class AppSettings extends ChangeNotifier {
           _musicRepeatMode = parsed;
           changed = true;
         }
+      }
+      final musicShuffle = decoded['musicShuffleEnabled'];
+      if (musicShuffle is bool && musicShuffle != _musicShuffleEnabled) {
+        _musicShuffleEnabled = musicShuffle;
+        changed = true;
       }
       final rawDanmaku = decoded['danmakuSettings'];
       if (rawDanmaku is Map) {
@@ -370,6 +377,12 @@ class AppSettings extends ChangeNotifier {
     _notifyAndPersist();
   }
 
+  void setMusicShuffleEnabled(bool value) {
+    if (_musicShuffleEnabled == value) return;
+    _musicShuffleEnabled = value;
+    _notifyAndPersist();
+  }
+
   void setDanmakuSettings(DanmakuSettings value) {
     if (_danmakuSettings == value) return;
     _danmakuSettings = value;
@@ -388,6 +401,7 @@ class AppSettings extends ChangeNotifier {
       'autoPlayVideo': _autoPlayVideo,
       'autoPlayNextEpisode': _autoPlayNextEpisode,
       'musicRepeatMode': _musicRepeatMode.name,
+      'musicShuffleEnabled': _musicShuffleEnabled,
       'danmakuSettings': _encodeDanmakuSettings(_danmakuSettings),
       if (!_searchHistory.isEmpty) 'recentSearches': _searchHistory.entries,
       if (!_resumeHistory.isEmpty) 'playbackResume': _resumeHistory.entries,

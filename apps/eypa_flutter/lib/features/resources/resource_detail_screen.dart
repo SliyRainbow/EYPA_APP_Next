@@ -25,6 +25,7 @@ import '../playback/danmaku_control_pill.dart';
 import '../playback/danmaku_overlay.dart';
 import '../playback/danmaku_settings_sheet.dart';
 import '../playback/episode_picker.dart';
+import '../playback/music_shuffle_queue.dart';
 import '../playback/player_panel.dart';
 import 'collection_picker_sheet.dart';
 import 'game_info_section.dart';
@@ -58,6 +59,9 @@ class ResourceDetailScreen extends StatefulWidget {
     this.mediaSession = const NoopMediaSessionService(),
     this.demo = false,
     this.reattachedSource,
+    this.reattachedShuffleOrder,
+    this.reattachedShuffleCursor,
+    this.shuffleRandom,
   });
 
   final ResourceDetailViewModel model;
@@ -76,6 +80,9 @@ class ResourceDetailScreen extends StatefulWidget {
   final void Function(int chapterId, {bool resume})? onOpenChapter;
   final bool demo;
   final String? reattachedSource;
+  final List<int>? reattachedShuffleOrder;
+  final int? reattachedShuffleCursor;
+  final math.Random? shuffleRandom;
 
   @override
   State<ResourceDetailScreen> createState() => _ResourceDetailScreenState();
@@ -85,10 +92,16 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs;
   late final AppSettings _localSettings = AppSettings();
+  late final MusicShuffleQueue _shuffleQueue = MusicShuffleQueue(
+    random: widget.shuffleRandom,
+  );
   final _playerKey = GlobalKey();
   final Object _sessionOwner = Object();
 
   AppSettings get _settings => widget.settings ?? _localSettings;
+  List<int>? _pendingReattachShuffleOrder;
+  int? _pendingReattachShuffleCursor;
+  String _shuffleQueueKey = '';
   bool _expanded = false, _commentsVisited = false, _sessionAttached = false;
   int _tabIndex = 0;
   MediaSessionMetadata? _lastSentMeta;
@@ -100,20 +113,34 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
   @override
   void initState() {
     super.initState();
+    _pendingReattachShuffleOrder = widget.reattachedShuffleOrder;
+    _pendingReattachShuffleCursor = widget.reattachedShuffleCursor;
     _tabs = TabController(length: 2, vsync: this)..addListener(_tabChanged);
     widget.model.addListener(_syncMediaSession);
     widget.player.addListener(_syncMediaSession);
+    _settings.addListener(_onSettingsChanged);
     widget.comments.setArticleAuthorId(
       widget.model.resource.authorId,
       notify: false,
     );
     widget.model.load();
+    _syncShuffleQueue();
     _syncMediaSession();
   }
 
   @override
   void didUpdateWidget(covariant ResourceDetailScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final oldSettings = oldWidget.settings ?? _localSettings;
+    if (!identical(oldSettings, _settings)) {
+      oldSettings.removeListener(_onSettingsChanged);
+      _settings.addListener(_onSettingsChanged);
+    }
+    if (oldWidget.reattachedShuffleOrder != widget.reattachedShuffleOrder ||
+        oldWidget.reattachedShuffleCursor != widget.reattachedShuffleCursor) {
+      _pendingReattachShuffleOrder = widget.reattachedShuffleOrder;
+      _pendingReattachShuffleCursor = widget.reattachedShuffleCursor;
+    }
     if (oldWidget.mediaSession != widget.mediaSession && _sessionAttached) {
       oldWidget.mediaSession.detachOwner(_sessionOwner);
       _sessionAttached = false;
@@ -129,6 +156,8 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
       _expanded = false;
       _commentsVisited = false;
       _lastSentMeta = null;
+      _shuffleQueueKey = '';
+      _shuffleQueue.reset();
       widget.model.load();
     }
     if (oldWidget.model != widget.model ||
@@ -138,7 +167,119 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
         notify: false,
       );
     }
+    _syncShuffleQueue();
     _syncMediaSession();
+  }
+
+  void _onSettingsChanged() {
+    _syncShuffleQueue();
+    _syncMediaSession();
+  }
+
+  String _queueSignature(Resource resource) {
+    final buffer = StringBuffer('${resource.id}:${resource.episodes.length}');
+    for (final ep in resource.episodes) {
+      buffer
+        ..write('|')
+        ..write(ep.id)
+        ..write(':')
+        ..write(ep.url);
+    }
+    return buffer.toString();
+  }
+
+  void _syncShuffleQueue() {
+    final model = widget.model;
+    final resource = model.resource;
+    if (resource.kind != ResourceKind.music) {
+      _shuffleQueueKey = '';
+      _shuffleQueue.reset();
+      return;
+    }
+    final episodes = resource.episodes;
+    if (episodes.isEmpty) {
+      _shuffleQueueKey = '';
+      _shuffleQueue.sync(
+        trackCount: 0,
+        activeIndex: 0,
+        enabled: _settings.musicShuffleEnabled,
+      );
+      return;
+    }
+
+    final signature = _queueSignature(resource);
+    final pendingOrder = _pendingReattachShuffleOrder;
+    final pendingCursor = _pendingReattachShuffleCursor;
+    if (pendingOrder != null && pendingCursor != null) {
+      _pendingReattachShuffleOrder = null;
+      _pendingReattachShuffleCursor = null;
+      _shuffleQueueKey = signature;
+      _shuffleQueue.restore(
+        trackCount: episodes.length,
+        enabled: _settings.musicShuffleEnabled,
+        activeIndex: model.episode,
+        order: pendingOrder,
+        cursor: pendingCursor,
+      );
+      return;
+    }
+
+    if (_shuffleQueueKey.isNotEmpty && _shuffleQueueKey != signature) {
+      _shuffleQueueKey = signature;
+      _shuffleQueue.sync(
+        trackCount: episodes.length,
+        activeIndex: model.episode,
+        enabled: _settings.musicShuffleEnabled,
+      );
+      _shuffleQueue.rebuild(
+        trackCount: episodes.length,
+        activeIndex: model.episode,
+      );
+      return;
+    }
+
+    _shuffleQueueKey = signature;
+    _shuffleQueue.sync(
+      trackCount: episodes.length,
+      activeIndex: model.episode,
+      enabled: _settings.musicShuffleEnabled,
+    );
+  }
+
+  void _previousTrack() {
+    final m = widget.model;
+    if (m.resource.episodes.length < 2) return;
+    if (m.resource.kind == ResourceKind.music) {
+      _syncShuffleQueue();
+      final target = _shuffleQueue.previous(m.episode);
+      if (target != null) m.selectEpisode(target);
+      return;
+    }
+    if (m.episode > 0) {
+      m.selectEpisode(m.episode - 1);
+    }
+  }
+
+  void _nextTrack() {
+    final m = widget.model;
+    if (m.resource.episodes.length < 2) return;
+    if (m.resource.kind == ResourceKind.music) {
+      _syncShuffleQueue();
+      final target = _shuffleQueue.next(m.episode);
+      if (target != null) m.selectEpisode(target);
+      return;
+    }
+    if (m.episode + 1 < m.resource.episodes.length) {
+      m.selectEpisode(m.episode + 1);
+    }
+  }
+
+  void _wrapMusicTrack() {
+    final m = widget.model;
+    if (m.resource.episodes.length < 2) return;
+    _syncShuffleQueue();
+    final target = _shuffleQueue.wrapForRepeatAll(m.episode);
+    if (target != null) m.selectEpisode(target);
   }
 
   void _ensureSessionAttached() {
@@ -151,19 +292,8 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
         onPause: () => unawaited(widget.player.pause()),
         onToggle: () => unawaited(widget.player.toggle()),
         onSeek: (pos) => unawaited(widget.player.seek(pos)),
-        onPrevious: () {
-          final m = widget.model;
-          if (m.resource.episodes.length > 1 && m.episode > 0) {
-            m.selectEpisode(m.episode - 1);
-          }
-        },
-        onNext: () {
-          final m = widget.model;
-          if (m.resource.episodes.length > 1 &&
-              m.episode + 1 < m.resource.episodes.length) {
-            m.selectEpisode(m.episode + 1);
-          }
-        },
+        onPrevious: _previousTrack,
+        onNext: _nextTrack,
       ),
     );
   }
@@ -222,6 +352,10 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
       unawaited(_loadSessionArtwork(cover));
     }
 
+    if (isMusic) {
+      _syncShuffleQueue();
+    }
+
     final activeTrack = resource.episodes[model.episode];
     final resolvedTitle = activeTrack.title.trim().isNotEmpty
         ? activeTrack.title.trim()
@@ -247,10 +381,13 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
       lyric: isMusic && model.lrcLines.isNotEmpty ? model.lyricsText : null,
       artworkBytes: _artworkBytes,
       isVideo: isVideo,
-      canSkipPrevious: resource.episodes.length > 1 && model.episode > 0,
-      canSkipNext:
-          resource.episodes.length > 1 &&
-          model.episode + 1 < resource.episodes.length,
+      canSkipPrevious: isMusic
+          ? _shuffleQueue.hasPrevious(model.episode)
+          : resource.episodes.length > 1 && model.episode > 0,
+      canSkipNext: isMusic
+          ? _shuffleQueue.hasNext(model.episode)
+          : resource.episodes.length > 1 &&
+                model.episode + 1 < resource.episodes.length,
     );
     if (!meta.sameContentAs(_lastSentMeta)) {
       if (meta.assetId != _lastSentMeta?.assetId) _lastSentPosMs = -1;
@@ -309,6 +446,8 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
   void dispose() {
     widget.model.removeListener(_syncMediaSession);
     widget.player.removeListener(_syncMediaSession);
+    _settings.removeListener(_onSettingsChanged);
+    _syncShuffleQueue();
     final meta = _lastSentMeta;
     final retained =
         _sessionAttached &&
@@ -323,6 +462,9 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
               resource: widget.model.resource,
               repeatMode: _settings.musicRepeatMode,
               autoPlayNext: _settings.autoPlayNextEpisode,
+              shuffleEnabled: _settings.musicShuffleEnabled,
+              shuffleOrder: _shuffleQueue.order,
+              shuffleCursor: _shuffleQueue.cursor,
             ) ==
             true;
     if (_sessionAttached) {
@@ -851,6 +993,9 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
             rawAlbum,
         ];
 
+        if (isMusic) {
+          _syncShuffleQueue();
+        }
         return Column(
           children: [
             if (isMusic)
@@ -873,16 +1018,18 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
                 repeatMode: _settings.musicRepeatMode,
                 autoPlayNext: _settings.autoPlayNextEpisode,
                 onRepeatModeChanged: _settings.setMusicRepeatMode,
-                onPrevious: resource.episodes.length > 1 && model.episode > 0
-                    ? () => model.selectEpisode(model.episode - 1)
+                shuffleEnabled: _settings.musicShuffleEnabled,
+                onShuffleChanged: resource.episodes.length > 1
+                    ? _settings.setMusicShuffleEnabled
                     : null,
-                onNext:
-                    resource.episodes.length > 1 &&
-                        model.episode + 1 < resource.episodes.length
-                    ? () => model.selectEpisode(model.episode + 1)
+                onPrevious: _shuffleQueue.hasPrevious(model.episode)
+                    ? _previousTrack
+                    : null,
+                onNext: _shuffleQueue.hasNext(model.episode)
+                    ? _nextTrack
                     : null,
                 onWrapToFirst: resource.episodes.length > 1
-                    ? () => model.selectEpisode(0)
+                    ? _wrapMusicTrack
                     : null,
                 onOpenQueue: resource.episodes.length > 1
                     ? _selectEpisode

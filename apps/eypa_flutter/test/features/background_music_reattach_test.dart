@@ -512,5 +512,174 @@ void main() {
         expect(player.openedSources.length, openCountBefore);
       },
     );
+
+    test(
+      'BackgroundMusic.retain and takePlayerFor preserve active shuffle order and cursor across handoff',
+      () async {
+        final deps = testDependencies();
+        addTearDown(deps.dispose);
+        final music = deps.backgroundMusic;
+        final resource = Resource(
+          id: 302,
+          title: '星海三部曲',
+          cover: 'asset:assets/demo/avatar.webp',
+          author: '星野青空',
+          authorId: 12,
+          avatar: 'asset:assets/demo/avatar.webp',
+          kind: ResourceKind.music,
+          episodes: [
+            Episode('第一首', 'https://cdn.example/s-1.mp3', id: 201),
+            Episode('第二首', 'https://cdn.example/s-2.mp3', id: 202),
+            Episode('第三首', 'https://cdn.example/s-3.mp3', id: 203),
+          ],
+          music: const MusicInfo(albumTitle: '星海', albumArtist: '星野青空'),
+        );
+        final player = _FakeMusicPlayer(
+          initialized: true,
+          playing: true,
+          currentSource: resource.episodes[2].url,
+        );
+        addTearDown(() {
+          if (!player.disposed) player.dispose();
+        });
+
+        expect(
+          music.retain(
+            player,
+            const MediaSessionMetadata(
+              assetId: '302:203',
+              title: '第三首',
+              artist: '星野青空',
+            ),
+            resource.episodes,
+            2,
+            resource: resource,
+            shuffleEnabled: true,
+            shuffleOrder: const [0, 2, 1],
+            shuffleCursor: 1,
+          ),
+          isTrue,
+        );
+        expect(music.shuffleEnabled, isTrue);
+        expect(music.shuffleOrder, const [0, 2, 1]);
+        expect(music.shuffleCursor, 1);
+
+        // Advance in background along preserved shuffled order: 2 -> 1.
+        music.next();
+        await pumpEventQueue();
+        expect(music.trackIndex, 1);
+        expect(music.shuffleCursor, 2);
+
+        // Reattach returns preserved order and updated cursor.
+        final reattached = music.takePlayerFor(resource.id);
+        expect(reattached, isNotNull);
+        expect(reattached!.episode, 1);
+        expect(reattached.shuffleEnabled, isTrue);
+        expect(reattached.shuffleOrder, const [0, 2, 1]);
+        expect(reattached.shuffleCursor, 2);
+      },
+    );
+
+    testWidgets(
+      'foreground <-> background handoff preserves shuffled playback order and previous/next history',
+      (tester) async {
+        final resource = Resource(
+          id: 303,
+          title: '四重奏',
+          cover: 'asset:assets/demo/avatar.webp',
+          author: '星野青空',
+          authorId: 12,
+          avatar: 'asset:assets/demo/avatar.webp',
+          kind: ResourceKind.music,
+          episodes: [
+            Episode('曲目一', 'https://cdn.example/q-1.mp3', id: 301),
+            Episode('曲目二', 'https://cdn.example/q-2.mp3', id: 302),
+            Episode('曲目三', 'https://cdn.example/q-3.mp3', id: 303),
+            Episode('曲目四', 'https://cdn.example/q-4.mp3', id: 304),
+          ],
+          music: const MusicInfo(albumTitle: '四重奏', albumArtist: '星野青空'),
+        );
+        final createdPlayers = <_FakeMusicPlayer>[];
+        late final AppRouter router;
+        final deps = testDependencies(
+          resources: _TwoTrackMusicRepository(resource),
+          playerFactory: () {
+            late final _FakeMusicPlayer created;
+            created = _FakeMusicPlayer(
+              onOpenCallback: (p) =>
+                  router.dependencies.backgroundMusic.opening(p),
+            );
+            createdPlayers.add(created);
+            return created;
+          },
+        );
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          deps.dispose();
+        });
+        router = AppRouter(deps);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: TextButton(
+                  onPressed: () => router.resource(context, resource),
+                  child: const Text('打开四重奏'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        // 1. Open music detail and enable shuffle.
+        await tester.tap(find.text('打开四重奏'));
+        await tester.pumpAndSettle();
+        final player = createdPlayers.single;
+        expect(player.openedSources, [resource.episodes[0].url]);
+
+        await tester.tap(
+          find.byKey(const ValueKey('music-shuffle-mode-button')),
+        );
+        await tester.pump();
+        expect(deps.settings.musicShuffleEnabled, isTrue);
+
+        // 2. Pop to background -> BackgroundMusic retains shuffled order with track 0 pinned at index 0.
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(deps.backgroundMusic.active, isTrue);
+        expect(deps.backgroundMusic.shuffleEnabled, isTrue);
+        final handedOffOrder = List<int>.of(deps.backgroundMusic.shuffleOrder);
+        expect(handedOffOrder, hasLength(4));
+        expect(handedOffOrder.first, 0);
+        expect(deps.backgroundMusic.shuffleCursor, 0);
+
+        // 3. Advance once in background -> moves to handedOffOrder[1].
+        deps.backgroundMusic.next();
+        await tester.pumpAndSettle();
+        expect(deps.backgroundMusic.trackIndex, handedOffOrder[1]);
+        expect(deps.backgroundMusic.shuffleCursor, 1);
+
+        // 4. Reopen ResourceDetailScreen -> reattaches without re-opening, and next/previous follow handedOffOrder.
+        final openCountBeforeReopen = player.openedSources.length;
+        await tester.tap(find.text('打开四重奏'));
+        await tester.pumpAndSettle();
+        expect(player.openedSources.length, openCountBeforeReopen);
+
+        // Next in foreground moves to handedOffOrder[2].
+        await tester.tap(find.byTooltip('下一首'));
+        await tester.pumpAndSettle();
+        expect(player.currentSource, resource.episodes[handedOffOrder[2]].url);
+
+        // Previous twice returns to handedOffOrder[1] then handedOffOrder[0].
+        await tester.tap(find.byTooltip('上一首'));
+        await tester.pumpAndSettle();
+        expect(player.currentSource, resource.episodes[handedOffOrder[1]].url);
+        await tester.tap(find.byTooltip('上一首'));
+        await tester.pumpAndSettle();
+        expect(player.currentSource, resource.episodes[handedOffOrder[0]].url);
+      },
+    );
   });
 }
