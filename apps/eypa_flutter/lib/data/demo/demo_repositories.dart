@@ -1146,6 +1146,9 @@ class DemoCommentRepository implements CommentRepository, CommentCapabilities {
   ) async => PageSlice([], false);
 
   @override
+  Future<Comment?> commentThread(int postId, int commentId) async => null;
+
+  @override
   Future<PageSlice<UserProfileComment>> userComments(
     int userId,
     int page,

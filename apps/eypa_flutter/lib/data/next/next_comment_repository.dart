@@ -238,6 +238,26 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
     );
   }
 
+  @override
+  Future<Comment?> commentThread(int postId, int commentId) async {
+    if (forum || postId <= 0 || commentId <= 0) return null;
+    _checkGeneration();
+    final owner = client.session.generation;
+    final data = await client.request(
+      'GET',
+      '${_base(postId)}/$commentId/thread',
+    );
+    if (owner != client.session.generation) {
+      throw const ApiException('登录状态已改变');
+    }
+    final root = _decode(jsonObject(data), postId);
+    if (root.children.length > 3) {
+      _initialChildCursors['$owner:$postId:${root.id}'] =
+          '${root.children[2].id}';
+    }
+    return root;
+  }
+
   ResourceKind _decodeArticleKind(dynamic rawType) =>
       switch ('${rawType ?? ''}'.trim().toUpperCase()) {
         'VIDEO' => ResourceKind.video,

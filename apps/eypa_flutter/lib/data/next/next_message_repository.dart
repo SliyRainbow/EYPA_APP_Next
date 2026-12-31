@@ -5,6 +5,7 @@ import '../../domain/models/message_event.dart';
 import '../../domain/models/message_summary.dart';
 import '../../domain/models/message_content.dart';
 import '../../domain/models/page_slice.dart';
+import '../../domain/models/resource.dart';
 import '../../domain/models/user_center.dart';
 import '../../domain/repositories/message_repository.dart';
 import 'next_client.dart';
@@ -14,6 +15,7 @@ import 'next_message_connection.dart';
 import 'next_response.dart';
 import 'next_smilies.dart';
 import 'next_smiley_catalog.dart';
+import 'resource_mapper.dart';
 
 class NextMessageRepository
     implements
@@ -79,6 +81,127 @@ class NextMessageRepository
     }
   }
 
+  static const _buyerAfterSaleEvents = {
+    'AFTER_SALE_APPROVED',
+    'AFTER_SALE_REJECTED',
+    'AFTER_SALE_CLOSED',
+    'ORDER_REFUNDED',
+  };
+
+  static int? _positiveInt(dynamic value) {
+    if (value == null) return null;
+    final parsed = int.tryParse('$value'.trim());
+    return parsed != null && parsed > 0 ? parsed : null;
+  }
+
+  static String _payloadText(JsonMap payload, String key) =>
+      plainText(payload[key]).trim();
+
+  static ({String title, String lead})? _commerceOrReviewCopy(
+    String rawType,
+    String rawTargetType,
+  ) => switch (rawType) {
+    'ORDER_SHIPPED' => (title: '订单已发货', lead: '你的订单已发货'),
+    'ORDER_TIMEOUT_CANCELLED' => (title: '订单已自动取消', lead: '你的订单超时没有付款，已自动取消'),
+    'ORDER_AUTO_CONFIRMED' => (
+      title: '订单已自动确认收货',
+      lead: '你的订单超过了确认期限，系统已代你确认收货',
+    ),
+    'ORDER_PAYMENT_UNAPPLIED' => (
+      title: '付款未入账提醒',
+      lead: '收到你的一笔付款，但订单当时已经不能支付，这笔钱没有入账，会原路退回',
+    ),
+    'ORDER_PAYMENT_RETURNED' => (title: '未入账付款已退回', lead: '那笔没有入账的付款已经原路退回'),
+    'ORDER_REFUNDED' => (title: '售后退款已退回', lead: '你的售后退款已原路退回'),
+    'AFTER_SALE_APPROVED' => (title: '售后申请已通过', lead: '店主同意了你的退货，请把商品寄回'),
+    'AFTER_SALE_REJECTED' => (
+      title: '售后申请被拒绝',
+      lead: '店主拒绝了你的售后申请，如有异议可以申请平台介入',
+    ),
+    'AFTER_SALE_CLOSED' => (title: '售后已关闭', lead: '你的售后已关闭'),
+    'MERCHANT_ORDER_PAID' => (title: '新订单已付款', lead: '买家已付款，请尽快发货'),
+    'MERCHANT_ORDER_COMPLETED' => (title: '订单已完成', lead: '有一张订单已完成'),
+    'MERCHANT_AFTER_SALE_REQUESTED' => (
+      title: '买家申请了售后',
+      lead: '买家申请了售后，请在 48 小时内答复',
+    ),
+    'MERCHANT_AFTER_SALE_RETURN_SHIPPED' => (
+      title: '买家已寄回退货',
+      lead: '买家已寄回退货，收到后请确认',
+    ),
+    'MERCHANT_WITHDRAWAL_PAID' ||
+    'WITHDRAWAL_PAID' => (title: '提现已打款', lead: '你的提现已打款，请留意到账'),
+    'MERCHANT_WITHDRAWAL_REJECTED' ||
+    'WITHDRAWAL_REJECTED' => (title: '提现申请被驳回', lead: '你的提现被驳回，钱已回到可提现'),
+    'CONTENT_APPROVED' => (title: '作品审核通过', lead: '你的作品已通过审核，已经公开'),
+    'CONTENT_REJECTED' => (title: '作品未通过审核', lead: '你的作品未通过审核，改好后可以重新提交'),
+    'CONTENT_REVISION_APPROVED' => (
+      title: '作品修改审核通过',
+      lead: '你对作品的修改已通过审核，线上内容已更新',
+    ),
+    'CONTENT_REVISION_REJECTED' => (
+      title: '作品修改未通过审核',
+      lead: '你对作品的修改未通过审核，线上版本保持不变',
+    ),
+    'CONTENT_TAKEN_DOWN' => (title: '作品已被下架退回', lead: '你的作品被下架退回，改好后可以重新提交'),
+    'CONTENT_DELETED' => (title: '作品已被删除', lead: '你的作品已被管理员删除'),
+    _ =>
+      rawType.startsWith('ORDER_')
+          ? (title: '订单通知', lead: '')
+          : rawType.startsWith('AFTER_SALE_')
+          ? (title: '售后通知', lead: '')
+          : rawType.startsWith('WITHDRAWAL_') || rawTargetType == 'WITHDRAWAL'
+          ? (title: '提现通知', lead: '')
+          : rawType.startsWith('MERCHANT_')
+          ? (title: '商户通知', lead: '')
+          : null,
+  };
+
+  static List<String> _commerceDetails(
+    String rawType,
+    String rawTargetType,
+    JsonMap payload,
+  ) {
+    final details = <String>[];
+    final orderNo = _payloadText(payload, 'orderNo');
+    if (orderNo.isNotEmpty) details.add('订单号 $orderNo');
+    final withdrawalNo = _payloadText(payload, 'withdrawalNo');
+    if (withdrawalNo.isNotEmpty) details.add('提现单号 $withdrawalNo');
+    final carrier = _payloadText(payload, 'carrier');
+    final trackingNo = _payloadText(payload, 'trackingNo');
+    if (carrier.isNotEmpty && trackingNo.isNotEmpty) {
+      details.add('物流：$carrier $trackingNo');
+    } else if (carrier.isNotEmpty) {
+      details.add('物流：$carrier');
+    } else if (trackingNo.isNotEmpty) {
+      details.add('运单号：$trackingNo');
+    }
+    final amount = _payloadText(payload, 'amount');
+    if (amount.isNotEmpty) details.add('金额：¥$amount');
+    final points = _payloadText(payload, 'points');
+    if (points.isNotEmpty) details.add('积分：$points');
+    final tradeNo = _payloadText(payload, 'tradeNo');
+    if (tradeNo.isNotEmpty) details.add('支付流水号：$tradeNo');
+    final paymentReference = _payloadText(payload, 'paymentReference');
+    if (paymentReference.isNotEmpty) details.add('打款流水号：$paymentReference');
+    final reason = _payloadText(payload, 'reason');
+    if (reason.isNotEmpty &&
+        (rawTargetType == 'WITHDRAWAL' ||
+            rawType.contains('WITHDRAWAL') ||
+            rawType.startsWith('CONTENT_'))) {
+      details.add(
+        rawTargetType == 'WITHDRAWAL' || rawType.contains('WITHDRAWAL')
+            ? '驳回原因：$reason'
+            : '原因：$reason',
+      );
+    }
+    final note = _payloadText(payload, 'note');
+    if (note.isNotEmpty) {
+      details.add(rawType == 'AFTER_SALE_REJECTED' ? '拒绝原因：$note' : '说明：$note');
+    }
+    return details;
+  }
+
   MessageSummary _decodeNotification(JsonMap value) {
     final payload = objectOrEmpty(value['payload']);
     final actorName = plainText(
@@ -93,14 +216,39 @@ class NextMessageRepository
         rawTargetType == 'REPORT' ||
         rawTargetType == 'SANCTION' ||
         rawTargetType == 'SANCTION_APPEAL';
+    final isMerchant =
+        rawType.startsWith('MERCHANT_') || rawTargetType == 'WITHDRAWAL';
+    final isContentDeleted = rawType == 'CONTENT_DELETED';
+    final parsedTargetId = _positiveInt(value['targetId']);
+    final parsedAfterSaleId = _positiveInt(payload['afterSaleId']);
+    final useAfterSaleTarget =
+        !isMerchant &&
+        rawTargetType == 'ORDER' &&
+        _buyerAfterSaleEvents.contains(rawType) &&
+        parsedAfterSaleId != null;
     final targetKind = isModeration
         ? NotificationTargetKind.moderation
+        : (isMerchant || isContentDeleted)
+        ? NotificationTargetKind.none
+        : useAfterSaleTarget
+        ? NotificationTargetKind.afterSale
         : switch (rawTargetType) {
             'ARTICLE' => NotificationTargetKind.article,
             'TOPIC' => NotificationTargetKind.topic,
             'ORDER' => NotificationTargetKind.order,
             _ => NotificationTargetKind.none,
           };
+    final effectiveTargetId = useAfterSaleTarget
+        ? parsedAfterSaleId
+        : parsedTargetId;
+    final targetResourceKind = targetKind == NotificationTargetKind.article
+        ? contentKindOrDefault(payload['articleType'])
+        : ResourceKind.article;
+    final targetCommentId =
+        targetKind == NotificationTargetKind.article &&
+            rawType != 'COMMENT_DELETED'
+        ? _positiveInt(payload['commentId'])
+        : null;
     var targetSection = '${payload['section'] ?? ''}'.trim().toLowerCase();
     if (isModeration && targetSection.isEmpty) {
       if (rawType.startsWith('MODERATION_SANCTION_') ||
@@ -112,13 +260,10 @@ class NextMessageRepository
         targetSection = 'reports';
       }
     }
-    final rawTargetId = value['targetId'];
-    final parsedTargetId = rawTargetId == null
-        ? null
-        : int.tryParse('$rawTargetId');
     final subjectTitle = plainText(
       payload['topicTitle'] ?? payload['articleTitle'] ?? payload['title'],
     ).trim();
+    final commerceOrReview = _commerceOrReviewCopy(rawType, rawTargetType);
     final fallbackTitle = isModeration
         ? switch (rawType) {
             'MODERATION_REPORT_RESOLVED' ||
@@ -129,8 +274,12 @@ class NextMessageRepository
             'MODERATION_APPEAL_REJECTED' => '处罚申诉结果',
             _ => '社区治理通知',
           }
-        : '社区通知';
-    final title = subjectTitle.isNotEmpty
+        : commerceOrReview?.title ?? '社区通知';
+    final title = rawType.startsWith('CONTENT_') && commerceOrReview != null
+        ? (subjectTitle.isNotEmpty
+              ? '${commerceOrReview.title} · $subjectTitle'
+              : commerceOrReview.title)
+        : subjectTitle.isNotEmpty
         ? (actorName.isNotEmpty ? '$actorName · $subjectTitle' : subjectTitle)
         : (actorName.isNotEmpty ? actorName : fallbackTitle);
     final rawBody = nextMessagePreview(
@@ -144,26 +293,41 @@ class NextMessageRepository
       ),
     );
     final trimmedBody = rawBody.trim();
-    final body = switch (rawType) {
-      'ARTICLE_LIKE' =>
-        trimmedBody.isNotEmpty
-            ? '赞了你的作品：$trimmedBody'
-            : (subjectTitle.isNotEmpty ? '赞了你的作品《$subjectTitle》' : '赞了你的作品'),
-      'ARTICLE_COMMENT_LIKE' =>
-        trimmedBody.isNotEmpty ? '赞了你的评论：$trimmedBody' : '赞了你的评论',
-      _ => rawBody,
-    };
+    final String body;
+    if (commerceOrReview != null) {
+      final parts = <String>[
+        if (commerceOrReview.lead.isNotEmpty) commerceOrReview.lead,
+        ..._commerceDetails(rawType, rawTargetType, payload),
+      ];
+      if (parts.length <= 1 &&
+          trimmedBody.isNotEmpty &&
+          !rawType.startsWith('CONTENT_') &&
+          rawTargetType != 'WITHDRAWAL') {
+        parts.add(trimmedBody);
+      }
+      body = parts.isNotEmpty ? parts.join(' · ') : rawBody;
+    } else {
+      body = switch (rawType) {
+        'ARTICLE_LIKE' =>
+          trimmedBody.isNotEmpty
+              ? '赞了你的作品：$trimmedBody'
+              : (subjectTitle.isNotEmpty ? '赞了你的作品《$subjectTitle》' : '赞了你的作品'),
+        'ARTICLE_COMMENT_LIKE' =>
+          trimmedBody.isNotEmpty ? '赞了你的评论：$trimmedBody' : '赞了你的评论',
+        _ => rawBody,
+      };
+    }
     return MessageSummary(
       '${identifier(value['id'])}',
       title,
       body,
       '${value['createdAt'] ?? ''}',
       avatar: '${value['actorAvatar'] ?? ''}',
-      targetId: parsedTargetId != null && parsedTargetId > 0
-          ? parsedTargetId
-          : null,
+      targetId: effectiveTargetId,
       targetKind: targetKind,
       targetSection: targetSection,
+      targetResourceKind: targetResourceKind,
+      targetCommentId: targetCommentId,
       unread: value['read'] != true,
     );
   }

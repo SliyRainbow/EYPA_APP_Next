@@ -40,6 +40,7 @@ class CommentsViewModel extends SessionViewModel {
     this.imagePicker,
     this.forum = false,
     this.articleAuthorId = 0,
+    this.initialCommentId,
     this.canAcceptReplies = false,
     this.onAcceptReply,
   }) : super(session) {
@@ -55,6 +56,7 @@ class CommentsViewModel extends SessionViewModel {
   final ImagePickerService? imagePicker;
   final int postId;
   final bool forum;
+  final int? initialCommentId;
   int articleAuthorId;
   bool canAcceptReplies;
   final Future<void> Function(int replyId)? onAcceptReply;
@@ -101,6 +103,9 @@ class CommentsViewModel extends SessionViewModel {
   int _attachmentSeq = 0;
   final _childPages = <int, int>{};
   Set<int> loadingChildParents = const {};
+  int? highlightedCommentId;
+  int? expandedThreadRootId;
+  bool _initialCommentAttempted = false;
   bool _editorOpen = false;
   String? error;
 
@@ -365,6 +370,68 @@ class CommentsViewModel extends SessionViewModel {
     notifyListeners();
   }
 
+  Future<Comment?> focusInitialComment() async {
+    final targetId = initialCommentId;
+    if (disposed ||
+        forum ||
+        targetId == null ||
+        targetId <= 0 ||
+        _initialCommentAttempted) {
+      return null;
+    }
+    _initialCommentAttempted = true;
+    for (final root in comments.items) {
+      if (root.id == targetId) {
+        highlightedCommentId = targetId;
+        if (root.children.isNotEmpty || root.remainingReplies > 0) {
+          expandedThreadRootId = root.id;
+        }
+        notifyListeners();
+        return root;
+      }
+      if (root.children.any((child) => child.id == targetId)) {
+        highlightedCommentId = targetId;
+        expandedThreadRootId = root.id;
+        notifyListeners();
+        return root;
+      }
+    }
+    final request = revision;
+    try {
+      final root = await repository.commentThread(postId, targetId);
+      if (disposed || request != revision || root == null) return null;
+      final existing = comments.items
+          .where((item) => item.id == root.id)
+          .firstOrNull;
+      if (existing != null) {
+        final seen = <int>{for (final item in existing.children) item.id};
+        final merged = <Comment>[
+          ...existing.children,
+          for (final item in root.children)
+            if (seen.add(item.id)) item,
+        ];
+        comments.replaceItem(
+          _copy(
+            existing,
+            children: merged,
+            remainingReplies: math.min(
+              existing.remainingReplies,
+              root.remainingReplies,
+            ),
+          ),
+        );
+      } else {
+        comments.prepend(root);
+      }
+      highlightedCommentId = targetId;
+      expandedThreadRootId = root.id;
+      notifyListeners();
+      return root;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> loadMoreReplies(Comment parent) async {
     if (disposed || loadingChildParents.contains(parent.id)) return;
     final request = revision;
@@ -617,6 +684,9 @@ class CommentsViewModel extends SessionViewModel {
     _draftMentions.clear();
     _childPages.clear();
     loadingChildParents = const {};
+    highlightedCommentId = null;
+    expandedThreadRootId = null;
+    _initialCommentAttempted = false;
     pendingSubmitted = false;
     comments.reset();
     busy = false;

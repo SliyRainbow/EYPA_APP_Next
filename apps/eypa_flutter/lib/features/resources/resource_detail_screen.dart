@@ -58,6 +58,8 @@ class ResourceDetailScreen extends StatefulWidget {
     required this.onOpenResource,
     this.onOpenChapter,
     this.onOpenTag,
+    this.initialCommentId,
+    this.onOpenCommentThread,
     this.backgroundMusic,
     this.settings,
     this.mediaSession = const NoopMediaSessionService(),
@@ -83,6 +85,8 @@ class ResourceDetailScreen extends StatefulWidget {
   final ValueChanged<Resource> onOpenResource;
   final void Function(int chapterId, {bool resume})? onOpenChapter;
   final ValueChanged<String>? onOpenTag;
+  final int? initialCommentId;
+  final void Function(int postId, int commentId)? onOpenCommentThread;
   final bool demo;
   final String? reattachedSource;
   final List<int>? reattachedShuffleOrder;
@@ -107,7 +111,10 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
   List<int>? _pendingReattachShuffleOrder;
   int? _pendingReattachShuffleCursor;
   String _shuffleQueueKey = '';
-  bool _expanded = false, _commentsVisited = false, _sessionAttached = false;
+  bool _expanded = false,
+      _commentsVisited = false,
+      _sessionAttached = false,
+      _initialCommentSheetOpened = false;
   int _tabIndex = 0;
   MediaSessionMetadata? _lastSentMeta;
   bool? _lastSentPlaying, _lastSentBuffering;
@@ -120,7 +127,17 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
     super.initState();
     _pendingReattachShuffleOrder = widget.reattachedShuffleOrder;
     _pendingReattachShuffleCursor = widget.reattachedShuffleCursor;
-    _tabs = TabController(length: 2, vsync: this)..addListener(_tabChanged);
+    final initialCommentId = widget.initialCommentId;
+    final hasInitialComment = initialCommentId != null && initialCommentId > 0;
+    final mediaTop =
+        widget.model.resource.kind == ResourceKind.video ||
+        widget.model.resource.kind == ResourceKind.music;
+    if (hasInitialComment && mediaTop) {
+      _tabIndex = 1;
+      _commentsVisited = true;
+    }
+    _tabs = TabController(length: 2, initialIndex: _tabIndex, vsync: this)
+      ..addListener(_tabChanged);
     widget.model.addListener(_syncMediaSession);
     widget.player.addListener(_syncMediaSession);
     _settings.addListener(_onSettingsChanged);
@@ -131,6 +148,18 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
     widget.model.load();
     _syncShuffleQueue();
     _syncMediaSession();
+    if (hasInitialComment && !mediaTop) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _initialCommentSheetOpened) return;
+        _initialCommentSheetOpened = true;
+        final handler = widget.onOpenCommentThread;
+        if (handler != null) {
+          handler(widget.model.resource.id, initialCommentId);
+        } else {
+          widget.onComments(widget.model.resource.id);
+        }
+      });
+    }
   }
 
   @override

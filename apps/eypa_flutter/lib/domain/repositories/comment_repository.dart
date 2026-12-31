@@ -12,6 +12,7 @@ abstract interface class CommentRepository {
     bool authorOnly = false,
   });
   Future<PageSlice<Comment>> childReplies(int postId, int parentId, int page);
+  Future<Comment?> commentThread(int postId, int commentId);
   Future<PageSlice<UserProfileComment>> userComments(int userId, int page);
   Future<Comment> submit(
     int postId,

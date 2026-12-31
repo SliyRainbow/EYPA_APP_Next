@@ -1,4 +1,5 @@
 import 'message_content.dart';
+import 'resource.dart';
 
 enum MessageFolder {
   all('all'),
@@ -50,7 +51,14 @@ class NotificationPreferences {
       Object.hash(muteReplies, muteMentions, muteLikes, muteSystem);
 }
 
-enum NotificationTargetKind { none, article, topic, order, moderation }
+enum NotificationTargetKind {
+  none,
+  article,
+  topic,
+  order,
+  afterSale,
+  moderation,
+}
 
 class MessageSummary {
   const MessageSummary(
@@ -62,12 +70,15 @@ class MessageSummary {
     this.targetId,
     this.targetKind = NotificationTargetKind.none,
     this.targetSection = '',
+    this.targetResourceKind = ResourceKind.article,
+    this.targetCommentId,
     this.unread = false,
     this.contentHtml = '',
   });
   final String id, title, body, date, avatar, contentHtml, targetSection;
-  final int? targetId;
+  final int? targetId, targetCommentId;
   final NotificationTargetKind targetKind;
+  final ResourceKind targetResourceKind;
   final bool unread;
 }
 

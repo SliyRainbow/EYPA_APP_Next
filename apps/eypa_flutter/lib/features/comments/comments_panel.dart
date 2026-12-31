@@ -31,6 +31,63 @@ class CommentsPanel extends StatefulWidget {
 }
 
 class _CommentsPanelState extends State<CommentsPanel> {
+  final GlobalKey _highlightedCommentKey = GlobalKey();
+  int? _scrolledCommentId;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.model.addListener(_onModelOrCommentsChanged);
+    widget.model.comments.addListener(_onModelOrCommentsChanged);
+    _onModelOrCommentsChanged();
+  }
+
+  @override
+  void didUpdateWidget(covariant CommentsPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.model != widget.model) {
+      oldWidget.model.removeListener(_onModelOrCommentsChanged);
+      oldWidget.model.comments.removeListener(_onModelOrCommentsChanged);
+      _scrolledCommentId = null;
+      widget.model.addListener(_onModelOrCommentsChanged);
+      widget.model.comments.addListener(_onModelOrCommentsChanged);
+      _onModelOrCommentsChanged();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.model.removeListener(_onModelOrCommentsChanged);
+    widget.model.comments.removeListener(_onModelOrCommentsChanged);
+    super.dispose();
+  }
+
+  void _onModelOrCommentsChanged() {
+    if (widget.model.initialCommentId != null &&
+        widget.model.comments.started &&
+        !widget.model.comments.loading) {
+      widget.model.focusInitialComment();
+    }
+    final targetId = widget.model.highlightedCommentId;
+    if (targetId != null && _scrolledCommentId != targetId) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final currentTarget = widget.model.highlightedCommentId;
+        if (currentTarget == null || _scrolledCommentId == currentTarget) {
+          return;
+        }
+        final targetContext = _highlightedCommentKey.currentContext;
+        if (targetContext == null) return;
+        _scrolledCommentId = currentTarget;
+        Scrollable.ensureVisible(
+          targetContext,
+          duration: const Duration(milliseconds: 250),
+          alignment: 0.2,
+        );
+      });
+    }
+  }
+
   void _edit({Comment? editing, Comment? replying}) => showCommentEditor(
     context,
     model: widget.model,
@@ -291,9 +348,17 @@ class _CommentsPanelState extends State<CommentsPanel> {
     final dateLabel = comment.editedAt.isNotEmpty
         ? (comment.date.isNotEmpty ? '${comment.date} · 已编辑' : '已编辑')
         : comment.date;
+    final isHighlightedTarget = widget.model.highlightedCommentId == comment.id;
+    final isExpandedThread = widget.model.expandedThreadRootId == comment.id;
+    final visibleChildren = isExpandedThread
+        ? comment.children
+        : comment.children.take(2);
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10),
+    final content = Padding(
+      padding: EdgeInsets.symmetric(
+        vertical: 10,
+        horizontal: isHighlightedTarget ? 8 : 0,
+      ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -575,41 +640,8 @@ class _CommentsPanelState extends State<CommentsPanel> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              for (final child in comment.children.take(2))
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 4),
-                                  child: Text.rich(
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    TextSpan(
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        height: 1.4,
-                                        color: scheme.onSurface,
-                                      ),
-                                      children: [
-                                        TextSpan(
-                                          text: '${child.author}：',
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.w600,
-                                            color: scheme.onSurfaceVariant,
-                                          ),
-                                        ),
-                                        if (child.text.trim().isEmpty &&
-                                            child.images.isNotEmpty)
-                                          const TextSpan(text: '[图片]')
-                                        else
-                                          ...buildMentionTextSpans(
-                                            child.text,
-                                            mentionStyle: TextStyle(
-                                              color: scheme.primary,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
+                              for (final child in visibleChildren)
+                                _buildInlineReplyPreview(child, scheme),
                               Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
@@ -649,6 +681,66 @@ class _CommentsPanelState extends State<CommentsPanel> {
             ),
           ),
         ],
+      ),
+    );
+    if (!isHighlightedTarget) return content;
+    final highlightedBox = Container(
+      key: ValueKey('comment-highlighted-${comment.id}'),
+      decoration: BoxDecoration(
+        color: scheme.primaryContainer.withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: scheme.primary.withValues(alpha: 0.45)),
+      ),
+      child: content,
+    );
+    return includeReplies
+        ? KeyedSubtree(key: _highlightedCommentKey, child: highlightedBox)
+        : highlightedBox;
+  }
+
+  Widget _buildInlineReplyPreview(Comment child, ColorScheme scheme) {
+    final isHighlightedChild = widget.model.highlightedCommentId == child.id;
+    final text = Text.rich(
+      maxLines: isHighlightedChild ? 4 : 2,
+      overflow: TextOverflow.ellipsis,
+      TextSpan(
+        style: TextStyle(fontSize: 12.5, height: 1.4, color: scheme.onSurface),
+        children: [
+          TextSpan(
+            text: '${child.author}：',
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          if (child.text.trim().isEmpty && child.images.isNotEmpty)
+            const TextSpan(text: '[图片]')
+          else
+            ...buildMentionTextSpans(
+              child.text,
+              mentionStyle: TextStyle(
+                color: scheme.primary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+        ],
+      ),
+    );
+    if (!isHighlightedChild) {
+      return Padding(padding: const EdgeInsets.only(bottom: 4), child: text);
+    }
+    return KeyedSubtree(
+      key: _highlightedCommentKey,
+      child: Container(
+        key: ValueKey('comment-highlighted-${child.id}'),
+        margin: const EdgeInsets.only(bottom: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        decoration: BoxDecoration(
+          color: scheme.primaryContainer.withValues(alpha: 0.5),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: scheme.primary.withValues(alpha: 0.5)),
+        ),
+        child: text,
       ),
     );
   }
