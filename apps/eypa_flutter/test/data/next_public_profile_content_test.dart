@@ -1,5 +1,6 @@
 import 'package:eypa/data/next/next_comment_repository.dart';
 import 'package:eypa/data/next/next_community_repository.dart';
+import 'package:eypa/data/next/next_profile_repository.dart';
 import 'package:eypa/domain/models/resource.dart';
 import 'package:flutter_test/flutter_test.dart';
 import '../support/next_fixture.dart';
@@ -148,6 +149,59 @@ void main() {
       expect(page2.items.single.id, 902);
       expect(page2.items.single.articleKind, ResourceKind.article);
       expect(seenPages, ['1', '2']);
+    },
+  );
+
+  test(
+    'NextProfileRepository.get decodes optional storefront metadata when present and handles null/absent',
+    () async {
+      final fixture = NextFixture((request) {
+        expect(request.method, 'GET');
+        if (request.url.path == '/api/v1/users/42') {
+          return {
+            'id': '42',
+            'nickname': '星光创作者',
+            'bio': '同人周边与音乐制作',
+            'storefront': {
+              'merchantId': '7001',
+              'shopName': '星光 &amp; 周边社',
+              'activeProductCount': 8,
+            },
+          };
+        }
+        if (request.url.path == '/api/v1/users/43') {
+          return {'id': '43', 'nickname': '普通用户', 'storefront': null};
+        }
+        if (request.url.path == '/api/v1/users/44') {
+          return {
+            'id': '44',
+            'nickname': '无字段用户',
+            'storefront': {'merchantId': '0', 'shopName': '无效店铺'},
+          };
+        }
+        return {'id': '45', 'nickname': '新开小店'};
+      });
+
+      final repo = NextProfileRepository(fixture.client);
+
+      final withStorefront = await repo.get(42);
+      expect(withStorefront.id, 42);
+      expect(withStorefront.storefront, isNotNull);
+      expect(withStorefront.storefront!.merchantId, 7001);
+      expect(withStorefront.storefront!.shopName, '星光 & 周边社');
+      expect(withStorefront.storefront!.activeProductCount, 8);
+
+      final withNullStorefront = await repo.get(43);
+      expect(withNullStorefront.id, 43);
+      expect(withNullStorefront.storefront, isNull);
+
+      final withInvalidMerchantId = await repo.get(44);
+      expect(withInvalidMerchantId.id, 44);
+      expect(withInvalidMerchantId.storefront, isNull);
+
+      final withoutStorefrontField = await repo.get(45);
+      expect(withoutStorefrontField.id, 45);
+      expect(withoutStorefrontField.storefront, isNull);
     },
   );
 }

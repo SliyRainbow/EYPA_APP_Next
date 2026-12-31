@@ -20,6 +20,7 @@ class ProfileHeader extends StatelessWidget {
     required this.onFollowing,
     required this.onPosts,
     this.onForumTopics,
+    this.onOpenStorefront,
     this.onEditProfile,
     this.trailingAction,
     this.onPickAvatar,
@@ -32,7 +33,11 @@ class ProfileHeader extends StatelessWidget {
   final MediaImageCache images;
   final int followers;
   final VoidCallback onFollowers, onFollowing, onPosts;
-  final VoidCallback? onForumTopics, onEditProfile, onPickAvatar, onPickBanner;
+  final VoidCallback? onForumTopics,
+      onOpenStorefront,
+      onEditProfile,
+      onPickAvatar,
+      onPickBanner;
   final Widget? trailingAction;
   final bool uploadingAvatar, uploadingBanner;
 
@@ -239,6 +244,14 @@ class ProfileHeader extends StatelessWidget {
                                     ),
                                   ),
                               ],
+                            ),
+                          ],
+                          if (profile.storefront != null &&
+                              onOpenStorefront != null) ...[
+                            const SizedBox(height: 10),
+                            _StorefrontCtaChip(
+                              storefront: profile.storefront!,
+                              onTap: onOpenStorefront!,
                             ),
                           ],
                           const SizedBox(height: 14),
@@ -522,6 +535,76 @@ class _EditProfileCapsule extends StatelessWidget {
               fontWeight: FontWeight.w600,
               color: scheme.onSurface,
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StorefrontCtaChip extends StatelessWidget {
+  const _StorefrontCtaChip({required this.storefront, required this.onTap});
+
+  final UserProfileStorefront storefront;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final shopLabel = storefront.shopName.trim().isEmpty
+        ? '创作者小店'
+        : storefront.shopName.trim();
+    return Material(
+      color: scheme.primaryContainer.withValues(alpha: 0.72),
+      shape: StadiumBorder(
+        side: BorderSide(color: scheme.primary.withValues(alpha: 0.18)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: const ValueKey('profile-storefront-cta'),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6.5),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.storefront_outlined,
+                size: 16,
+                color: scheme.onPrimaryContainer,
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  shopLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onPrimaryContainer,
+                  ),
+                ),
+              ),
+              if (storefront.activeProductCount > 0) ...[
+                const SizedBox(width: 6),
+                Text(
+                  '${storefront.activeProductCount} 件商品',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                    color: scheme.onPrimaryContainer.withValues(alpha: 0.8),
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+              const SizedBox(width: 2),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 16,
+                color: scheme.onPrimaryContainer.withValues(alpha: 0.8),
+              ),
+            ],
           ),
         ),
       ),
