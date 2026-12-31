@@ -14,6 +14,7 @@ class ModerationScreen extends StatefulWidget {
     required this.profiles,
     required this.session,
     required this.onLogin,
+    this.onOpenTarget,
     this.initialTab = 0,
     this.demo = false,
   });
@@ -21,6 +22,7 @@ class ModerationScreen extends StatefulWidget {
   final ProfileRepository profiles;
   final Session session;
   final VoidCallback onLogin;
+  final ValueChanged<MyModerationReport>? onOpenTarget;
   final int initialTab;
   final bool demo;
 
@@ -191,7 +193,10 @@ class _ModerationScreenState extends State<ModerationScreen>
                 ),
               );
             }
-            return _ReportCard(report: _model.reports[index]);
+            return _ReportCard(
+              report: _model.reports[index],
+              onOpenTarget: widget.onOpenTarget,
+            );
           },
         ),
       );
@@ -302,10 +307,25 @@ class _ModerationScreenState extends State<ModerationScreen>
   }
 }
 
+bool _isValidInternalTargetLink(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty || !trimmed.startsWith('/') || trimmed.startsWith('//')) {
+    return false;
+  }
+  if (trimmed.contains('\\') ||
+      trimmed.contains('\r') ||
+      trimmed.contains('\n')) {
+    return false;
+  }
+  final uri = Uri.tryParse(trimmed);
+  return uri != null && !uri.hasScheme && !uri.hasAuthority && uri.host.isEmpty;
+}
+
 class _ReportCard extends StatelessWidget {
-  const _ReportCard({required this.report});
+  const _ReportCard({required this.report, this.onOpenTarget});
 
   final MyModerationReport report;
+  final ValueChanged<MyModerationReport>? onOpenTarget;
 
   (Color bg, Color fg) _statusColors(ColorScheme scheme) =>
       switch (report.status) {
@@ -335,6 +355,131 @@ class _ReportCard extends StatelessWidget {
     final excerpt = report.targetExcerpt.isNotEmpty
         ? report.targetExcerpt
         : (report.targetMissing ? '目标内容已删除或不可见' : '目标 #${report.targetId}');
+    final canOpenTarget =
+        onOpenTarget != null &&
+        !report.targetMissing &&
+        _isValidInternalTargetLink(report.targetLink);
+
+    final body = Padding(
+      padding: const EdgeInsets.all(15),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              _StatusBadge(
+                label: report.status.label,
+                background: badgeBg,
+                foreground: badgeFg,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${report.targetTypeLabel} · ${report.reasonLabel}',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              if (canOpenTarget)
+                Padding(
+                  key: ValueKey('report-open-target-${report.id}'),
+                  padding: const EdgeInsets.only(left: 8),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '查看目标',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: scheme.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 16,
+                        color: scheme.primary,
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            excerpt,
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: report.targetMissing && report.targetExcerpt.isEmpty
+                  ? scheme.onSurfaceVariant
+                  : scheme.onSurface,
+            ),
+          ),
+          if (report.detail.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              '补充说明：${report.detail}',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+          if (report.handleNote.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '处理说明',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: scheme.primary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    report.handleNote,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 12,
+            runSpacing: 4,
+            children: [
+              if (report.createdAt.isNotEmpty)
+                Text(
+                  '提交于 ${report.createdAt}',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              if (report.handledAt.isNotEmpty)
+                Text(
+                  '处理于 ${report.handledAt}',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
 
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -343,107 +488,15 @@ class _ReportCard extends StatelessWidget {
       ),
       child: Card(
         key: ValueKey('report-card-${report.id}'),
+        clipBehavior: Clip.antiAlias,
         shape: AppTheme.cardShapeOf(scheme, radius: 18),
-        child: Padding(
-          padding: const EdgeInsets.all(15),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  _StatusBadge(
-                    label: report.status.label,
-                    background: badgeBg,
-                    foreground: badgeFg,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      '${report.targetTypeLabel} · ${report.reasonLabel}',
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Text(
-                excerpt,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: report.targetMissing && report.targetExcerpt.isEmpty
-                      ? scheme.onSurfaceVariant
-                      : scheme.onSurface,
-                ),
-              ),
-              if (report.detail.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                Text(
-                  '补充说明：${report.detail}',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-              if (report.handleNote.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 9,
-                  ),
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerLow,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '处理说明',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: scheme.primary,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        report.handleNote,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: scheme.onSurface,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 12,
-                runSpacing: 4,
-                children: [
-                  if (report.createdAt.isNotEmpty)
-                    Text(
-                      '提交于 ${report.createdAt}',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  if (report.handledAt.isNotEmpty)
-                    Text(
-                      '处理于 ${report.handledAt}',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                ],
-              ),
-            ],
-          ),
-        ),
+        child: canOpenTarget
+            ? InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: () => onOpenTarget!(report),
+                child: body,
+              )
+            : body,
       ),
     );
   }
