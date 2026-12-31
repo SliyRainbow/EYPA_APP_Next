@@ -5,6 +5,7 @@ import '../../core/media/media_image_cache.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../core/utils/formatters.dart';
 import '../../design_system/app_theme.dart';
+import '../../design_system/components/discard_changes_dialog.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../domain/models/commerce.dart';
 import '../../domain/repositories/commerce_repository.dart';
@@ -192,24 +193,13 @@ class _AfterSaleApplyScreenState extends State<AfterSaleApplyScreen> {
     if (_confirmingDiscard || !mounted) return;
     _confirmingDiscard = true;
     try {
-      final discard = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('放弃售后申请？'),
-          content: const Text('已填写的售后原因或上传的凭证尚未提交，离开后将丢失当前内容。'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('继续填写'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('放弃'),
-            ),
-          ],
-        ),
+      final discard = await showDiscardChangesDialog(
+        context,
+        title: '放弃售后申请？',
+        content: '已填写的售后原因或上传的凭证尚未提交，离开后将丢失当前内容。',
+        keepLabel: '继续填写',
       );
-      if (discard == true && mounted) {
+      if (discard && mounted) {
         setState(() => _allowPop = true);
         Navigator.of(context).pop();
       }
