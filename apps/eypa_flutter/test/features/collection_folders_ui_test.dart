@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:eypa/data/demo/demo_repositories.dart';
 import 'package:eypa/domain/models/collection_folder.dart';
 import 'package:eypa/domain/models/page_slice.dart';
@@ -531,6 +533,281 @@ void main() {
       expect(membership2.collected, isFalse);
     },
   );
+
+  group('CollectionsViewModel parallel per-folder removals', () {
+    test(
+      'removeResourceFromFolder fans out 5-folder removals in parallel, deduplicates IDs, and reduces 7 serial waves to 3 waves',
+      () async {
+        final repo = _ConcurrencyTrackingCollectionRepository(
+          membershipIds: const [1, 2, 3, 4, 5, 2],
+        );
+        final deps = testDependencies(resources: repo);
+        addTearDown(deps.dispose);
+        await deps.session.login('first', 'password');
+
+        final vm = CollectionsViewModel(repo, deps.session);
+        addTearDown(vm.dispose);
+        await vm.resources.refresh();
+        await Future<void>.delayed(Duration.zero);
+
+        final resource = vm.resources.items.first;
+        repo.resetTracking();
+
+        final ok = await vm.removeResourceFromFolder(resource);
+
+        expect(ok, isTrue);
+        expect(vm.actionError, isNull);
+        expect(vm.mutatingItem, isFalse);
+        expect(vm.resources.items.any((r) => r.id == resource.id), isFalse);
+        // 5 unique folders removed concurrently in a single batch (duplicate 2 skipped).
+        expect(repo.removedFolderIds, [1, 2, 3, 4, 5]);
+        expect(repo.maxInFlightRemovals, 5);
+        // Before: 1 membership + 5 serial removes + 1 loadFolders = 7 waves.
+        // After: 1 membership + 1 parallel batch of 5 removes + 1 loadFolders = 3 waves.
+        expect(repo.roundTripWaves, 3);
+        expect(repo.loadFoldersCalls, 1);
+      },
+    );
+
+    test(
+      'removeResourceFromFolder caps removal concurrency to bounded batches of 5',
+      () async {
+        final repo = _ConcurrencyTrackingCollectionRepository(
+          membershipIds: List<int>.generate(12, (index) => index + 1),
+          gateRemovals: true,
+        );
+        final deps = testDependencies(resources: repo);
+        addTearDown(deps.dispose);
+        await deps.session.login('first', 'password');
+
+        final vm = CollectionsViewModel(repo, deps.session);
+        addTearDown(vm.dispose);
+        await vm.resources.refresh();
+        await Future<void>.delayed(Duration.zero);
+
+        final resource = vm.resources.items.first;
+        repo.resetTracking();
+
+        final future = vm.removeResourceFromFolder(resource);
+        await Future<void>.delayed(Duration.zero);
+
+        // Batch 1: 5 in-flight removals.
+        expect(repo.inFlightRemovals, 5);
+        expect(repo.removedFolderIds, [1, 2, 3, 4, 5]);
+        repo.completePendingRemovals();
+        await Future<void>.delayed(Duration.zero);
+
+        // Batch 2: next 5 in-flight removals.
+        expect(repo.inFlightRemovals, 5);
+        expect(repo.removedFolderIds, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+        repo.completePendingRemovals();
+        await Future<void>.delayed(Duration.zero);
+
+        // Batch 3: remaining 2 in-flight removals.
+        expect(repo.inFlightRemovals, 2);
+        expect(repo.removedFolderIds, List<int>.generate(12, (i) => i + 1));
+        repo.completePendingRemovals();
+
+        final ok = await future;
+        expect(ok, isTrue);
+        expect(repo.maxInFlightRemovals, 5);
+        // 1 membership + 3 batches (5, 5, 2) + 1 loadFolders = 5 waves.
+        expect(repo.roundTripWaves, 5);
+      },
+    );
+
+    test(
+      'moveResourceToFolder adds to target before removing from 5 source folders in parallel (4 waves vs 8 serial waves)',
+      () async {
+        final repo = _ConcurrencyTrackingCollectionRepository(
+          membershipIds: const [1, 2, 3, 4, 5],
+          gateAdds: true,
+        );
+        final deps = testDependencies(resources: repo);
+        addTearDown(deps.dispose);
+        await deps.session.login('first', 'password');
+
+        final vm = CollectionsViewModel(repo, deps.session);
+        addTearDown(vm.dispose);
+        await vm.resources.refresh();
+        await Future<void>.delayed(Duration.zero);
+
+        final resource = vm.resources.items.first;
+        const target = CollectionFolder(id: 6, name: '目标收藏夹');
+        repo.resetTracking();
+
+        final future = vm.moveResourceToFolder(resource, target);
+        await Future<void>.delayed(Duration.zero);
+
+        // Target add is in flight; no removals may start until it completes.
+        expect(repo.addedFolderIds, [6]);
+        expect(repo.removedFolderIds, isEmpty);
+        expect(repo.inFlightRemovals, 0);
+
+        repo.completePendingAdds();
+        final ok = await future;
+
+        expect(ok, isTrue);
+        expect(vm.actionError, isNull);
+        expect(vm.mutatingItem, isFalse);
+        expect(repo.removedFolderIds, [1, 2, 3, 4, 5]);
+        expect(repo.removedFolderIds, isNot(contains(6)));
+        expect(repo.maxInFlightRemovals, 5);
+        // Before: 1 membership + 1 add + 5 serial removes + 1 loadFolders = 8 waves.
+        // After: 1 membership + 1 add + 1 parallel batch of 5 removes + 1 loadFolders = 4 waves.
+        expect(repo.roundTripWaves, 4);
+        expect(repo.loadFoldersCalls, 1);
+      },
+    );
+
+    test(
+      'moveResourceToFolder skips add and removals when item is already only in target folder',
+      () async {
+        final repo = _ConcurrencyTrackingCollectionRepository(
+          membershipIds: const [6],
+        );
+        final deps = testDependencies(resources: repo);
+        addTearDown(deps.dispose);
+        await deps.session.login('first', 'password');
+
+        final vm = CollectionsViewModel(repo, deps.session);
+        addTearDown(vm.dispose);
+        await vm.resources.refresh();
+        await Future<void>.delayed(Duration.zero);
+
+        final resource = vm.resources.items.first;
+        const target = CollectionFolder(id: 6, name: '目标收藏夹');
+        repo.resetTracking();
+
+        final ok = await vm.moveResourceToFolder(resource, target);
+
+        expect(ok, isTrue);
+        expect(repo.addedFolderIds, isEmpty);
+        expect(repo.removedFolderIds, isEmpty);
+        expect(repo.roundTripWaves, 2); // membership + loadFolders
+      },
+    );
+
+    test(
+      'partial batch failure waits for sibling requests (eagerError: false), reports actionError, and skips loadFolders',
+      () async {
+        final repo = _ConcurrencyTrackingCollectionRepository(
+          membershipIds: const [1, 2, 3, 4],
+          gateRemovals: true,
+        );
+        final deps = testDependencies(resources: repo);
+        addTearDown(deps.dispose);
+        await deps.session.login('first', 'password');
+
+        final vm = CollectionsViewModel(repo, deps.session);
+        addTearDown(vm.dispose);
+        await vm.resources.refresh();
+        await Future<void>.delayed(Duration.zero);
+
+        final resource = vm.resources.items.first;
+        repo.resetTracking();
+
+        var resolved = false;
+        final future = vm.removeResourceFromFolder(resource).then((value) {
+          resolved = true;
+          return value;
+        });
+        await Future<void>.delayed(Duration.zero);
+        expect(repo.inFlightRemovals, 4);
+
+        // Fail folder 2 while folders 1, 3, 4 are still pending.
+        repo.failRemoval(2, StateError('network failed'));
+        await Future<void>.delayed(Duration.zero);
+
+        // Must wait for remaining sibling requests in the batch before resolving.
+        expect(resolved, isFalse);
+        expect(repo.inFlightRemovals, 3);
+
+        // Complete siblings (including another failure on folder 4) without unhandled errors.
+        repo.completeRemoval(1);
+        repo.completeRemoval(3);
+        repo.failRemoval(4, StateError('second failure'));
+
+        final ok = await future;
+        expect(ok, isFalse);
+        expect(vm.actionError, isNotNull);
+        expect(vm.mutatingItem, isFalse);
+        expect(repo.loadFoldersCalls, 0);
+        expect(vm.resources.items.any((r) => r.id == resource.id), isTrue);
+      },
+    );
+
+    test(
+      'disposal mid-batch cancels subsequent removal batches, resource mutation, and loadFolders',
+      () async {
+        final repo = _ConcurrencyTrackingCollectionRepository(
+          membershipIds: List<int>.generate(8, (index) => index + 1),
+          gateRemovals: true,
+        );
+        final deps = testDependencies(resources: repo);
+        addTearDown(deps.dispose);
+        await deps.session.login('first', 'password');
+
+        final vm = CollectionsViewModel(repo, deps.session);
+        await vm.resources.refresh();
+        await Future<void>.delayed(Duration.zero);
+
+        final resource = vm.resources.items.first;
+        repo.resetTracking();
+
+        final future = vm.removeResourceFromFolder(resource);
+        await Future<void>.delayed(Duration.zero);
+        expect(repo.inFlightRemovals, 5);
+
+        // Dispose while batch 1 is still in flight.
+        vm.dispose();
+        repo.completePendingRemovals();
+
+        final ok = await future;
+        expect(ok, isFalse);
+        // Batch 2 (folders 6, 7, 8) and loadFolders must never start.
+        expect(repo.removedFolderIds, [1, 2, 3, 4, 5]);
+        expect(repo.loadFoldersCalls, 0);
+      },
+    );
+
+    test(
+      'session logout mid-batch cancels subsequent batches and loadFolders in moveResourceToFolder',
+      () async {
+        final repo = _ConcurrencyTrackingCollectionRepository(
+          membershipIds: List<int>.generate(8, (index) => index + 1),
+          gateRemovals: true,
+        );
+        final deps = testDependencies(resources: repo);
+        addTearDown(deps.dispose);
+        await deps.session.login('first', 'password');
+
+        final vm = CollectionsViewModel(repo, deps.session);
+        addTearDown(vm.dispose);
+        await vm.resources.refresh();
+        await Future<void>.delayed(Duration.zero);
+
+        final resource = vm.resources.items.first;
+        const target = CollectionFolder(id: 99, name: '新收藏夹');
+        repo.resetTracking();
+
+        final future = vm.moveResourceToFolder(resource, target);
+        // Allow articleCollectionMembership and addArticleToCollection to finish.
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+        expect(repo.inFlightRemovals, 5);
+
+        // Session logout increments revision mid-batch.
+        await deps.session.logout();
+        repo.completePendingRemovals();
+
+        final ok = await future;
+        expect(ok, isFalse);
+        expect(repo.removedFolderIds, [1, 2, 3, 4, 5]);
+        expect(repo.loadFoldersCalls, 0);
+      },
+    );
+  });
 }
 
 typedef _FavoriteQuery = ({
@@ -563,4 +840,137 @@ class _RecordingCollectionRepository extends DemoResourceRepository {
       keyword: keyword,
     );
   }
+}
+
+class _ConcurrencyTrackingCollectionRepository extends DemoResourceRepository {
+  _ConcurrencyTrackingCollectionRepository({
+    required this.membershipIds,
+    this.gateAdds = false,
+    this.gateRemovals = false,
+  }) : super(seedDemoCollections: true);
+
+  final List<int> membershipIds;
+  final bool gateAdds;
+  final bool gateRemovals;
+
+  final List<int> addedFolderIds = [];
+  final List<int> removedFolderIds = [];
+  final Map<int, Completer<bool>> _pendingRemovals = {};
+  final List<Completer<bool>> _pendingAdds = [];
+
+  int inFlightRemovals = 0;
+  int maxInFlightRemovals = 0;
+  int loadFoldersCalls = 0;
+  int _inFlightAny = 0;
+  int roundTripWaves = 0;
+
+  void resetTracking() {
+    addedFolderIds.clear();
+    removedFolderIds.clear();
+    _pendingRemovals.clear();
+    _pendingAdds.clear();
+    inFlightRemovals = 0;
+    maxInFlightRemovals = 0;
+    loadFoldersCalls = 0;
+    _inFlightAny = 0;
+    roundTripWaves = 0;
+  }
+
+  Future<T> _trackWave<T>(Future<T> Function() action) async {
+    if (_inFlightAny == 0) {
+      roundTripWaves++;
+    }
+    _inFlightAny++;
+    try {
+      return await action();
+    } finally {
+      _inFlightAny--;
+    }
+  }
+
+  void completePendingAdds() {
+    final pending = List<Completer<bool>>.of(_pendingAdds);
+    _pendingAdds.clear();
+    for (final completer in pending) {
+      if (!completer.isCompleted) {
+        completer.complete(true);
+      }
+    }
+  }
+
+  void completePendingRemovals() {
+    final pending = Map<int, Completer<bool>>.of(_pendingRemovals);
+    _pendingRemovals.clear();
+    for (final completer in pending.values) {
+      if (!completer.isCompleted) {
+        completer.complete(true);
+      }
+    }
+  }
+
+  void completeRemoval(int folderId) {
+    final completer = _pendingRemovals.remove(folderId);
+    if (completer != null && !completer.isCompleted) {
+      completer.complete(true);
+    }
+  }
+
+  void failRemoval(int folderId, Object error) {
+    final completer = _pendingRemovals.remove(folderId);
+    if (completer != null && !completer.isCompleted) {
+      completer.completeError(error);
+    }
+  }
+
+  @override
+  Future<ArticleCollectionMembership> articleCollectionMembership(
+    int articleId,
+  ) => _trackWave(() async {
+    await Future<void>.delayed(Duration.zero);
+    return ArticleCollectionMembership(
+      collected: membershipIds.isNotEmpty,
+      collectionIds: List<int>.of(membershipIds),
+    );
+  });
+
+  @override
+  Future<bool> addArticleToCollection(int collectionId, int articleId) =>
+      _trackWave(() async {
+        addedFolderIds.add(collectionId);
+        if (gateAdds) {
+          final completer = Completer<bool>();
+          _pendingAdds.add(completer);
+          return completer.future;
+        }
+        await Future<void>.delayed(Duration.zero);
+        return true;
+      });
+
+  @override
+  Future<bool> removeArticleFromCollection(int collectionId, int articleId) =>
+      _trackWave(() async {
+        removedFolderIds.add(collectionId);
+        inFlightRemovals++;
+        if (inFlightRemovals > maxInFlightRemovals) {
+          maxInFlightRemovals = inFlightRemovals;
+        }
+        try {
+          if (gateRemovals) {
+            final completer = Completer<bool>();
+            _pendingRemovals[collectionId] = completer;
+            return await completer.future;
+          }
+          await Future<void>.delayed(Duration.zero);
+          return true;
+        } finally {
+          inFlightRemovals--;
+        }
+      });
+
+  @override
+  Future<List<CollectionFolder>> collectionFolders() => _trackWave(() async {
+    loadFoldersCalls++;
+    await Future<void>.delayed(Duration.zero);
+    return super.collectionFolders();
+  });
 }
