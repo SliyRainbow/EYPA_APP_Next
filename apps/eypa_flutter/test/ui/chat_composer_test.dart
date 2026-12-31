@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:eypa/app/app_dependencies.dart';
 import 'package:eypa/core/auth/session.dart';
 import 'package:eypa/data/demo/memory_token_store.dart';
@@ -8,6 +9,7 @@ import 'package:eypa/data/next/next_smiley_catalog.dart';
 import 'package:eypa/design_system/components/user_avatar.dart';
 import 'package:eypa/domain/models/community_post.dart';
 import 'package:eypa/domain/models/message_content.dart';
+import 'package:eypa/domain/models/user_center.dart';
 import 'package:eypa/features/comments/comment_editor.dart';
 import 'package:eypa/features/comments/comments_view_model.dart';
 import 'package:eypa/features/community/topic_composer_screen.dart';
@@ -396,6 +398,103 @@ void main() {
         controller.selection,
         TextSelection.collapsed(offset: 5 + code.length),
       );
+    },
+  );
+
+  testWidgets(
+    'ChatScreen pending photo preview bounds Image.memory decode width via ResizeImage across DPR values',
+    (tester) async {
+      final bytes = Uint8List.fromList(const [
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, //
+        0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+        0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41,
+        0x54, 0x08, 0xD7, 0x63, 0xB8, 0x9B, 0xEE, 0x1F,
+        0x00, 0x03, 0x5F, 0x01, 0xA8, 0x7C, 0x1E, 0x4D,
+        0x1B, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
+        0x44, 0xAE, 0x42, 0x60, 0x82,
+      ]);
+      final fixture = NextFixture(
+        (request) => request.url.path.endsWith('/socket/ticket')
+            ? {'ticket': 'fixture-ticket'}
+            : {'list': [], 'hasMore': false},
+      );
+      await fixture.session.login('first', 'fixture');
+      final socket = SocketFixture();
+      final repository = NextMessageRepository(
+        fixture.client,
+        connection: NextMessageConnection(
+          fixture.client,
+          connect: (_) async => socket,
+        ),
+      );
+      final deps = testDependencies(
+        messages: repository,
+        sessionOverride: fixture.session,
+      );
+      final model = ChatViewModel(
+        repository,
+        2,
+        deps.session,
+        avatar: 'asset:assets/demo/avatar.webp',
+      );
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        deps.dispose();
+        fixture.api.close();
+      });
+
+      model.setPendingImage(
+        UploadableImage(
+          bytes: bytes,
+          fileName: 'pending.png',
+          mimeType: 'image/png',
+        ),
+      );
+
+      Future<ResizeImage> pumpAtDpr(double dpr) async {
+        await tester.pumpWidget(
+          MediaQuery(
+            data: MediaQueryData(devicePixelRatio: dpr),
+            child: MaterialApp(
+              theme: ThemeData.dark(useMaterial3: true),
+              home: ChatScreen(
+                model: model,
+                title: '测试联系人',
+                images: deps.images,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        final memoryImages = tester.widgetList<Image>(find.byType(Image)).where(
+          (img) {
+            final provider = img.image;
+            return provider is MemoryImage ||
+                (provider is ResizeImage &&
+                    provider.imageProvider is MemoryImage);
+          },
+        ).toList();
+        expect(memoryImages, hasLength(1));
+
+        final provider = memoryImages.single.image;
+        expect(provider, isA<ResizeImage>());
+        final resized = provider as ResizeImage;
+        expect(resized.imageProvider, isA<MemoryImage>());
+        expect((resized.imageProvider as MemoryImage).bytes, same(bytes));
+        return resized;
+      }
+
+      // Low DPR clamps to minimum 96 px.
+      expect((await pumpAtDpr(1.0)).width, 96);
+
+      // Standard DPR scales with 48 dp preview (48 * 3 = 144).
+      expect((await pumpAtDpr(3.0)).width, 144);
+
+      // High DPR clamps to maximum 240 px.
+      expect((await pumpAtDpr(6.0)).width, 240);
     },
   );
 }
