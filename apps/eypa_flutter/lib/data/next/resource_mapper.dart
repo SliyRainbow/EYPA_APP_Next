@@ -14,6 +14,15 @@ ResourceKind contentKind(dynamic value) {
   return ResourceKind.values[index];
 }
 
+ResourceKind contentKindOrDefault(
+  dynamic value, {
+  ResourceKind fallback = ResourceKind.article,
+}) {
+  final normalized = '${value ?? ''}'.trim().toUpperCase();
+  final index = nextContentTypes.indexOf(normalized);
+  return index >= 0 ? ResourceKind.values[index] : fallback;
+}
+
 String mediaSource(dynamic value) {
   final source = objectOrEmpty(value);
   if (source['id'] == null || source['url'] == null) return '';

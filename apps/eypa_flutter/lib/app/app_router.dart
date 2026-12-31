@@ -101,7 +101,11 @@ class AppRouter {
     );
   }
 
-  Future<bool> resource(BuildContext context, Resource summary) async {
+  Future<bool> resource(
+    BuildContext context,
+    Resource summary, {
+    int? initialCommentId,
+  }) async {
     final reattached = dependencies.backgroundMusic.takePlayerFor(summary.id);
     final model = ResourceDetailViewModel(
       dependencies.resources,
@@ -138,10 +142,18 @@ class AppRouter {
           profiles: dependencies.profiles,
           imagePicker: dependencies.imagePicker,
           articleAuthorId: summary.authorId,
+          initialCommentId: initialCommentId,
         ),
+        initialCommentId: initialCommentId,
         onAuthor: (id) => profile(context, id),
         onComments: (id) =>
             comments(context, id, articleAuthorId: model.resource.authorId),
+        onOpenCommentThread: (id, commentId) => comments(
+          context,
+          id,
+          articleAuthorId: model.resource.authorId,
+          initialCommentId: commentId,
+        ),
         onLogin: () => login(context),
         onGallery: (sources, index) => gallery(context, sources, index),
         onDownload: (file) => download(context, file),
@@ -227,6 +239,7 @@ class AppRouter {
     int postId, {
     bool forum = false,
     int articleAuthorId = 0,
+    int? initialCommentId,
     bool canAcceptReplies = false,
     Future<void> Function(int replyId)? onAcceptReply,
   }) {
@@ -238,6 +251,7 @@ class AppRouter {
       imagePicker: dependencies.imagePicker,
       forum: forum,
       articleAuthorId: articleAuthorId,
+      initialCommentId: initialCommentId,
       canAcceptReplies: canAcceptReplies,
       onAcceptReply: onAcceptReply,
     );
@@ -529,8 +543,9 @@ class AppRouter {
             author: '',
             authorId: 0,
             avatar: '',
-            kind: ResourceKind.article,
+            kind: message.targetResourceKind,
           ),
+          initialCommentId: message.targetCommentId,
         ),
         NotificationTargetKind.topic => () => community(
           context,
@@ -545,6 +560,10 @@ class AppRouter {
           ),
         ),
         NotificationTargetKind.order => () => orderDetail(context, targetId),
+        NotificationTargetKind.afterSale => () => afterSaleDetail(
+          context,
+          targetId,
+        ),
         NotificationTargetKind.moderation => () => moderation(context),
         NotificationTargetKind.none => null,
       };
