@@ -1,9 +1,15 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../core/auth/session.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../domain/models/commerce.dart';
+import '../../domain/repositories/commerce_repository.dart';
 
 typedef StorefrontContactSellerCallback =
     void Function(int userId, String name, String avatar);
+
+typedef OrderContactShopCallback =
+    FutureOr<void> Function(ShopContactTarget target);
 
 /// Shared offer badge pill for shipping and spend-discount highlights.
 class StorefrontOfferPill extends StatelessWidget {
@@ -100,5 +106,57 @@ Future<void> contactStorefrontSeller({
         content: Text(formatUserError(exception, fallback: '联系客服失败，请稍后重试')),
       ),
     );
+  }
+}
+
+/// Shared order and after-sale shop-contact flow with demo guard, login check,
+/// session-generation staleness checks, self-shop rejection, busy-state
+/// management, and error snackbar reporting.
+Future<void> contactOrderShop({
+  required BuildContext context,
+  required CommerceRepository repository,
+  required Session session,
+  required int merchantId,
+  int? orderId,
+  required bool demo,
+  required bool contacting,
+  required ValueChanged<bool> onContactingChanged,
+  OrderContactShopCallback? onContactShop,
+}) async {
+  if (onContactShop == null || contacting || merchantId <= 0) return;
+  void showSnack(String message) {
+    if (!context.mounted || message.isEmpty) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  if (demo) {
+    showSnack('离线演示不执行账号操作');
+    return;
+  }
+  if (!session.isLoggedIn) {
+    showSnack('请先登录');
+    return;
+  }
+  final generation = session.generation;
+  onContactingChanged(true);
+  try {
+    final target = await repository.shopContact(merchantId, orderId: orderId);
+    if (!context.mounted || generation != session.generation) return;
+    if (target == null) {
+      showSnack('暂无法联系该店铺');
+      return;
+    }
+    if (session.profile?.id == target.userId) {
+      showSnack('不能联系自己的店铺');
+      return;
+    }
+    await onContactShop(target);
+  } catch (exception) {
+    if (!context.mounted || generation != session.generation) return;
+    showSnack(formatUserError(exception, fallback: '联系店铺失败，请稍后重试'));
+  } finally {
+    if (context.mounted) onContactingChanged(false);
   }
 }

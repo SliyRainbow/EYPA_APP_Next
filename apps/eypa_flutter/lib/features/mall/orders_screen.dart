@@ -21,6 +21,7 @@ import '../../platform/oauth/oauth_launcher.dart';
 import '../commerce/online_payment_support.dart';
 import '../commerce/payment_channel_selector.dart';
 import 'order_detail_view_model.dart';
+import 'storefront_seller_helpers.dart';
 
 const int _orderSearchMaxLength = 80;
 
@@ -544,40 +545,18 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<void> _contactShop(ShopOrder order) async {
-    final callback = widget.onContactShop;
-    if (callback == null || _contactingShop || order.merchantId <= 0) return;
-    if (widget.demo) {
-      _showSnack('离线演示不执行账号操作');
-      return;
-    }
-    if (!widget.session.isLoggedIn) {
-      _showSnack('请先登录');
-      return;
-    }
-    final generation = widget.session.generation;
-    setState(() => _contactingShop = true);
-    try {
-      final target = await widget.repository.shopContact(
-        order.merchantId,
-        orderId: order.id,
-      );
-      if (!mounted || generation != widget.session.generation) return;
-      if (target == null) {
-        _showSnack('暂无法联系该店铺');
-        return;
-      }
-      if (widget.session.profile?.id == target.userId) {
-        _showSnack('不能联系自己的店铺');
-        return;
-      }
-      await callback(target);
-    } catch (exception) {
-      if (!mounted || generation != widget.session.generation) return;
-      _showSnack(formatUserError(exception, fallback: '联系店铺失败，请稍后重试'));
-    } finally {
-      if (mounted) setState(() => _contactingShop = false);
-    }
+  Future<void> _contactShop(ShopOrder order) {
+    return contactOrderShop(
+      context: context,
+      repository: widget.repository,
+      session: widget.session,
+      merchantId: order.merchantId,
+      orderId: order.id,
+      demo: widget.demo,
+      contacting: _contactingShop,
+      onContactingChanged: (value) => setState(() => _contactingShop = value),
+      onContactShop: widget.onContactShop,
+    );
   }
 
   Future<void> _perform(OrderAction action) async {

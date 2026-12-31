@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:eypa/data/demo/demo_image_picker_service.dart';
 import 'package:eypa/data/demo/demo_repositories.dart';
 import 'package:eypa/data/next/next_message_connection.dart';
@@ -8,6 +10,7 @@ import 'package:eypa/domain/models/resource.dart';
 import 'package:eypa/domain/models/user_profile.dart';
 import 'package:eypa/features/mall/after_sale_detail_screen.dart';
 import 'package:eypa/features/mall/orders_screen.dart';
+import 'package:eypa/features/mall/storefront_seller_helpers.dart';
 import 'package:eypa/features/messaging/chat_screen.dart';
 import 'package:eypa/features/messaging/chat_view_model.dart';
 import 'package:eypa/features/profile/profile_view_model.dart';
@@ -29,6 +32,10 @@ class _ContactCommerceRepo extends DemoCommerceRepository {
   final ShopOrder? order;
   final AfterSaleDetail? afterSaleDetailValue;
   ShopContactTarget? contactTarget;
+  Object? shopContactError;
+  Future<ShopContactTarget?> Function(int merchantId, int? orderId)?
+  onShopContact;
+  int shopContactCalls = 0;
   int? lastMerchantId;
   int? lastOrderId;
 
@@ -55,8 +62,15 @@ class _ContactCommerceRepo extends DemoCommerceRepository {
     int? productId,
     int? orderId,
   }) async {
+    shopContactCalls += 1;
     lastMerchantId = merchantId;
     lastOrderId = orderId;
+    if (onShopContact != null) {
+      return onShopContact!(merchantId, orderId);
+    }
+    if (shopContactError != null) {
+      throw shopContactError!;
+    }
     return contactTarget;
   }
 }
@@ -260,6 +274,279 @@ void main() {
       expect(repo.lastOrderId, 801);
       expect(opened?.userId, 99);
       expect(opened?.order?.id, 801);
+    },
+  );
+
+  testWidgets(
+    'OrderDetailScreen Contact Shop blocks demo mode and shows snackbar',
+    (tester) async {
+      final order = ShopOrder(
+        id: 801,
+        orderNo: 'ORD202611200801',
+        merchantId: 11,
+        merchantName: '星尘周边店',
+        status: OrderStatus.shipped,
+        lines: const [
+          ShopOrderLine(
+            id: 1,
+            productTitle: '星尘立牌',
+            skuName: '标准版',
+            quantity: 1,
+          ),
+        ],
+      );
+      final repo = _ContactCommerceRepo(order: order);
+      final deps = testDependencies();
+      addTearDown(deps.dispose);
+
+      ShopContactTarget? opened;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OrderDetailScreen(
+            repository: repo,
+            orderId: 801,
+            session: deps.session,
+            images: deps.images,
+            demo: true,
+            onContactShop: (value) => opened = value,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final btn = find.byKey(const ValueKey('order-detail-contact-shop-801'));
+      expect(btn, findsOneWidget);
+      await tester.ensureVisible(btn);
+      await tester.tap(btn);
+      await tester.pumpAndSettle();
+
+      expect(repo.shopContactCalls, 0);
+      expect(opened, isNull);
+      expect(find.text('离线演示不执行账号操作'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'OrderDetailScreen Contact Shop shows null-target and error fallback snackbars',
+    (tester) async {
+      final order = ShopOrder(
+        id: 801,
+        orderNo: 'ORD202611200801',
+        merchantId: 11,
+        merchantName: '星尘周边店',
+        status: OrderStatus.shipped,
+        lines: const [
+          ShopOrderLine(
+            id: 1,
+            productTitle: '星尘立牌',
+            skuName: '标准版',
+            quantity: 1,
+          ),
+        ],
+      );
+      final repo = _ContactCommerceRepo(order: order);
+      final deps = testDependencies();
+      addTearDown(deps.dispose);
+      await deps.session.login('buyer', 'pw');
+
+      ShopContactTarget? opened;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: OrderDetailScreen(
+            repository: repo,
+            orderId: 801,
+            session: deps.session,
+            images: deps.images,
+            onContactShop: (value) => opened = value,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final btn = find.byKey(const ValueKey('order-detail-contact-shop-801'));
+      await tester.ensureVisible(btn);
+      await tester.tap(btn);
+      await tester.pumpAndSettle();
+
+      expect(repo.shopContactCalls, 1);
+      expect(opened, isNull);
+      expect(find.text('暂无法联系该店铺'), findsOneWidget);
+
+      ScaffoldMessenger.of(tester.element(btn)).clearSnackBars();
+      await tester.pumpAndSettle();
+
+      repo.shopContactError = StateError('network failed');
+      await tester.tap(btn);
+      await tester.pumpAndSettle();
+
+      expect(repo.shopContactCalls, 2);
+      expect(opened, isNull);
+      expect(find.text('联系店铺失败，请稍后重试'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'AfterSaleDetailScreen Contact Shop passes null orderId when claim.orderId <= 0',
+    (tester) async {
+      final claim = const AfterSaleClaim(
+        id: 902,
+        orderId: 0,
+        orderNo: 'ORD202611200902',
+        merchantId: 11,
+        merchantName: '星尘周边店',
+        type: AfterSaleType.refundOnly,
+        status: AfterSaleStatus.rejected,
+        reason: '包装破损',
+      );
+      final target = const ShopContactTarget(
+        userId: 99,
+        displayName: '星尘店主',
+        shopName: '星尘周边店',
+      );
+      final repo = _ContactCommerceRepo(
+        afterSaleDetailValue: AfterSaleDetail(claim: claim),
+        contactTarget: target,
+      );
+      final deps = testDependencies();
+      addTearDown(deps.dispose);
+      await deps.session.login('buyer', 'pw');
+
+      ShopContactTarget? opened;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AfterSaleDetailScreen(
+            repository: repo,
+            afterSaleId: 902,
+            session: deps.session,
+            images: deps.images,
+            imagePicker: const DemoImagePickerService(),
+            onGallery: (_, _) {},
+            onContactShop: (value) => opened = value,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final btn = find.byKey(
+        const ValueKey('after-sale-detail-contact-shop-902'),
+      );
+      expect(btn, findsOneWidget);
+      await tester.ensureVisible(btn);
+      await tester.tap(btn);
+      await tester.pumpAndSettle();
+
+      expect(repo.lastMerchantId, 11);
+      expect(repo.lastOrderId, isNull);
+      expect(opened?.userId, 99);
+    },
+  );
+
+  testWidgets(
+    'contactOrderShop enforces logged-out guard and ignores stale session generation',
+    (tester) async {
+      final repo = _ContactCommerceRepo();
+      final deps = testDependencies();
+      addTearDown(deps.dispose);
+
+      late BuildContext capturedContext;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) {
+                capturedContext = context;
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+
+      final contactingStates = <bool>[];
+      ShopContactTarget? opened;
+
+      // Logged-out guard shows login prompt without calling repository
+      await contactOrderShop(
+        context: capturedContext,
+        repository: repo,
+        session: deps.session,
+        merchantId: 11,
+        orderId: 801,
+        demo: false,
+        contacting: false,
+        onContactingChanged: contactingStates.add,
+        onContactShop: (value) => opened = value,
+      );
+      await tester.pumpAndSettle();
+
+      expect(repo.shopContactCalls, 0);
+      expect(contactingStates, isEmpty);
+      expect(opened, isNull);
+      expect(find.text('请先登录'), findsOneWidget);
+
+      ScaffoldMessenger.of(capturedContext).clearSnackBars();
+      await tester.pumpAndSettle();
+
+      // Stale session generation ignores resolved target and resets busy state
+      await deps.session.login('buyer', 'pw');
+      final successCompleter = Completer<ShopContactTarget?>();
+      repo.onShopContact = (_, _) => successCompleter.future;
+
+      final successCall = contactOrderShop(
+        context: capturedContext,
+        repository: repo,
+        session: deps.session,
+        merchantId: 11,
+        orderId: 801,
+        demo: false,
+        contacting: false,
+        onContactingChanged: contactingStates.add,
+        onContactShop: (value) => opened = value,
+      );
+      expect(contactingStates, [true]);
+
+      await deps.session.logout();
+      successCompleter.complete(
+        const ShopContactTarget(
+          userId: 99,
+          displayName: '星尘店主',
+          shopName: '星尘周边店',
+        ),
+      );
+      await successCall;
+      await tester.pumpAndSettle();
+
+      expect(contactingStates, [true, false]);
+      expect(opened, isNull);
+      expect(find.byType(SnackBar), findsNothing);
+
+      // Stale session generation also ignores errors and resets busy state
+      contactingStates.clear();
+      await deps.session.login('buyer', 'pw');
+      final errorCompleter = Completer<ShopContactTarget?>();
+      repo.onShopContact = (_, _) => errorCompleter.future;
+
+      final errorCall = contactOrderShop(
+        context: capturedContext,
+        repository: repo,
+        session: deps.session,
+        merchantId: 11,
+        orderId: 801,
+        demo: false,
+        contacting: false,
+        onContactingChanged: contactingStates.add,
+        onContactShop: (value) => opened = value,
+      );
+      expect(contactingStates, [true]);
+
+      await deps.session.logout();
+      errorCompleter.completeError(StateError('stale error'));
+      await errorCall;
+      await tester.pumpAndSettle();
+
+      expect(contactingStates, [true, false]);
+      expect(opened, isNull);
+      expect(find.text('联系店铺失败，请稍后重试'), findsNothing);
     },
   );
 
