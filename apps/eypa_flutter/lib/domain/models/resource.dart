@@ -12,6 +12,15 @@ enum ResourceKind {
   final String label;
 }
 
+enum AuthorWorkSort {
+  latest('最新发布'),
+  views('最多浏览'),
+  likes('最多点赞');
+
+  const AuthorWorkSort(this.label);
+  final String label;
+}
+
 class MusicLyrics {
   const MusicLyrics({
     required this.id,

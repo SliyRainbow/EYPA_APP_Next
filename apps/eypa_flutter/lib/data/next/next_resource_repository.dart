@@ -767,13 +767,30 @@ class NextResourceRepository
     int authorId,
     int page, {
     ResourceKind? type,
+    AuthorWorkSort sort = AuthorWorkSort.latest,
+    String? keyword,
   }) async {
     final wireType = type == null ? null : nextContentTypes[type.index];
+    final wireSort = switch (sort) {
+      AuthorWorkSort.latest => null,
+      AuthorWorkSort.views => 'VIEWS',
+      AuthorWorkSort.likes => 'LIKES',
+    };
+    final trimmed = keyword?.trim();
+    final normalizedKeyword = trimmed != null && trimmed.isNotEmpty
+        ? (trimmed.length > 100 ? trimmed.substring(0, 100) : trimmed)
+        : null;
     return numberedPage(
       await client.request(
         'GET',
         '/api/v1/content/authors/$authorId/articles',
-        query: {'page': '$page', 'size': '20', 'type': ?wireType},
+        query: {
+          'page': '$page',
+          'size': '20',
+          'type': ?wireType,
+          'sort': ?wireSort,
+          'keyword': ?normalizedKeyword,
+        },
       ),
       _decode,
     );

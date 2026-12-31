@@ -512,6 +512,8 @@ class AppRouter {
     int userId,
     String name, {
     String avatar = '',
+    ShopContactOrder? orderContext,
+    String? shopName,
   }) => _push(
     context,
     ChatScreen(
@@ -527,7 +529,23 @@ class AppRouter {
       profiles: dependencies.profiles,
       demo: dependencies.demo,
       imagePicker: dependencies.imagePicker,
+      orderContext: orderContext,
+      shopName: shopName,
     ),
+  );
+
+  Future<void> _openShopContactChat(
+    BuildContext context,
+    ShopContactTarget target,
+  ) => chat(
+    context,
+    target.userId,
+    target.displayName.isNotEmpty
+        ? target.displayName
+        : (target.shopName.isNotEmpty ? target.shopName : '店铺客服'),
+    avatar: target.avatarUrl,
+    orderContext: target.order,
+    shopName: target.shopName,
   );
 
   Future<void> notice(BuildContext context, MessageSummary message) {
@@ -869,6 +887,7 @@ class AppRouter {
       onOpenAfterSale: (afterSaleId) => afterSaleDetail(context, afterSaleId),
       onOpenProduct: (summary) => product(context, summary),
       onOpenShop: (merchantId) => shopfront(context, merchantId),
+      onContactShop: (target) => _openShopContactChat(context, target),
     ),
   );
 
@@ -909,6 +928,7 @@ class AppRouter {
       imagePicker: dependencies.imagePicker,
       demo: dependencies.demo,
       onGallery: (sources, index) => gallery(context, sources, index),
+      onContactShop: (target) => _openShopContactChat(context, target),
     ),
   );
 

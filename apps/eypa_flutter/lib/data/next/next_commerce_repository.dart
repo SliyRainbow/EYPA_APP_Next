@@ -496,21 +496,40 @@ class NextCommerceRepository implements CommerceRepository {
   Future<ShopContactTarget?> shopContact(
     int merchantId, {
     int? productId,
+    int? orderId,
   }) async {
     if (merchantId <= 0) return null;
+    final productParam = productId != null && productId > 0
+        ? '$productId'
+        : null;
+    final orderParam = orderId != null && orderId > 0 ? '$orderId' : null;
     final raw = jsonObject(
       await client.request(
         'GET',
         '/api/v1/commerce/shops/$merchantId/contact',
         requireLogin: true,
-        query: {
-          if (productId != null && productId > 0) 'productId': '$productId',
-        },
+        query: {'productId': ?productParam, 'orderId': ?orderParam},
       ),
     );
     final userId = int.tryParse('${raw['userId']}') ?? 0;
     if (userId <= 0) return null;
     final shop = objectOrEmpty(raw['shop']);
+    ShopContactOrder? contactOrder;
+    final rawOrder = raw['order'];
+    if (rawOrder is Map) {
+      final orderMap = objectOrEmpty(rawOrder);
+      final parsedOrderId = identifier(orderMap['id']);
+      final orderNo = '${orderMap['orderNo'] ?? ''}'.trim();
+      if (parsedOrderId > 0 || orderNo.isNotEmpty) {
+        contactOrder = ShopContactOrder(
+          id: parsedOrderId,
+          orderNo: orderNo,
+          status: decodeOrderStatus('${orderMap['status'] ?? ''}'),
+          coverUrl: '${orderMap['coverUrl'] ?? ''}'.trim(),
+          summaryTitle: plainText(orderMap['summaryTitle']).trim(),
+        );
+      }
+    }
     return ShopContactTarget(
       userId: userId,
       displayName: plainText(
@@ -518,6 +537,7 @@ class NextCommerceRepository implements CommerceRepository {
       ).trim(),
       avatarUrl: '${raw['avatarUrl'] ?? shop['avatarUrl'] ?? ''}'.trim(),
       shopName: plainText(shop['displayName']).trim(),
+      order: contactOrder,
     );
   }
 

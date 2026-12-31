@@ -36,6 +36,8 @@ class RelatedResources extends DemoResourceRepository {
     int id,
     int page, {
     ResourceKind? type,
+    AuthorWorkSort sort = AuthorWorkSort.latest,
+    String? keyword,
   }) async {
     authorReads++;
     return PageSlice([], false);

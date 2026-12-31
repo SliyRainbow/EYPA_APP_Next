@@ -7,6 +7,7 @@ import '../../design_system/components/media_image.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../design_system/components/user_avatar.dart';
+import '../../domain/models/commerce.dart';
 import '../../domain/models/message_content.dart';
 import '../../domain/models/message_summary.dart';
 import '../../domain/models/message_event.dart';
@@ -28,6 +29,8 @@ class ChatScreen extends StatefulWidget {
     this.profiles,
     this.demo = false,
     this.imagePicker,
+    this.orderContext,
+    this.shopName,
   });
   final ChatViewModel model;
   final String title;
@@ -35,6 +38,8 @@ class ChatScreen extends StatefulWidget {
   final ProfileRepository? profiles;
   final bool demo;
   final ImagePickerService? imagePicker;
+  final ShopContactOrder? orderContext;
+  final String? shopName;
   @override
   State<ChatScreen> createState() => _ChatScreenState();
 }
@@ -46,6 +51,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _showSmileys = false;
   bool _blocked = false;
   bool _blockBusy = false;
+  bool _orderContextDismissed = false;
   int _blockLoadRevision = 0;
   final _inputFocus = FocusNode();
 
@@ -85,6 +91,130 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         context,
       ).showSnackBar(const SnackBar(content: Text('私信最多 2000 字，请缩短后再添加表情')));
     }
+  }
+
+  void _insertOrderReference(ShopContactOrder order) {
+    if (!widget.model.isLoggedIn ||
+        widget.model.identityInvalid ||
+        widget.model.sending ||
+        _isSelfChat) {
+      return;
+    }
+    final detailParts = <String>[
+      if (order.summaryTitle.isNotEmpty) order.summaryTitle,
+      order.status.label,
+    ];
+    final suffix = detailParts.isEmpty ? '' : '（${detailParts.join('，')}）';
+    final reference = '咨询订单 ${order.orderNo}$suffix';
+    final current = _draft.text;
+    final nextText = current.trim().isEmpty
+        ? reference
+        : '$current\n$reference';
+    if (nextText.length > 2000) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('私信最多 2000 字，请缩短后再插入订单信息')));
+      return;
+    }
+    _draft.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: nextText.length),
+    );
+    _inputFocus.requestFocus();
+  }
+
+  Widget _buildOrderContextBanner(
+    BuildContext context,
+    ShopContactOrder order,
+  ) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final canInsert =
+        widget.model.isLoggedIn &&
+        !widget.model.identityInvalid &&
+        !widget.model.sending &&
+        !_isSelfChat;
+    return Container(
+      key: const ValueKey('chat-order-context-banner'),
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Row(
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: order.coverUrl.isNotEmpty
+                ? SizedBox(
+                    width: 44,
+                    height: 44,
+                    child: MediaImage(
+                      source: order.coverUrl,
+                      cache: widget.images,
+                      fit: BoxFit.cover,
+                      decodeWidth: 160,
+                    ),
+                  )
+                : Container(
+                    width: 44,
+                    height: 44,
+                    color: scheme.surfaceContainerHighest,
+                    alignment: Alignment.center,
+                    child: Icon(
+                      Icons.receipt_long_outlined,
+                      size: 22,
+                      color: scheme.primary,
+                    ),
+                  ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  order.summaryTitle.isNotEmpty ? order.summaryTitle : '订单咨询',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '订单号：${order.orderNo} · ${order.status.label}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          FilledButton.tonal(
+            key: const ValueKey('chat-insert-order-ref'),
+            onPressed: canInsert ? () => _insertOrderReference(order) : null,
+            style: FilledButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            ),
+            child: const Text('插入订单信息'),
+          ),
+          IconButton(
+            key: const ValueKey('chat-dismiss-order-context'),
+            tooltip: '收起订单信息',
+            visualDensity: VisualDensity.compact,
+            onPressed: () => setState(() => _orderContextDismissed = true),
+            icon: const Icon(Icons.close, size: 18),
+          ),
+        ],
+      ),
+    );
   }
 
   void _syncVisibility() {
@@ -580,6 +710,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                 listenable: widget.model,
                 builder: (context, _) => Column(
                   children: [
+                    if (widget.orderContext != null &&
+                        !_orderContextDismissed &&
+                        !widget.model.identityInvalid &&
+                        !_isSelfChat)
+                      _buildOrderContextBanner(context, widget.orderContext!),
                     Expanded(
                       flex: _showSmileys ? 3 : 1,
                       child: ListenableBuilder(

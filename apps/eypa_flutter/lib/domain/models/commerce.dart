@@ -279,18 +279,36 @@ class MyOrderEvaluation {
   final String hiddenReason;
 }
 
+class ShopContactOrder {
+  const ShopContactOrder({
+    required this.id,
+    required this.orderNo,
+    required this.status,
+    this.coverUrl = '',
+    this.summaryTitle = '',
+  });
+
+  final int id;
+  final String orderNo;
+  final OrderStatus status;
+  final String coverUrl;
+  final String summaryTitle;
+}
+
 class ShopContactTarget {
   const ShopContactTarget({
     required this.userId,
     required this.displayName,
     this.avatarUrl = '',
     this.shopName = '',
+    this.order,
   });
 
   final int userId;
   final String displayName;
   final String avatarUrl;
   final String shopName;
+  final ShopContactOrder? order;
 }
 
 class ProductSku {
