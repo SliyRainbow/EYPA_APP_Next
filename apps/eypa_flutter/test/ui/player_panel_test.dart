@@ -1,5 +1,6 @@
 import 'package:eypa/domain/models/resource.dart';
 import 'package:eypa/features/playback/danmaku_control_pill.dart';
+import 'package:eypa/features/playback/danmaku_overlay.dart';
 import 'package:eypa/features/playback/episode_picker.dart';
 import 'package:eypa/features/playback/player_panel.dart';
 import 'package:eypa/features/playback/subtitle_parser.dart';
@@ -896,6 +897,124 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
     expect(find.byKey(const ValueKey('video-subtitle-notice')), findsNothing);
   });
+
+  testWidgets(
+    'PlayerPanel live room ValueListenables update inline and fullscreen without parent rebuilds and detach cleanly on update and dispose',
+    (tester) async {
+      final player = TestPlayer(
+        playing: true,
+        position: const Duration(seconds: 5),
+      );
+      final itemsA = ValueNotifier<List<VideoDanmakuItem>>(const []);
+      final enabledA = ValueNotifier<bool>(true);
+      final watchingA = ValueNotifier<int>(5);
+      final itemsB = ValueNotifier<List<VideoDanmakuItem>>(const []);
+      final enabledB = ValueNotifier<bool>(true);
+      final watchingB = ValueNotifier<int>(10);
+      addTearDown(() {
+        if (!player.disposed) player.dispose();
+        itemsA.dispose();
+        enabledA.dispose();
+        watchingA.dispose();
+        itemsB.dispose();
+        enabledB.dispose();
+        watchingB.dispose();
+      });
+
+      var parentBuilds = 0;
+      late StateSetter setParentState;
+      var useSecondSet = false;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) {
+                setParentState = setState;
+                parentBuilds++;
+                return PlayerPanel(
+                  player: player,
+                  source: 'ep1',
+                  title: '测试视频',
+                  showTopBar: true,
+                  danmakuItemsListenable: useSecondSet ? itemsB : itemsA,
+                  danmakuEnabledListenable: useSecondSet ? enabledB : enabledA,
+                  watchingCountListenable: useSecondSet ? watchingB : watchingA,
+                  onToggleDanmaku: () {
+                    final target = useSecondSet ? enabledB : enabledA;
+                    target.value = !target.value;
+                  },
+                  onComposeDanmaku: () {},
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(parentBuilds, 1);
+      expect(find.byType(DanmakuOverlay), findsNothing);
+
+      // Update watchingCount and danmakuItems via listenables -> inline updates with 0 parent rebuilds.
+      watchingA.value = 18;
+      itemsA.value = const [
+        VideoDanmakuItem(text: '前方高能', timeSeconds: 5.0, messageId: 'm1'),
+      ];
+      await tester.pump();
+      expect(parentBuilds, 1);
+      expect(find.byType(DanmakuOverlay), findsOneWidget);
+
+      // Enter fullscreen -> live room updates propagate to fullscreen without parent rebuilds.
+      await tester.tap(find.byKey(const ValueKey('video-fullscreen-button')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('fullscreen-video-stage')),
+        findsOneWidget,
+      );
+      expect(find.text('18 人正在看'), findsOneWidget);
+      expect(find.byType(DanmakuOverlay), findsOneWidget);
+
+      watchingA.value = 27;
+      enabledA.value = false;
+      await tester.pump();
+      expect(parentBuilds, 1);
+      expect(find.text('27 人正在看'), findsOneWidget);
+      expect(find.byType(DanmakuOverlay), findsNothing);
+
+      // Exit fullscreen cleanly.
+      await tester.tap(find.byIcon(Icons.fullscreen_exit_rounded));
+      await tester.pumpAndSettle();
+
+      // Swap listenables via didUpdateWidget -> old listeners detached, new attached.
+      setParentState(() => useSecondSet = true);
+      await tester.pump();
+      await tester.pump();
+      // ignore: invalid_use_of_protected_member
+      expect(itemsA.hasListeners, isFalse);
+      // ignore: invalid_use_of_protected_member
+      expect(enabledA.hasListeners, isFalse);
+      // ignore: invalid_use_of_protected_member
+      expect(watchingA.hasListeners, isFalse);
+      // ignore: invalid_use_of_protected_member
+      expect(watchingB.hasListeners, isTrue);
+
+      itemsB.value = const [
+        VideoDanmakuItem(text: '新房间弹幕', timeSeconds: 5.0, messageId: 'm2'),
+      ];
+      await tester.pump();
+      expect(find.byType(DanmakuOverlay), findsOneWidget);
+
+      // Unmount PlayerPanel -> all listeners detached.
+      await tester.pumpWidget(const MaterialApp(home: Scaffold()));
+      await tester.pump();
+      // ignore: invalid_use_of_protected_member
+      expect(itemsB.hasListeners, isFalse);
+      // ignore: invalid_use_of_protected_member
+      expect(enabledB.hasListeners, isFalse);
+      // ignore: invalid_use_of_protected_member
+      expect(watchingB.hasListeners, isFalse);
+    },
+  );
 }
 
 class _CountingPlayer extends PlaybackAdapter {

@@ -494,6 +494,215 @@ Stale episode 2 caption
       expect(model.activeSubtitleTrackId, isNull);
     },
   );
+
+  test(
+    'live room updates notify only dedicated ValueListenables, deduplicate watchingCount, and reset cleanly across episodes and identity changes',
+    () async {
+      final session = Session(AccountFixture(), MemoryTokenStore());
+      final repo = _LiveRoomTestRepo();
+      final gateway = _MockVideoRoomGateway();
+      final summary = Resource(
+        id: 77,
+        title: '直播间测试视频',
+        cover: '',
+        author: 'UP主',
+        authorId: 3,
+        avatar: '',
+        kind: ResourceKind.video,
+      );
+      final model = ResourceDetailViewModel(
+        repo,
+        summary,
+        session,
+        profiles: DemoProfileRepository(),
+        videoRoomGateway: gateway,
+      );
+      addTearDown(() {
+        model.dispose();
+        session.dispose();
+      });
+
+      await model.load();
+      await Future<void>.delayed(Duration.zero);
+
+      var vmNotifications = 0;
+      var danmakuNotifications = 0;
+      var enabledNotifications = 0;
+      var watchingNotifications = 0;
+      model.addListener(() => vmNotifications++);
+      model.danmakuItemsListenable.addListener(() => danmakuNotifications++);
+      model.danmakuEnabledListenable.addListener(() => enabledNotifications++);
+      model.watchingCountListenable.addListener(() => watchingNotifications++);
+
+      final ep1Room = gateway.sessionsByEpisode[101]!;
+      expect(model.watchingCount, 12);
+      expect(model.danmakuItems, hasLength(1));
+
+      // 1. Live danmaku flush -> only danmakuItemsListenable fires.
+      ep1Room.emitDanmaku(
+        const VideoDanmakuItem(
+          text: '实时弹幕1',
+          timeSeconds: 5.0,
+          messageId: 'live-1',
+        ),
+      );
+      await pumpEventQueue();
+      expect(vmNotifications, 0);
+      expect(danmakuNotifications, 1);
+      expect(model.danmakuItems.map((e) => e.messageId), ['hist-0', 'live-1']);
+
+      // 2. Watching count stream -> deduplicates identical values automatically.
+      ep1Room.emitWatching(25);
+      await pumpEventQueue();
+      expect(vmNotifications, 0);
+      expect(watchingNotifications, 1);
+      expect(model.watchingCount, 25);
+
+      ep1Room.emitWatching(25);
+      ep1Room.emitWatching(25);
+      await pumpEventQueue();
+      expect(vmNotifications, 0);
+      expect(watchingNotifications, 1);
+
+      ep1Room.emitWatching(31);
+      await pumpEventQueue();
+      expect(vmNotifications, 0);
+      expect(watchingNotifications, 2);
+      expect(model.watchingCount, 31);
+
+      // 3. 120s window load -> only danmakuItemsListenable fires.
+      model.updateDanmakuPosition(const Duration(seconds: 250));
+      await pumpEventQueue();
+      expect(vmNotifications, 0);
+      expect(danmakuNotifications, 2);
+      expect(model.danmakuItems.any((e) => e.messageId == 'hist-240'), isTrue);
+
+      // 4. toggleDanmakuEnabled -> only danmakuEnabledListenable fires.
+      model.toggleDanmakuEnabled();
+      expect(vmNotifications, 0);
+      expect(enabledNotifications, 1);
+      expect(model.danmakuEnabled, isFalse);
+      expect(model.danmakuEnabledListenable.value, isFalse);
+
+      model.toggleDanmakuEnabled();
+      expect(vmNotifications, 0);
+      expect(enabledNotifications, 2);
+      expect(model.danmakuEnabled, isTrue);
+
+      // 5. Switch episode -> resets live room cleanly and ignores stale room events.
+      model.selectEpisode(1);
+      await Future<void>.delayed(Duration.zero);
+      expect(ep1Room.disposed, isTrue);
+      final ep2Room = gateway.sessionsByEpisode[102]!;
+      expect(model.watchingCount, 7);
+
+      // Stale event from ep1 room must not leak.
+      ep1Room.emitWatching(999);
+      ep1Room.emitDanmaku(
+        const VideoDanmakuItem(
+          text: '旧分P弹幕',
+          timeSeconds: 1.0,
+          messageId: 'stale-ep1',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(model.watchingCount, 7);
+      expect(
+        model.danmakuItems.where((e) => e.messageId == 'stale-ep1'),
+        isEmpty,
+      );
+
+      // Identity change resets room and disposes ep2 session cleanly.
+      await session.login('first', 'password');
+      await Future<void>.delayed(Duration.zero);
+      expect(ep2Room.disposed, isTrue);
+    },
+  );
+}
+
+class _MockVideoRoomSession implements VideoEpisodeRoomSession {
+  final _danmaku = StreamController<VideoDanmakuItem>.broadcast();
+  final _watching = StreamController<int>.broadcast();
+  bool disposed = false;
+
+  @override
+  Stream<VideoDanmakuItem> get danmakuStream => _danmaku.stream;
+
+  @override
+  Stream<int> get watchingStream => _watching.stream;
+
+  void emitDanmaku(VideoDanmakuItem item) {
+    if (!disposed) _danmaku.add(item);
+  }
+
+  void emitWatching(int count) {
+    if (!disposed) _watching.add(count);
+  }
+
+  @override
+  Future<void> sendDanmaku(VideoDanmakuItem item) async {
+    emitDanmaku(item);
+  }
+
+  @override
+  void dispose() {
+    if (disposed) return;
+    disposed = true;
+    unawaited(_danmaku.close());
+    unawaited(_watching.close());
+  }
+}
+
+class _MockVideoRoomGateway implements VideoEpisodeRoomGateway {
+  final Map<int, _MockVideoRoomSession> sessionsByEpisode = {};
+
+  @override
+  VideoEpisodeRoomSession connectEpisodeRoom(int episodeId) {
+    final session = _MockVideoRoomSession();
+    sessionsByEpisode[episodeId] = session;
+    return session;
+  }
+}
+
+class _LiveRoomTestRepo extends DemoResourceRepository {
+  @override
+  Future<Resource> detail(int id) async => Resource(
+    id: id,
+    title: '直播间测试视频',
+    cover: '',
+    author: 'UP主',
+    authorId: 3,
+    avatar: '',
+    kind: ResourceKind.video,
+    episodes: [
+      Episode('第 1 集', 'https://media.example/ep1.mp4', id: 101),
+      Episode('第 2 集', 'https://media.example/ep2.mp4', id: 102),
+    ],
+  );
+
+  @override
+  Future<int> fetchEpisodeWatching(int episodeId) async =>
+      episodeId == 101 ? 12 : 7;
+
+  @override
+  Future<List<VideoDanmakuItem>> fetchEpisodeDanmaku(
+    int episodeId, {
+    int? fromMs,
+    int? toMs,
+  }) async {
+    if ((fromMs ?? 0) >= 200000) {
+      return const [
+        VideoDanmakuItem(
+          text: '窗口240s弹幕',
+          timeSeconds: 245.0,
+          messageId: 'hist-240',
+        ),
+      ];
+    }
+    return const [
+      VideoDanmakuItem(text: '初始弹幕', timeSeconds: 2.0, messageId: 'hist-0'),
+    ];
+  }
 }
 
 class _SubtitleTestRepo extends DemoResourceRepository {
