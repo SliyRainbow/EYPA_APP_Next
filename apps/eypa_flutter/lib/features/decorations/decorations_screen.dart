@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
+import '../../core/auth/session_generation_listener_mixin.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/paging/paged_list_view_model.dart';
 import '../../core/utils/color_utils.dart';
@@ -39,45 +40,46 @@ class DecorationsScreen extends StatefulWidget {
   State<DecorationsScreen> createState() => _DecorationsScreenState();
 }
 
-class _DecorationsScreenState extends State<DecorationsScreen> {
+class _DecorationsScreenState extends State<DecorationsScreen>
+    with SessionGenerationListenerMixin {
   DecorationKind? _kindFilter;
   late final PagedListViewModel<DecorationItem> _shopModel;
   List<WardrobeItem> _wardrobe = const [];
   bool _wardrobeLoading = false;
   String? _wardrobeError;
   bool _busy = false;
-  late int _generation;
+
+  @override
+  Session get watchedSession => widget.session;
 
   @override
   void initState() {
     super.initState();
-    _generation = widget.session.generation;
     _shopModel = PagedListViewModel<DecorationItem>(
       (page) => widget.repository.decorationShop(page, kind: _kindFilter),
       (item) => item.id,
     );
-    widget.session.addListener(_onSessionChanged);
     unawaited(_loadWardrobe());
   }
 
   @override
   void dispose() {
-    widget.session.removeListener(_onSessionChanged);
     _shopModel.dispose();
     super.dispose();
   }
 
-  void _onSessionChanged() {
-    if (_generation == widget.session.generation) {
-      if (mounted) setState(() {});
-      return;
-    }
-    _generation = widget.session.generation;
+  @override
+  void onSessionGenerationChanged() {
     _busy = false;
     _wardrobe = const [];
     _wardrobeError = null;
     unawaited(_shopModel.refresh(discard: true));
     unawaited(_loadWardrobe());
+  }
+
+  @override
+  void onSessionUpdated() {
+    setState(() {});
   }
 
   Future<void> _refreshProfile(int owner) async {
@@ -153,7 +155,7 @@ class _DecorationsScreenState extends State<DecorationsScreen> {
     }
     final pricePoints = item.pricePoints;
     if (pricePoints == null) return;
-    final owner = _generation;
+    final owner = sessionGeneration;
     final availablePoints = parsePointsBalance(widget.session.profile?.points);
     final shortfall = availablePoints != null && availablePoints < pricePoints
         ? pricePoints - availablePoints
@@ -284,7 +286,7 @@ class _DecorationsScreenState extends State<DecorationsScreen> {
     if (_busy || !widget.session.isLoggedIn || !_wardrobe.contains(entry)) {
       return;
     }
-    final owner = _generation;
+    final owner = sessionGeneration;
     setState(() => _busy = true);
     try {
       if (entry.equipped) {
@@ -292,19 +294,19 @@ class _DecorationsScreenState extends State<DecorationsScreen> {
       } else {
         await widget.repository.equipDecoration(entry.item.id);
       }
-      if (!mounted || owner != _generation) return;
+      if (!mounted || owner != sessionGeneration) return;
       await _loadWardrobe();
       if (!mounted || owner != widget.session.generation) return;
       await _refreshProfile(owner);
     } catch (exception) {
-      if (!mounted || owner != _generation) return;
+      if (!mounted || owner != sessionGeneration) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(formatUserError(exception, fallback: '操作失败，请稍后重试')),
         ),
       );
     } finally {
-      if (mounted && owner == _generation) setState(() => _busy = false);
+      if (mounted && owner == sessionGeneration) setState(() => _busy = false);
     }
   }
 

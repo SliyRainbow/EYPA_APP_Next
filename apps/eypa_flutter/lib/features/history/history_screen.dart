@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
+import '../../core/auth/session_generation_listener_mixin.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/paging/paged_list_view_model.dart';
 import '../../core/utils/error_formatter.dart';
@@ -38,7 +39,8 @@ class HistoryScreen extends StatefulWidget {
   State<HistoryScreen> createState() => _HistoryScreenState();
 }
 
-class _HistoryScreenState extends State<HistoryScreen> {
+class _HistoryScreenState extends State<HistoryScreen>
+    with SessionGenerationListenerMixin {
   static const _maxKeywordLength = 100;
   static const _searchDebounce = Duration(milliseconds: 300);
   static const _filterKinds = [
@@ -60,7 +62,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
     (item) => '${item.resource.id}-${item.viewedAt}',
   );
   bool _clearing = false;
-  late int _generation;
   RecommendationPrivacySettings _privacy =
       const RecommendationPrivacySettings();
   bool _privacyLoading = false;
@@ -71,10 +72,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
   bool get _hasActiveFilter => _selectedType != null || _keyword != null;
 
   @override
+  Session get watchedSession => widget.session;
+
+  @override
   void initState() {
     super.initState();
-    _generation = widget.session.generation;
-    widget.session.addListener(_onSessionChanged);
     if (widget.session.isLoggedIn) {
       unawaited(_loadPrivacy());
     }
@@ -84,7 +86,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
   void dispose() {
     _debounce?.cancel();
     _search.dispose();
-    widget.session.removeListener(_onSessionChanged);
     _list.dispose();
     super.dispose();
   }
@@ -94,16 +95,23 @@ class _HistoryScreenState extends State<HistoryScreen> {
     return trimmed.isEmpty ? null : trimmed;
   }
 
-  void _onSessionChanged() {
-    if (!mounted) return;
+  @override
+  void onSessionGenerationChanged() {
+    _handleSessionNotification(generationChanged: true);
+  }
+
+  @override
+  void onSessionUpdated() {
+    _handleSessionNotification(generationChanged: false);
+  }
+
+  void _handleSessionNotification({required bool generationChanged}) {
     _debounce?.cancel();
     _search.clear();
     _selectedType = null;
     _keyword = null;
     _list.reset();
-    final generationChanged = _generation != widget.session.generation;
     if (generationChanged) {
-      _generation = widget.session.generation;
       _privacy = const RecommendationPrivacySettings();
       _privacyLoading = false;
       _privacyLoaded = false;

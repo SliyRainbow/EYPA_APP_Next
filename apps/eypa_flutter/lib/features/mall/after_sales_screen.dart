@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
+import '../../core/auth/session_generation_listener_mixin.dart';
 import '../../core/paging/paged_list_view_model.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/paged_list.dart';
@@ -28,15 +29,16 @@ class AfterSalesScreen extends StatefulWidget {
   State<AfterSalesScreen> createState() => _AfterSalesScreenState();
 }
 
-class _AfterSalesScreenState extends State<AfterSalesScreen> {
+class _AfterSalesScreenState extends State<AfterSalesScreen>
+    with SessionGenerationListenerMixin {
   late PagedListViewModel<AfterSaleClaim> _listModel;
-  late int _generation;
+
+  @override
+  Session get watchedSession => widget.session;
 
   @override
   void initState() {
     super.initState();
-    _generation = widget.session.generation;
-    widget.session.addListener(_identityChanged);
     _rebuildModel();
   }
 
@@ -47,9 +49,8 @@ class _AfterSalesScreenState extends State<AfterSalesScreen> {
     );
   }
 
-  void _identityChanged() {
-    if (_generation == widget.session.generation) return;
-    _generation = widget.session.generation;
+  @override
+  void onSessionGenerationChanged() {
     final previous = _listModel;
     setState(_rebuildModel);
     previous.dispose();
@@ -57,7 +58,6 @@ class _AfterSalesScreenState extends State<AfterSalesScreen> {
 
   @override
   void dispose() {
-    widget.session.removeListener(_identityChanged);
     _listModel.dispose();
     super.dispose();
   }

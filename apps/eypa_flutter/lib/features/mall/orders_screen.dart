@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
+import '../../core/auth/session_generation_listener_mixin.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/paging/paged_list_view_model.dart';
 import '../../core/utils/clipboard_utils.dart';
@@ -107,7 +108,8 @@ class OrdersScreen extends StatefulWidget {
   State<OrdersScreen> createState() => _OrdersScreenState();
 }
 
-class _OrdersScreenState extends State<OrdersScreen> {
+class _OrdersScreenState extends State<OrdersScreen>
+    with SessionGenerationListenerMixin {
   final TextEditingController _searchController = TextEditingController();
   final Set<int> _reorderingOrderIds = <int>{};
   OrderStatus? _statusFilter;
@@ -115,17 +117,16 @@ class _OrdersScreenState extends State<OrdersScreen> {
   late PagedListViewModel<ShopOrder> _listModel;
 
   @override
+  Session get watchedSession => widget.session;
+
+  @override
   void initState() {
     super.initState();
-    _generation = widget.session.generation;
-    widget.session.addListener(_identityChanged);
     _rebuildModel();
   }
 
-  late int _generation;
-  void _identityChanged() {
-    if (_generation == widget.session.generation) return;
-    _generation = widget.session.generation;
+  @override
+  void onSessionGenerationChanged() {
     _listModel.dispose();
     _searchController.clear();
     setState(() {
@@ -150,7 +151,6 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   @override
   void dispose() {
-    widget.session.removeListener(_identityChanged);
     _searchController.dispose();
     _listModel.dispose();
     super.dispose();

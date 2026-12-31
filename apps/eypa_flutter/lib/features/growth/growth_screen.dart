@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
+import '../../core/auth/session_generation_listener_mixin.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
@@ -28,44 +29,39 @@ class GrowthScreen extends StatefulWidget {
   State<GrowthScreen> createState() => _GrowthScreenState();
 }
 
-class _GrowthScreenState extends State<GrowthScreen> {
+class _GrowthScreenState extends State<GrowthScreen>
+    with SessionGenerationListenerMixin {
   UserGrowthSummary? _summary;
   bool _loading = false;
   bool _signingIn = false;
   String? _error;
-  late int _generation;
+
+  @override
+  Session get watchedSession => widget.session;
 
   @override
   void initState() {
     super.initState();
-    _generation = widget.session.generation;
-    widget.session.addListener(_onSessionChanged);
     if (widget.session.isLoggedIn) {
       unawaited(_load());
     }
   }
 
   @override
-  void dispose() {
-    widget.session.removeListener(_onSessionChanged);
-    super.dispose();
+  void onSessionGenerationChanged() {
+    setState(() {
+      _summary = null;
+      _error = null;
+      _loading = false;
+      _signingIn = false;
+    });
+    if (widget.session.isLoggedIn) {
+      unawaited(_load());
+    }
   }
 
-  void _onSessionChanged() {
-    if (!mounted) return;
-    if (_generation != widget.session.generation) {
-      _generation = widget.session.generation;
-      setState(() {
-        _summary = null;
-        _error = null;
-        _loading = false;
-        _signingIn = false;
-      });
-      if (widget.session.isLoggedIn) {
-        unawaited(_load());
-      }
-      return;
-    }
+  @override
+  void onSessionUpdated() {
     if (!widget.session.isLoggedIn) {
       setState(() {
         _summary = null;

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
+import '../../core/auth/session_generation_listener_mixin.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
@@ -24,16 +25,19 @@ class AccountSecurityScreen extends StatefulWidget {
   State<AccountSecurityScreen> createState() => _AccountSecurityScreenState();
 }
 
-class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
+class _AccountSecurityScreenState extends State<AccountSecurityScreen>
+    with SessionGenerationListenerMixin {
   late final AccountSecurityViewModel _model;
-  late int _generation;
+
+  @override
+  Session get watchedSession => widget.session;
 
   @override
   void initState() {
-    super.initState();
+    // Register the SessionViewModel listener before the screen mixin listener
+    // so identity invalidation runs prior to triggering a reload.
     _model = AccountSecurityViewModel(widget.accounts, widget.session);
-    _generation = widget.session.generation;
-    widget.session.addListener(_onSessionChanged);
+    super.initState();
     if (widget.session.isLoggedIn) {
       unawaited(_model.load());
     }
@@ -41,14 +45,12 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
 
   @override
   void dispose() {
-    widget.session.removeListener(_onSessionChanged);
     _model.dispose();
     super.dispose();
   }
 
-  void _onSessionChanged() {
-    if (_generation == widget.session.generation) return;
-    _generation = widget.session.generation;
+  @override
+  void onSessionGenerationChanged() {
     if (widget.session.isLoggedIn) {
       unawaited(_model.load());
     }

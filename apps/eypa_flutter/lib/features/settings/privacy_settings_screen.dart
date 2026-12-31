@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
+import '../../core/auth/session_generation_listener_mixin.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../design_system/app_theme.dart';
@@ -33,7 +34,8 @@ class PrivacySettingsScreen extends StatefulWidget {
   State<PrivacySettingsScreen> createState() => _PrivacySettingsScreenState();
 }
 
-class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
+class _PrivacySettingsScreenState extends State<PrivacySettingsScreen>
+    with SessionGenerationListenerMixin {
   UserPrivacySettings _privacy = const UserPrivacySettings();
   CollectionVisibility _collectionVisibility =
       CollectionVisibility.publicCollection;
@@ -42,13 +44,13 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
   bool _saving = false;
   Set<int> _unblockingIds = const {};
   String? _error;
-  late int _generation;
+
+  @override
+  Session get watchedSession => widget.session;
 
   @override
   void initState() {
     super.initState();
-    _generation = widget.session.generation;
-    widget.session.addListener(_onSessionChanged);
     if (widget.session.isLoggedIn) {
       unawaited(_load());
     } else {
@@ -57,14 +59,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
   }
 
   @override
-  void dispose() {
-    widget.session.removeListener(_onSessionChanged);
-    super.dispose();
-  }
-
-  void _onSessionChanged() {
-    if (_generation == widget.session.generation) return;
-    _generation = widget.session.generation;
+  void onSessionGenerationChanged() {
     setState(() {
       _privacy = const UserPrivacySettings();
       _collectionVisibility = CollectionVisibility.publicCollection;

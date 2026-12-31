@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
+import '../../core/auth/session_generation_listener_mixin.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
@@ -31,22 +32,24 @@ class ModerationScreen extends StatefulWidget {
 }
 
 class _ModerationScreenState extends State<ModerationScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, SessionGenerationListenerMixin {
   late final ModerationViewModel _model;
   late final TabController _tabs;
-  late int _generation;
+
+  @override
+  Session get watchedSession => widget.session;
 
   @override
   void initState() {
-    super.initState();
+    // Register the SessionViewModel listener before the screen mixin listener
+    // so identity invalidation runs prior to triggering a reload.
     _model = ModerationViewModel(widget.profiles, widget.session);
+    super.initState();
     _tabs = TabController(
       length: 2,
       vsync: this,
       initialIndex: widget.initialTab.clamp(0, 1),
     );
-    _generation = widget.session.generation;
-    widget.session.addListener(_onSessionChanged);
     if (widget.session.isLoggedIn) {
       unawaited(_model.loadAll());
     }
@@ -54,15 +57,13 @@ class _ModerationScreenState extends State<ModerationScreen>
 
   @override
   void dispose() {
-    widget.session.removeListener(_onSessionChanged);
     _tabs.dispose();
     _model.dispose();
     super.dispose();
   }
 
-  void _onSessionChanged() {
-    if (_generation == widget.session.generation) return;
-    _generation = widget.session.generation;
+  @override
+  void onSessionGenerationChanged() {
     if (widget.session.isLoggedIn) {
       unawaited(_model.loadAll());
     }

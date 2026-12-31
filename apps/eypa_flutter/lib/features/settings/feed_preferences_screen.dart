@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
+import '../../core/auth/session_generation_listener_mixin.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../design_system/app_theme.dart';
@@ -29,7 +30,8 @@ class FeedPreferencesScreen extends StatefulWidget {
   State<FeedPreferencesScreen> createState() => _FeedPreferencesScreenState();
 }
 
-class _FeedPreferencesScreenState extends State<FeedPreferencesScreen> {
+class _FeedPreferencesScreenState extends State<FeedPreferencesScreen>
+    with SessionGenerationListenerMixin {
   InterestOverview? _overview;
   RecommendationPrivacySettings _privacy =
       const RecommendationPrivacySettings();
@@ -49,13 +51,13 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen> {
   Set<int> _busyTagIds = const {};
   Set<int> _removingDeclaredIds = const {};
   String? _error;
-  late int _generation;
+
+  @override
+  Session get watchedSession => widget.session;
 
   @override
   void initState() {
     super.initState();
-    _generation = widget.session.generation;
-    widget.session.addListener(_onSessionChanged);
     if (widget.session.isLoggedIn) {
       unawaited(_load());
     } else {
@@ -64,14 +66,7 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen> {
   }
 
   @override
-  void dispose() {
-    widget.session.removeListener(_onSessionChanged);
-    super.dispose();
-  }
-
-  void _onSessionChanged() {
-    if (_generation == widget.session.generation) return;
-    _generation = widget.session.generation;
+  void onSessionGenerationChanged() {
     setState(() {
       _overview = null;
       _privacy = const RecommendationPrivacySettings();
