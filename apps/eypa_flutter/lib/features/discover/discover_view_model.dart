@@ -669,9 +669,18 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     return true;
   }
 
-  Future<void> initialize() async {
+  Future<void> initialize({
+    SearchFilter? initialSearchFilter,
+    bool searchAllCategories = false,
+  }) async {
     _lastGeneration = session?.generation ?? -1;
-    await Future.wait([refresh(), loadSections()]);
+    await Future.wait([
+      refresh(
+        searchFilter: initialSearchFilter,
+        searchAllCategories: searchAllCategories,
+      ),
+      loadSections(),
+    ]);
   }
 
   Future<void> loadSections() async {
