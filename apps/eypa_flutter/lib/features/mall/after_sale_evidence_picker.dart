@@ -142,9 +142,13 @@ class _EvidenceThumbTile extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     Widget imageWidget;
     if (draft.previewBytes != null && draft.previewBytes!.isNotEmpty) {
+      final cacheWidth = (84 * MediaQuery.devicePixelRatioOf(context))
+          .ceil()
+          .clamp(168, 360);
       imageWidget = Image.memory(
         draft.previewBytes!,
         fit: BoxFit.cover,
+        cacheWidth: cacheWidth,
         errorBuilder: (_, _, _) => ColoredBox(
           color: scheme.surfaceContainerHighest,
           child: Icon(Icons.image_outlined, color: scheme.onSurfaceVariant),
