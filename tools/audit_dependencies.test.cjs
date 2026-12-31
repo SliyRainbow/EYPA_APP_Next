@@ -64,14 +64,17 @@ dependencies {
   assert.equal(coords[1].component, 'pkg:maven/androidx.exifinterface/exifinterface@1.4.1')
 })
 
-test('parseGradleDependenciesReport parses resolved tree entries and conflict arrows', () => {
+test('parseGradleDependenciesReport parses resolved tree entries, constraints, and conflict arrows', () => {
   const sample = `
 devReleaseRuntimeClasspath - Runtime classpath of compilation 'devRelease'.
 +--- androidx.core:core-ktx:1.13.1
 |    +--- androidx.annotation:annotation:1.1.0 -> 1.8.1
 |    \\--- org.jetbrains.kotlin:kotlin-stdlib:1.8.22 -> 2.1.0 (*)
 +--- androidx.exifinterface:exifinterface:1.4.1
++--- com.google.guava:guava:33.7.2-android (c) (*)
 \\--- project :video_player_android
+     \\--- androidx.media3:media3-common:1.9.2
+          \\--- com.google.guava:guava:33.3.1-android -> 33.7.2-android
 `
   const coords = parseGradleDependenciesReport(sample)
   assert.deepEqual(
@@ -81,6 +84,8 @@ devReleaseRuntimeClasspath - Runtime classpath of compilation 'devRelease'.
       'pkg:maven/androidx.annotation/annotation@1.8.1',
       'pkg:maven/org.jetbrains.kotlin/kotlin-stdlib@2.1.0',
       'pkg:maven/androidx.exifinterface/exifinterface@1.4.1',
+      'pkg:maven/com.google.guava/guava@33.7.2-android',
+      'pkg:maven/androidx.media3/media3-common@1.9.2',
     ],
   )
 })

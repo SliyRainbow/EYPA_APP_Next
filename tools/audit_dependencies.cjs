@@ -117,8 +117,8 @@ function parseGradleDependenciesReport(content, sourceLabel = 'gradle-dependenci
     const treeMatch = line.match(/(?:\+---|\\---)\s+(.+)$/)
     if (!treeMatch) continue
     let entry = treeMatch[1].trim()
-    // Strip trailing Gradle annotations like (*), (c), (n)
-    entry = entry.replace(/\s+\([*cn]\)\s*$/g, '').trim()
+    // Strip trailing Gradle annotations like (*), (c), (n) (including combinations like "(c) (*)")
+    entry = entry.replace(/(?:\s+\([*cn]\))+\s*$/, '').trim()
     if (!entry || entry.startsWith('project ')) continue
 
     // Match `group:artifact:requested -> resolved` or `group:artifact -> resolved`
