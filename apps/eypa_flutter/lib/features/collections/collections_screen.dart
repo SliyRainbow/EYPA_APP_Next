@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../design_system/components/media_image.dart';
@@ -38,10 +39,68 @@ class CollectionsScreen extends StatefulWidget {
 }
 
 class _CollectionsScreenState extends State<CollectionsScreen> {
+  static const _maxKeywordLength = 100;
+  static const _searchDebounce = Duration(milliseconds: 300);
+
+  final _search = TextEditingController();
+  Timer? _debounce;
+  late int _lastModelRevision;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastModelRevision = widget.model.revision;
+    widget.model.addListener(_onModelChanged);
+  }
+
+  void _onModelChanged() {
+    if (widget.model.revision != _lastModelRevision) {
+      _lastModelRevision = widget.model.revision;
+      _debounce?.cancel();
+      _search.clear();
+    }
+  }
+
   @override
   void dispose() {
+    _debounce?.cancel();
+    _search.dispose();
+    widget.model.removeListener(_onModelChanged);
     widget.model.dispose();
     super.dispose();
+  }
+
+  void _onSearchChanged(String raw) {
+    setState(() {});
+    _debounce?.cancel();
+    _debounce = Timer(_searchDebounce, () {
+      if (!mounted) return;
+      unawaited(widget.model.setKeyword(raw));
+    });
+  }
+
+  void _onSearchSubmitted(String raw) {
+    _debounce?.cancel();
+    unawaited(widget.model.setKeyword(raw));
+  }
+
+  void _clearSearch() {
+    _debounce?.cancel();
+    _search.clear();
+    setState(() {});
+    unawaited(widget.model.setKeyword(null));
+  }
+
+  void _selectType(ResourceKind? type) {
+    _debounce?.cancel();
+    unawaited(widget.model.applyFilters(type: type, keyword: _search.text));
+  }
+
+  void _resetFilters() {
+    _debounce?.cancel();
+    _search.clear();
+    setState(() {});
+    unawaited(widget.model.resetFilters());
   }
 
   String get _title {
@@ -127,6 +186,271 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
     } else {
       _showSnack(widget.model.actionError ?? '删除收藏夹失败');
     }
+  }
+
+  Future<void> _openItemMenu(Resource resource) async {
+    if (!widget.model.canManageFolders || widget.model.mutatingItem) return;
+    final currentFolder = widget.model.selectedFolder;
+    final removeLabel = currentFolder == null
+        ? '移出收藏夹'
+        : '从「${currentFolder.name}」移出';
+    final action = await showModalBottomSheet<_CollectionItemAction>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final theme = Theme.of(sheetContext);
+        final scheme = theme.colorScheme;
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Text(
+                  resource.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                key: const ValueKey('collection-item-action-move'),
+                leading: const Icon(Icons.drive_file_move_outlined),
+                title: const Text('移动到收藏夹'),
+                onTap: () =>
+                    Navigator.of(sheetContext).pop(_CollectionItemAction.move),
+              ),
+              ListTile(
+                key: const ValueKey('collection-item-action-remove'),
+                leading: Icon(
+                  Icons.bookmark_remove_outlined,
+                  color: scheme.error,
+                ),
+                title: Text(removeLabel, style: TextStyle(color: scheme.error)),
+                onTap: () => Navigator.of(
+                  sheetContext,
+                ).pop(_CollectionItemAction.remove),
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case _CollectionItemAction.remove:
+        await _removeResource(resource);
+      case _CollectionItemAction.move:
+        await _moveResourceFlow(resource);
+    }
+  }
+
+  Future<void> _removeResource(Resource resource) async {
+    final currentFolder = widget.model.selectedFolder;
+    final ok = await widget.model.removeResourceFromFolder(resource);
+    if (!mounted) return;
+    if (ok) {
+      _showSnack(
+        currentFolder == null ? '已移出收藏夹' : '已从「${currentFolder.name}」移出',
+      );
+    } else {
+      _showSnack(widget.model.actionError ?? '移出收藏夹失败');
+    }
+  }
+
+  Future<void> _moveResourceFlow(Resource resource) async {
+    final selectedId = widget.model.selectedFolderId;
+    final targets = widget.model.folders
+        .where((folder) => folder.id != selectedId)
+        .toList(growable: false);
+    final result = await showModalBottomSheet<_MoveTargetResult>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final theme = Theme.of(sheetContext);
+        final scheme = theme.colorScheme;
+        return ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.72,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 12, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '移动到收藏夹',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    TextButton.icon(
+                      key: const ValueKey('collection-move-create-folder'),
+                      onPressed: () => Navigator.of(
+                        sheetContext,
+                      ).pop(const _MoveTargetResult.createNew()),
+                      icon: const Icon(
+                        Icons.create_new_folder_outlined,
+                        size: 18,
+                      ),
+                      label: const Text('新建收藏夹'),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              if (targets.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    '暂无其他收藏夹，可点击右上角新建收藏夹',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                )
+              else
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    itemCount: targets.length,
+                    separatorBuilder: (_, _) =>
+                        const Divider(height: 1, indent: 56),
+                    itemBuilder: (_, index) {
+                      final folder = targets[index];
+                      return ListTile(
+                        key: ValueKey('collection-move-target-${folder.id}'),
+                        leading: Icon(
+                          folder.isPublic ? Icons.public : Icons.lock_outline,
+                          color: scheme.primary,
+                        ),
+                        title: Text(
+                          folder.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          '${folder.itemCount} 个作品 · ${folder.visibility.label}',
+                        ),
+                        onTap: () => Navigator.of(
+                          sheetContext,
+                        ).pop(_MoveTargetResult.folder(folder)),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+    if (!mounted || result == null) return;
+    CollectionFolder? target = result.folder;
+    if (result.createNew) {
+      final form = await showCollectionFolderDialog(context);
+      if (form == null || !mounted) return;
+      target = await widget.model.createFolder(
+        name: form.name,
+        description: form.description,
+        visibility: form.visibility,
+      );
+      if (!mounted) return;
+      if (target == null) {
+        _showSnack(widget.model.actionError ?? '创建收藏夹失败');
+        return;
+      }
+    }
+    if (target == null) return;
+    final ok = await widget.model.moveResourceToFolder(resource, target);
+    if (!mounted) return;
+    if (ok) {
+      _showSnack('已移动到「${target.name}」');
+    } else {
+      _showSnack(widget.model.actionError ?? '移动到收藏夹失败');
+    }
+  }
+
+  Widget _buildFilterControls(BuildContext context) {
+    final model = widget.model;
+    final scheme = Theme.of(context).colorScheme;
+    final showClearSearch = _search.text.isNotEmpty || model.keyword != null;
+    return Material(
+      color: scheme.surface,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            child: TextField(
+              key: const ValueKey('collections-search-field'),
+              controller: _search,
+              maxLength: _maxKeywordLength,
+              textInputAction: TextInputAction.search,
+              onChanged: _onSearchChanged,
+              onSubmitted: _onSearchSubmitted,
+              decoration: InputDecoration(
+                isDense: true,
+                counterText: '',
+                hintText: '搜索收藏作品标题或标签…',
+                prefixIcon: const Icon(Icons.search, size: 20),
+                suffixIcon: showClearSearch
+                    ? IconButton(
+                        tooltip: '清除搜索',
+                        onPressed: _clearSearch,
+                        icon: const Icon(Icons.close, size: 18),
+                      )
+                    : null,
+              ),
+            ),
+          ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+            child: Row(
+              children: [
+                ChoiceChip(
+                  key: const ValueKey('collection-type-chip-all'),
+                  label: const Text('全部'),
+                  selected: model.selectedType == null,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) => _selectType(null),
+                ),
+                for (final kind in ResourceKind.values) ...[
+                  const SizedBox(width: 8),
+                  ChoiceChip(
+                    key: ValueKey('collection-type-chip-${kind.name}'),
+                    label: Text(kind.label),
+                    selected: model.selectedType == kind,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) => _selectType(kind),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          Divider(
+            height: 1,
+            color: scheme.outlineVariant.withValues(alpha: 0.4),
+          ),
+        ],
+      ),
+    );
   }
 
   List<Widget> _appBarActions() {
@@ -388,18 +712,32 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
           action: widget.onLogin,
         );
       }
-      final emptyMsg = widget.model.selectedFolder == null
-          ? (widget.model.isPublicProfileView ? '暂无公开收藏的作品' : '还没有收藏的资源')
-          : '该收藏夹还没有作品';
+      final emptyMsg = widget.model.hasActiveFilter
+          ? '没有找到符合条件的收藏作品'
+          : (widget.model.selectedFolder == null
+                ? (widget.model.isPublicProfileView ? '暂无公开收藏的作品' : '还没有收藏的资源')
+                : '该收藏夹还没有作品');
       final worksTab = Column(
         children: [
           _buildFolderStrip(context),
+          _buildFilterControls(context),
           Expanded(
             child: ResourceFeed(
               model: widget.model.resources,
               images: widget.images,
               onOpen: widget.openResource,
               emptyMessage: emptyMsg,
+              emptyActionLabel: widget.model.hasActiveFilter ? '重置筛选' : null,
+              emptyAction: widget.model.hasActiveFilter ? _resetFilters : null,
+              onFeedbackMenu: widget.model.canManageFolders
+                  ? _openItemMenu
+                  : null,
+              feedbackMenuTooltip: '更多操作',
+              queryKey: (
+                widget.model.selectedFolderId,
+                widget.model.selectedType,
+                widget.model.keyword,
+              ),
               storageKey:
                   'favorites-${widget.model.ownerId ?? 'me'}-${widget.model.selectedFolderId ?? 'all'}',
             ),
@@ -539,4 +877,14 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
       );
     },
   );
+}
+
+enum _CollectionItemAction { remove, move }
+
+class _MoveTargetResult {
+  const _MoveTargetResult.folder(this.folder) : createNew = false;
+  const _MoveTargetResult.createNew() : folder = null, createNew = true;
+
+  final CollectionFolder? folder;
+  final bool createNew;
 }

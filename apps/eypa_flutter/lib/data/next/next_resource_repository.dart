@@ -548,13 +548,20 @@ class NextResourceRepository
   }
 
   @override
-  Future<PageSlice<Resource>> favorites(int page, {int? collectionId}) async {
+  Future<PageSlice<Resource>> favorites(
+    int page, {
+    int? collectionId,
+    ResourceKind? type,
+    String? keyword,
+  }) async {
     final id = client.session.profile?.id;
     if (id == null) throw const ApiException('请先登录');
     return userFavorites(
       id,
       page,
       collectionId: collectionId,
+      type: type,
+      keyword: keyword,
       requireLogin: true,
     );
   }
@@ -564,20 +571,28 @@ class NextResourceRepository
     int userId,
     int page, {
     int? collectionId,
+    ResourceKind? type,
+    String? keyword,
     bool requireLogin = false,
-  }) async => numberedPage(
-    await client.request(
-      'GET',
-      '/api/v1/collections/users/$userId/articles',
-      query: {
-        'page': '$page',
-        'size': '20',
-        if (collectionId != null) 'collectionId': '$collectionId',
-      },
-      requireLogin: requireLogin,
-    ),
-    _decode,
-  );
+  }) async {
+    final wireType = type == null ? null : nextContentTypes[type.index];
+    final trimmedKeyword = keyword?.trim() ?? '';
+    return numberedPage(
+      await client.request(
+        'GET',
+        '/api/v1/collections/users/$userId/articles',
+        query: {
+          'page': '$page',
+          'size': '20',
+          if (collectionId != null) 'collectionId': '$collectionId',
+          'type': ?wireType,
+          if (trimmedKeyword.isNotEmpty) 'keyword': trimmedKeyword,
+        },
+        requireLogin: requireLogin,
+      ),
+      _decode,
+    );
+  }
 
   @override
   Future<List<CollectionFolder>> collectionFolders() async => List.unmodifiable(

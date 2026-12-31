@@ -1,5 +1,7 @@
 import 'package:eypa/data/demo/demo_repositories.dart';
 import 'package:eypa/domain/models/collection_folder.dart';
+import 'package:eypa/domain/models/page_slice.dart';
+import 'package:eypa/domain/models/resource.dart';
 import 'package:eypa/features/collections/collections_screen.dart';
 import 'package:eypa/features/collections/collections_view_model.dart';
 import 'package:eypa/features/resources/collection_picker_sheet.dart';
@@ -299,6 +301,7 @@ void main() {
         find.byKey(const ValueKey('collection-folder-delete')),
         findsNothing,
       );
+      expect(find.byKey(const ValueKey('resource-card-more-1')), findsNothing);
     },
   );
 
@@ -347,4 +350,217 @@ void main() {
       expect(vm.folders.any((f) => f.name == '演示自定义夹'), isTrue);
     },
   );
+
+  testWidgets(
+    'CollectionsScreen debounces keyword search, filters by media-type chips, and supports resetting filtered empty state',
+    (tester) async {
+      final repo = _RecordingCollectionRepository();
+      final deps = testDependencies(resources: repo);
+      addTearDown(deps.dispose);
+      await deps.session.login('first', 'password');
+
+      final vm = CollectionsViewModel(repo, deps.session);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CollectionsScreen(
+            model: vm,
+            images: deps.images,
+            openResource: (_) {},
+            onLogin: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Media-type chips are rendered (All + 5 ResourceKinds).
+      expect(
+        find.byKey(const ValueKey('collection-type-chip-all')),
+        findsOneWidget,
+      );
+      for (final kind in ResourceKind.values) {
+        expect(
+          find.byKey(ValueKey('collection-type-chip-${kind.name}')),
+          findsOneWidget,
+        );
+      }
+
+      // Select folder 2 ('精选动画与音乐', items 1 [video] & 3 [music]).
+      await tester.tap(find.byKey(const ValueKey('collection-folder-chip-2')));
+      await tester.pumpAndSettle();
+      expect(vm.resources.items.map((r) => r.id).toList(), [1, 3]);
+
+      // Filter by Music chip -> reloads folder 2 with ResourceKind.music.
+      await tester.tap(
+        find.byKey(const ValueKey('collection-type-chip-music')),
+      );
+      await tester.pumpAndSettle();
+      expect(repo.favoriteCalls.last, (
+        collectionId: 2,
+        type: ResourceKind.music,
+        keyword: null,
+      ));
+      expect(vm.resources.items.map((r) => r.id).toList(), [3]);
+
+      // Switch back to All types.
+      await tester.tap(find.byKey(const ValueKey('collection-type-chip-all')));
+      await tester.pumpAndSettle();
+      expect(vm.resources.items.map((r) => r.id).toList(), [1, 3]);
+
+      // Debounced keyword search (300ms) with trimmed keyword.
+      final callsBeforeSearch = repo.favoriteCalls.length;
+      final searchField = find.byKey(
+        const ValueKey('collections-search-field'),
+      );
+      final item1Title = DemoResourceRepository.resources
+          .firstWhere((r) => r.id == 1)
+          .title;
+      final queryPart = item1Title.substring(0, 3);
+      await tester.enterText(searchField, '  $queryPart  ');
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(repo.favoriteCalls.length, callsBeforeSearch);
+
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pumpAndSettle();
+      expect(repo.favoriteCalls.length, callsBeforeSearch + 1);
+      expect(repo.favoriteCalls.last, (
+        collectionId: 2,
+        type: null,
+        keyword: queryPart,
+      ));
+      expect(vm.resources.items.map((r) => r.id).toList(), [1]);
+
+      // Clear search restores full folder items.
+      await tester.tap(find.byTooltip('清除搜索'));
+      await tester.pumpAndSettle();
+      expect(repo.favoriteCalls.last, (
+        collectionId: 2,
+        type: null,
+        keyword: null,
+      ));
+      expect(vm.resources.items.map((r) => r.id).toList(), [1, 3]);
+
+      // Immediate submit with non-matching keyword shows filtered empty state & reset button.
+      await tester.enterText(searchField, '不存在的作品关键词');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      expect(find.text('没有找到符合条件的收藏作品'), findsOneWidget);
+      expect(find.text('重置筛选'), findsOneWidget);
+
+      await tester.tap(find.text('重置筛选'));
+      await tester.pumpAndSettle();
+      expect(vm.resources.items.map((r) => r.id).toList(), [1, 3]);
+    },
+  );
+
+  testWidgets(
+    'CollectionsScreen owner per-item overflow menu removes and moves items cleanly',
+    (tester) async {
+      final repo = _RecordingCollectionRepository();
+      final deps = testDependencies(resources: repo);
+      addTearDown(deps.dispose);
+      await deps.session.login('first', 'password');
+
+      final vm = CollectionsViewModel(repo, deps.session);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CollectionsScreen(
+            model: vm,
+            images: deps.images,
+            openResource: (_) {},
+            onLogin: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Select folder 3 ('私人参考图集' contains items 4 & 5).
+      await tester.tap(find.byKey(const ValueKey('collection-folder-chip-3')));
+      await tester.pumpAndSettle();
+      expect(vm.resources.items.map((r) => r.id).toList(), [4, 5]);
+      expect(vm.folders.firstWhere((f) => f.id == 3).itemCount, 2);
+
+      // Open overflow menu on item 4 -> Remove from folder 3.
+      await tester.tap(find.byKey(const ValueKey('resource-card-more-4')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('collection-item-action-remove')),
+      );
+      await tester.pumpAndSettle();
+      expect(vm.resources.items.map((r) => r.id).toList(), [5]);
+      expect(vm.folders.firstWhere((f) => f.id == 3).itemCount, 1);
+      final membership4 = await repo.articleCollectionMembership(4);
+      expect(membership4.collectionIds, isNot(contains(3)));
+
+      // Open overflow menu on item 5 -> Move to folder 2 ('精选动画与音乐').
+      await tester.tap(find.byKey(const ValueKey('resource-card-more-5')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('collection-item-action-move')),
+      );
+      await tester.pumpAndSettle();
+      // Folder 3 (current) must not be offered as move target; folder 2 must be shown.
+      expect(
+        find.byKey(const ValueKey('collection-move-target-3')),
+        findsNothing,
+      );
+      await tester.tap(find.byKey(const ValueKey('collection-move-target-2')));
+      await tester.pumpAndSettle();
+
+      // Item 5 is removed from folder 3 view and now lives in folder 2.
+      expect(vm.resources.items, isEmpty);
+      expect(vm.folders.firstWhere((f) => f.id == 3).itemCount, 0);
+      expect(vm.folders.firstWhere((f) => f.id == 2).itemCount, 3);
+      final membership5 = await repo.articleCollectionMembership(5);
+      expect(membership5.collectionIds, contains(2));
+      expect(membership5.collectionIds, isNot(contains(3)));
+
+      // Switch to "全部" and remove item 2 from all folders.
+      await tester.tap(
+        find.byKey(const ValueKey('collection-folder-chip-all')),
+      );
+      await tester.pumpAndSettle();
+      expect(vm.resources.items.any((r) => r.id == 2), isTrue);
+      await tester.tap(find.byKey(const ValueKey('resource-card-more-2')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('collection-item-action-remove')),
+      );
+      await tester.pumpAndSettle();
+      expect(vm.resources.items.any((r) => r.id == 2), isFalse);
+      final membership2 = await repo.articleCollectionMembership(2);
+      expect(membership2.collected, isFalse);
+    },
+  );
+}
+
+typedef _FavoriteQuery = ({
+  int? collectionId,
+  ResourceKind? type,
+  String? keyword,
+});
+
+class _RecordingCollectionRepository extends DemoResourceRepository {
+  _RecordingCollectionRepository() : super(seedDemoCollections: true);
+
+  final List<_FavoriteQuery> favoriteCalls = [];
+
+  @override
+  Future<PageSlice<Resource>> favorites(
+    int page, {
+    int? collectionId,
+    ResourceKind? type,
+    String? keyword,
+  }) {
+    favoriteCalls.add((
+      collectionId: collectionId,
+      type: type,
+      keyword: keyword,
+    ));
+    return super.favorites(
+      page,
+      collectionId: collectionId,
+      type: type,
+      keyword: keyword,
+    );
+  }
 }

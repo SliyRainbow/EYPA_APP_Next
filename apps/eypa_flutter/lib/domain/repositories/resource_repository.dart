@@ -38,11 +38,18 @@ abstract interface class ResourceRepository {
   Future<SearchOverview?> searchOverview(String query);
   Future<Resource> detail(int id);
   Future<List<ContentSection>> sections();
-  Future<PageSlice<Resource>> favorites(int page, {int? collectionId});
+  Future<PageSlice<Resource>> favorites(
+    int page, {
+    int? collectionId,
+    ResourceKind? type,
+    String? keyword,
+  });
   Future<PageSlice<Resource>> userFavorites(
     int userId,
     int page, {
     int? collectionId,
+    ResourceKind? type,
+    String? keyword,
   });
   Future<List<CollectionFolder>> collectionFolders();
   Future<List<CollectionFolder>> userCollectionFolders(int userId);
