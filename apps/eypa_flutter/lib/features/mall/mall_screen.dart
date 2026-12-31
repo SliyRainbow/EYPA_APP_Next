@@ -1,43 +1,30 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import '../../core/auth/session.dart';
 import '../../core/media/media_image_cache.dart';
-import '../../core/paging/paged_list_view_model.dart';
 import '../../design_system/components/media_image.dart';
-import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../domain/models/commerce.dart';
-import '../../domain/models/page_slice.dart';
-import '../../domain/repositories/commerce_repository.dart';
+import 'storefront_catalog_view_model.dart';
+import 'storefront_catalog_widgets.dart';
 import 'storefront_filter_sheet.dart';
-import 'storefront_product_card.dart';
 
-class MallViewModel extends PagedListViewModel<StorefrontProduct> {
-  MallViewModel(CommerceRepository repository, {Session? session})
-    : this._(_MallQuery(repository), session: session);
-
-  MallViewModel._(this._query, {this.session})
-    : super(_query.fetch, (item) => item.id);
-
-  final _MallQuery _query;
-  CommerceRepository get repository => _query.repository;
-  final Session? session;
+class MallViewModel extends StorefrontCatalogViewModel {
+  MallViewModel(super.repository, {super.session});
 
   List<ProductCategory> categories = const [];
   StorefrontDiscovery discovery = StorefrontDiscovery();
   List<String> suggestions = const [];
   int? selectedRootCategoryId;
-  bool _closed = false;
+  int? _categoryId;
   bool _categoriesLoaded = false;
   bool _discoveryLoaded = false;
   bool _metaLoading = false;
   int _suggestRev = 0;
 
-  int? get categoryId => _query.categoryId;
-  StorefrontSort get sort => _query.sort;
-  String? get keyword => _query.keyword;
-  StorefrontFilter get filter => _query.filter;
-  bool get isLoggedIn => session?.isLoggedIn ?? false;
+  int? get categoryId => _categoryId;
+
+  @override
+  int? get catalogCategoryId => _categoryId;
 
   List<ProductCategory> get rootCategories =>
       categories.where((c) => c.parentId == null).toList(growable: false);
@@ -55,7 +42,7 @@ class MallViewModel extends PagedListViewModel<StorefrontProduct> {
   }
 
   Future<void> loadMetadata() async {
-    if (_closed || _metaLoading || (_categoriesLoaded && _discoveryLoaded)) {
+    if (isClosed || _metaLoading || (_categoriesLoaded && _discoveryLoaded)) {
       return;
     }
     _metaLoading = true;
@@ -65,7 +52,7 @@ class MallViewModel extends PagedListViewModel<StorefrontProduct> {
       tasks.add(() async {
         try {
           final loaded = await repository.categories();
-          if (_closed) return;
+          if (isClosed) return;
           categories = List.unmodifiable(loaded);
           _categoriesLoaded = true;
           changed = true;
@@ -78,7 +65,7 @@ class MallViewModel extends PagedListViewModel<StorefrontProduct> {
       tasks.add(() async {
         try {
           final loaded = await repository.discovery();
-          if (_closed) return;
+          if (isClosed) return;
           discovery = loaded;
           _discoveryLoaded = true;
           changed = true;
@@ -91,65 +78,32 @@ class MallViewModel extends PagedListViewModel<StorefrontProduct> {
       await Future.wait(tasks);
     } finally {
       _metaLoading = false;
-      if (!_closed && changed) notifyListeners();
+      if (!isClosed && changed) notifyListeners();
     }
   }
 
   Future<void> selectRootCategory(int? rootId) {
-    if (_closed) return Future.value();
-    if (selectedRootCategoryId == rootId && _query.categoryId == rootId) {
+    if (isClosed) return Future.value();
+    if (selectedRootCategoryId == rootId && _categoryId == rootId) {
       return Future.value();
     }
     selectedRootCategoryId = rootId;
-    _query.categoryId = rootId;
+    _categoryId = rootId;
     notifyListeners();
     return refresh(discard: true);
   }
 
   Future<void> selectChildCategory(int? childId) {
-    if (_closed) return Future.value();
+    if (isClosed) return Future.value();
     final effective = childId ?? selectedRootCategoryId;
-    if (_query.categoryId == effective) return Future.value();
-    _query.categoryId = effective;
+    if (_categoryId == effective) return Future.value();
+    _categoryId = effective;
     notifyListeners();
     return refresh(discard: true);
   }
-
-  Future<void> selectSort(StorefrontSort next) {
-    if (_closed || _query.sort == next) return Future.value();
-    _query.sort = next;
-    notifyListeners();
-    return refresh(discard: true);
-  }
-
-  Future<void> togglePriceSort() {
-    final next = sort == StorefrontSort.priceAsc
-        ? StorefrontSort.priceDesc
-        : StorefrontSort.priceAsc;
-    return selectSort(next);
-  }
-
-  Future<void> applyKeyword(String raw) {
-    if (_closed) return Future.value();
-    final trimmed = raw.trim();
-    final next = trimmed.isEmpty ? null : trimmed;
-    if (_query.keyword == next) return Future.value();
-    _query.keyword = next;
-    notifyListeners();
-    return refresh(discard: true);
-  }
-
-  Future<void> applyFilter(StorefrontFilter next) {
-    if (_closed || _query.filter == next) return Future.value();
-    _query.filter = next;
-    notifyListeners();
-    return refresh(discard: true);
-  }
-
-  Future<void> resetFilters() => applyFilter(StorefrontFilter.empty);
 
   Future<void> updateSuggestions(String raw) async {
-    if (_closed) return;
+    if (isClosed) return;
     final trimmed = raw.trim();
     final rev = ++_suggestRev;
     if (trimmed.isEmpty) {
@@ -161,37 +115,11 @@ class MallViewModel extends PagedListViewModel<StorefrontProduct> {
     }
     try {
       final loaded = await repository.searchSuggestions(trimmed);
-      if (_closed || rev != _suggestRev) return;
+      if (isClosed || rev != _suggestRev) return;
       suggestions = List.unmodifiable(loaded);
       notifyListeners();
     } catch (_) {}
   }
-
-  @override
-  void dispose() {
-    _closed = true;
-    super.dispose();
-  }
-}
-
-class _MallQuery {
-  _MallQuery(this.repository);
-  final CommerceRepository repository;
-  int? categoryId;
-  String? keyword;
-  StorefrontSort sort = StorefrontSort.latest;
-  StorefrontFilter filter = StorefrontFilter.empty;
-
-  Future<PageSlice<StorefrontProduct>> fetch(int page) => repository.products(
-    page,
-    categoryId: categoryId,
-    keyword: keyword,
-    sort: sort,
-    currencyType: filter.currencyType,
-    minPrice: filter.minPrice,
-    maxPrice: filter.maxPrice,
-    inStockOnly: filter.inStockOnly,
-  );
 }
 
 class MallScreen extends StatefulWidget {
@@ -215,49 +143,28 @@ class MallScreen extends StatefulWidget {
 }
 
 class _MallScreenState extends State<MallScreen> {
-  final _search = TextEditingController();
-  final _scrollController = ScrollController();
-  bool _searching = false;
-  Timer? _debounce;
+  late final StorefrontSearchScrollController _catalogController;
 
   @override
   void initState() {
     super.initState();
-    _scrollController.addListener(_onScroll);
+    _catalogController = StorefrontSearchScrollController(
+      onLoadMore: widget.model.loadNext,
+      onApplyKeyword: widget.model.applyKeyword,
+      onSuggestionsChanged: widget.model.updateSuggestions,
+    );
     unawaited(widget.model.initialize());
-  }
-
-  void _onScroll() {
-    if (!_scrollController.hasClients) return;
-    final pos = _scrollController.position;
-    if (pos.pixels >= pos.maxScrollExtent - 420) {
-      unawaited(widget.model.loadNext());
-    }
   }
 
   @override
   void dispose() {
-    _debounce?.cancel();
-    _scrollController.dispose();
-    _search.dispose();
+    _catalogController.dispose();
     widget.model.dispose();
     super.dispose();
   }
 
-  void _onSearchChanged(String value) {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 350), () {
-      unawaited(widget.model.applyKeyword(value));
-      unawaited(widget.model.updateSuggestions(value));
-    });
-  }
-
   void _closeSearch() {
-    _debounce?.cancel();
-    _search.clear();
-    unawaited(widget.model.updateSuggestions(''));
-    unawaited(widget.model.applyKeyword(''));
-    setState(() => _searching = false);
+    setState(_catalogController.closeSearch);
   }
 
   Future<void> _openFilterSheet() async {
@@ -280,7 +187,7 @@ class _MallScreenState extends State<MallScreen> {
         final roots = model.rootCategories;
         final children = model.activeChildCategories;
         final showPromotions =
-            !_searching &&
+            !_catalogController.searching &&
             model.categoryId == null &&
             model.keyword == null &&
             model.filter.isEmpty &&
@@ -290,15 +197,15 @@ class _MallScreenState extends State<MallScreen> {
           appBar: AppBar(
             automaticallyImplyLeading: false,
             titleSpacing: 16,
-            title: _searching
+            title: _catalogController.searching
                 ? SearchBar(
                     key: const ValueKey('mall-search-bar'),
-                    controller: _search,
+                    controller: _catalogController.searchController,
                     autoFocus: true,
                     hintText: '搜索手办、色纸、立牌周边…',
                     constraints: const BoxConstraints(minHeight: 42),
                     leading: const Icon(Icons.search, size: 19),
-                    onChanged: _onSearchChanged,
+                    onChanged: _catalogController.onSearchChanged,
                     onSubmitted: model.applyKeyword,
                   )
                 : Row(
@@ -314,7 +221,8 @@ class _MallScreenState extends State<MallScreen> {
                           child: InkWell(
                             key: const ValueKey('mall-search-trigger'),
                             borderRadius: BorderRadius.circular(999),
-                            onTap: () => setState(() => _searching = true),
+                            onTap: () =>
+                                setState(_catalogController.openSearch),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 12,
@@ -349,7 +257,7 @@ class _MallScreenState extends State<MallScreen> {
                     ],
                   ),
             actions: [
-              if (_searching)
+              if (_catalogController.searching)
                 TextButton(onPressed: _closeSearch, child: const Text('取消'))
               else ...[
                 IconButton(
@@ -367,7 +275,7 @@ class _MallScreenState extends State<MallScreen> {
           ),
           body: Column(
             children: [
-              if (_searching && model.suggestions.isNotEmpty)
+              if (_catalogController.searching && model.suggestions.isNotEmpty)
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.fromLTRB(10, 2, 10, 6),
@@ -380,7 +288,7 @@ class _MallScreenState extends State<MallScreen> {
                             visualDensity: VisualDensity.compact,
                             label: Text(tip),
                             onPressed: () {
-                              _search.text = tip;
+                              _catalogController.searchController.text = tip;
                               model.applyKeyword(tip);
                             },
                           ),
@@ -419,9 +327,6 @@ class _MallScreenState extends State<MallScreen> {
     List<ProductCategory> children,
   ) {
     final model = widget.model;
-    final priceSorted =
-        model.sort == StorefrontSort.priceAsc ||
-        model.sort == StorefrontSort.priceDesc;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -461,67 +366,14 @@ class _MallScreenState extends State<MallScreen> {
               Expanded(
                 child: SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      _sortButton(
-                        scheme,
-                        key: const ValueKey('mall-sort-latest'),
-                        label: '最新',
-                        selected: model.sort == StorefrontSort.latest,
-                        onPressed: () =>
-                            model.selectSort(StorefrontSort.latest),
-                      ),
-                      _sortButton(
-                        scheme,
-                        key: const ValueKey('mall-sort-sales'),
-                        label: '销量',
-                        selected: model.sort == StorefrontSort.salesDesc,
-                        onPressed: () =>
-                            model.selectSort(StorefrontSort.salesDesc),
-                      ),
-                      _sortButton(
-                        scheme,
-                        key: const ValueKey('mall-sort-rating'),
-                        label: '好评',
-                        selected: model.sort == StorefrontSort.ratingDesc,
-                        onPressed: () =>
-                            model.selectSort(StorefrontSort.ratingDesc),
-                      ),
-                      TextButton(
-                        key: const ValueKey('mall-sort-price'),
-                        style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          minimumSize: const Size(0, 32),
-                          foregroundColor: priceSorted
-                              ? scheme.primary
-                              : scheme.onSurfaceVariant,
-                        ),
-                        onPressed: model.togglePriceSort,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              '价格',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: priceSorted
-                                    ? FontWeight.w700
-                                    : FontWeight.w500,
-                              ),
-                            ),
-                            Icon(
-                              model.sort == StorefrontSort.priceAsc
-                                  ? Icons.arrow_upward_rounded
-                                  : model.sort == StorefrontSort.priceDesc
-                                  ? Icons.arrow_downward_rounded
-                                  : Icons.unfold_more_rounded,
-                              size: 14,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
+                  child: StorefrontSortControls(
+                    sort: model.sort,
+                    onSelectSort: model.selectSort,
+                    onTogglePriceSort: model.togglePriceSort,
+                    latestKey: const ValueKey('mall-sort-latest'),
+                    salesKey: const ValueKey('mall-sort-sales'),
+                    ratingKey: const ValueKey('mall-sort-rating'),
+                    priceKey: const ValueKey('mall-sort-price'),
                   ),
                 ),
               ),
@@ -583,32 +435,6 @@ class _MallScreenState extends State<MallScreen> {
     );
   }
 
-  Widget _sortButton(
-    ColorScheme scheme, {
-    required Key key,
-    required String label,
-    required bool selected,
-    required VoidCallback onPressed,
-  }) {
-    return TextButton(
-      key: key,
-      style: TextButton.styleFrom(
-        visualDensity: VisualDensity.compact,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-        minimumSize: const Size(0, 32),
-        foregroundColor: selected ? scheme.primary : scheme.onSurfaceVariant,
-      ),
-      onPressed: onPressed,
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 12.5,
-          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-        ),
-      ),
-    );
-  }
-
   Widget _categoryTabPill(
     ColorScheme scheme, {
     required String label,
@@ -647,39 +473,19 @@ class _MallScreenState extends State<MallScreen> {
     final model = widget.model;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = constraints.maxWidth;
-        final textScale = MediaQuery.textScalerOf(context).scale(1);
-        final cols = width >= 960
-            ? 4
-            : width >= 640
-            ? 3
-            : (width < 340 && textScale > 1.6 ? 1 : 2);
-        final horizontalPadding = width > 640 ? 20.0 : 10.0;
-        final spacing = width > 640 ? 14.0 : 9.0;
-        final cardWidth =
-            (width - horizontalPadding * 2 - spacing * (cols - 1)) / cols;
-        // 1:1 square image + title (2 lines) + price row + shop row
-        final infoHeight = 96.0 + (textScale - 1.0).clamp(0.0, 1.2) * 56.0;
-        final mainAxisExtent = cardWidth + infoHeight;
+        final metrics = StorefrontGridMetrics.resolve(
+          width: constraints.maxWidth,
+          textScale: MediaQuery.textScalerOf(context).scale(1),
+          narrowHorizontalPadding: 10.0,
+          baseInfoHeight: 96.0,
+          textScaleInfoFactor: 56.0,
+        );
 
         if (model.loading && model.items.isEmpty) {
-          return GridView.builder(
-            padding: EdgeInsets.fromLTRB(
-              horizontalPadding,
-              8,
-              horizontalPadding,
-              24,
-            ),
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: cols,
-              mainAxisSpacing: spacing,
-              crossAxisSpacing: spacing,
-              mainAxisExtent: mainAxisExtent,
-            ),
-            itemCount: cols * 2,
-            itemBuilder: (_, _) => const ShimmerSweep(
-              child: SkeletonBlock(height: 260, radius: 16),
-            ),
+          return StorefrontCatalogSkeletonGrid(
+            metrics: metrics,
+            topPadding: 8,
+            skeletonHeight: 260,
           );
         }
 
@@ -697,7 +503,7 @@ class _MallScreenState extends State<MallScreen> {
         }
 
         return CustomScrollView(
-          controller: _scrollController,
+          controller: _catalogController.scrollController,
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
             if (showPromotions)
@@ -706,51 +512,22 @@ class _MallScreenState extends State<MallScreen> {
                   theme,
                   scheme,
                   model.discovery.promotions,
-                  horizontalPadding: horizontalPadding,
+                  horizontalPadding: metrics.horizontalPadding,
                 ),
               ),
-            SliverPadding(
-              padding: EdgeInsets.fromLTRB(
-                horizontalPadding,
-                6,
-                horizontalPadding,
-                24,
-              ),
-              sliver: SliverGrid.builder(
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: cols,
-                  mainAxisSpacing: spacing,
-                  crossAxisSpacing: spacing,
-                  mainAxisExtent: mainAxisExtent,
-                ),
-                itemCount: model.items.length,
-                itemBuilder: (context, index) {
-                  final product = model.items[index];
-                  return StorefrontProductCard(
-                    product: product,
-                    images: widget.images,
-                    onTap: () => widget.onOpenProduct(product),
-                  );
-                },
-              ),
+            StorefrontCatalogGridSliver(
+              metrics: metrics,
+              items: model.items,
+              images: widget.images,
+              onOpenProduct: widget.onOpenProduct,
+              topPadding: 6,
+              showMerchant: true,
             ),
             if (model.loading || model.error != null)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 24),
-                  child: Center(
-                    child: model.error != null
-                        ? TextButton.icon(
-                            onPressed: model.loadNext,
-                            icon: const Icon(Icons.refresh, size: 16),
-                            label: const Text('加载失败，点击重试'),
-                          )
-                        : const SizedBox.square(
-                            dimension: 22,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                  ),
-                ),
+              StorefrontCatalogFooterSliver(
+                loading: model.loading,
+                error: model.error,
+                onRetry: model.loadNext,
               ),
           ],
         );

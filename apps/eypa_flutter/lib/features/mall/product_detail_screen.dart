@@ -14,6 +14,7 @@ import '../resources/resource_body.dart';
 import 'product_detail_sections.dart';
 import 'product_detail_view_model.dart';
 import 'shopfront_screen.dart';
+import 'storefront_seller_helpers.dart';
 
 class ProductDetailScreen extends StatefulWidget {
   const ProductDetailScreen({
@@ -285,32 +286,15 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     );
   }
 
-  Future<void> _contactSeller() async {
-    final callback = widget.onContactSeller;
-    if (callback == null || model.contacting) return;
-    if (widget.demo) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('离线演示不执行账号操作')));
-      return;
-    }
-    if (!widget.session.isLoggedIn) {
-      widget.onLogin();
-      return;
-    }
-    try {
-      final target = await model.contact();
-      if (!mounted || target == null) return;
-      callback(target.userId, target.displayName, target.avatarUrl);
-    } catch (exception) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(formatUserError(exception, fallback: '联系客服失败，请稍后重试')),
-        ),
-      );
-    }
-  }
+  Future<void> _contactSeller() => contactStorefrontSeller(
+    context: context,
+    contacting: model.contacting,
+    demo: widget.demo,
+    isLoggedIn: widget.session.isLoggedIn,
+    loadContact: model.contact,
+    onContactSeller: widget.onContactSeller,
+    onLogin: widget.onLogin,
+  );
 
   String _skuPriceText(ProductSku? sku) {
     if (sku == null) return model.product.priceLabel;
@@ -891,23 +875,42 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
                                 if (savedText != null)
-                                  _offerPill(
-                                    scheme,
-                                    '已省 $savedText',
+                                  StorefrontOfferPill(
+                                    text: '已省 $savedText',
                                     highlight: true,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 2.5,
+                                    ),
+                                    borderRadius: 6,
+                                    iconSize: 12.5,
+                                    iconSpacing: 3.5,
                                   ),
                                 if (offers != null)
-                                  _offerPill(
-                                    scheme,
-                                    offers.shippingLabel,
+                                  StorefrontOfferPill(
+                                    text: offers.shippingLabel,
                                     icon: Icons.local_shipping_outlined,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 2.5,
+                                    ),
+                                    borderRadius: 6,
+                                    iconSize: 12.5,
+                                    iconSpacing: 3.5,
                                   ),
                                 if (offers != null)
                                   for (final tier in offers.spendTiers.take(2))
-                                    _offerPill(
-                                      scheme,
-                                      '满¥${tier.threshold}减¥${tier.discount}',
+                                    StorefrontOfferPill(
+                                      text:
+                                          '满¥${tier.threshold}减¥${tier.discount}',
                                       highlight: true,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 7,
+                                        vertical: 2.5,
+                                      ),
+                                      borderRadius: 6,
+                                      iconSize: 12.5,
+                                      iconSpacing: 3.5,
                                     ),
                               ],
                             ),
@@ -976,48 +979,6 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
       ),
     );
   }
-
-  Widget _offerPill(
-    ColorScheme scheme,
-    String text, {
-    IconData? icon,
-    bool highlight = false,
-  }) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-    decoration: BoxDecoration(
-      color: highlight
-          ? scheme.primaryContainer.withValues(alpha: 0.72)
-          : scheme.surfaceContainerHigh,
-      borderRadius: BorderRadius.circular(6),
-    ),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (icon != null) ...[
-          Icon(
-            icon,
-            size: 12.5,
-            color: highlight
-                ? scheme.onPrimaryContainer
-                : scheme.onSurfaceVariant,
-          ),
-          const SizedBox(width: 3.5),
-        ],
-        Flexible(
-          child: Text(
-            text,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w600,
-              color: highlight
-                  ? scheme.onPrimaryContainer
-                  : scheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
 
   Widget _buildSkuCard(ThemeData theme, ColorScheme scheme, ProductSku? sku) {
     final stockText = _stockStatusText(sku);
