@@ -184,7 +184,15 @@ void main() {
       expect(find.text('1200 积分'), findsOneWidget);
       expect(repo.productQueries.first.merchantId, '7');
 
-      // Sort by price ascending then descending
+      // Sort by sales, rating, and price ascending/descending
+      await tester.tap(find.byKey(const ValueKey('shopfront-sort-sales')));
+      await tester.pumpAndSettle();
+      expect(repo.productQueries.last.sort, StorefrontSort.salesDesc);
+
+      await tester.tap(find.byKey(const ValueKey('shopfront-sort-rating')));
+      await tester.pumpAndSettle();
+      expect(repo.productQueries.last.sort, StorefrontSort.ratingDesc);
+
       await tester.tap(find.byKey(const ValueKey('shopfront-sort-price')));
       await tester.pumpAndSettle();
       expect(repo.productQueries.last.sort, StorefrontSort.priceAsc);

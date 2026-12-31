@@ -1,5 +1,7 @@
 enum StorefrontSort {
   latest('最新上架'),
+  salesDesc('销量优先'),
+  ratingDesc('好评优先'),
   priceAsc('价格从低到高'),
   priceDesc('价格从高到低');
 

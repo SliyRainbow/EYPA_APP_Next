@@ -732,6 +732,32 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
     ),
   );
 
+  Widget _sortButton(
+    ColorScheme scheme, {
+    required Key key,
+    required String label,
+    required bool selected,
+    required VoidCallback onPressed,
+  }) {
+    return TextButton(
+      key: key,
+      style: TextButton.styleFrom(
+        visualDensity: VisualDensity.compact,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        minimumSize: const Size(0, 32),
+        foregroundColor: selected ? scheme.primary : scheme.onSurfaceVariant,
+      ),
+      onPressed: onPressed,
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 12.5,
+          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+        ),
+      ),
+    );
+  }
+
   Widget _buildFilterToolbar(
     ThemeData theme,
     ColorScheme scheme,
@@ -782,71 +808,88 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
               ),
             ),
           ),
+        Text(
+          '全部商品',
+          style: theme.textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        const SizedBox(height: 2),
         Row(
           children: [
             Expanded(
-              child: Text(
-                '全部商品',
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ),
-            TextButton(
-              key: const ValueKey('shopfront-sort-latest'),
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                minimumSize: const Size(0, 32),
-                foregroundColor: model.sort == StorefrontSort.latest
-                    ? scheme.primary
-                    : scheme.onSurfaceVariant,
-              ),
-              onPressed: () => model.selectSort(StorefrontSort.latest),
-              child: Text(
-                '最新',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: model.sort == StorefrontSort.latest
-                      ? FontWeight.w700
-                      : FontWeight.w500,
-                ),
-              ),
-            ),
-            TextButton(
-              key: const ValueKey('shopfront-sort-price'),
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                minimumSize: const Size(0, 32),
-                foregroundColor: priceSorted
-                    ? scheme.primary
-                    : scheme.onSurfaceVariant,
-              ),
-              onPressed: model.togglePriceSort,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    '价格',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: priceSorted
-                          ? FontWeight.w700
-                          : FontWeight.w500,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    _sortButton(
+                      scheme,
+                      key: const ValueKey('shopfront-sort-latest'),
+                      label: '最新',
+                      selected: model.sort == StorefrontSort.latest,
+                      onPressed: () => model.selectSort(StorefrontSort.latest),
                     ),
-                  ),
-                  Icon(
-                    model.sort == StorefrontSort.priceAsc
-                        ? Icons.arrow_upward_rounded
-                        : model.sort == StorefrontSort.priceDesc
-                        ? Icons.arrow_downward_rounded
-                        : Icons.unfold_more_rounded,
-                    size: 14,
-                  ),
-                ],
+                    _sortButton(
+                      scheme,
+                      key: const ValueKey('shopfront-sort-sales'),
+                      label: '销量',
+                      selected: model.sort == StorefrontSort.salesDesc,
+                      onPressed: () =>
+                          model.selectSort(StorefrontSort.salesDesc),
+                    ),
+                    _sortButton(
+                      scheme,
+                      key: const ValueKey('shopfront-sort-rating'),
+                      label: '好评',
+                      selected: model.sort == StorefrontSort.ratingDesc,
+                      onPressed: () =>
+                          model.selectSort(StorefrontSort.ratingDesc),
+                    ),
+                    TextButton(
+                      key: const ValueKey('shopfront-sort-price'),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: const Size(0, 32),
+                        foregroundColor: priceSorted
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                      ),
+                      onPressed: model.togglePriceSort,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '价格',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: priceSorted
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                            ),
+                          ),
+                          Icon(
+                            model.sort == StorefrontSort.priceAsc
+                                ? Icons.arrow_upward_rounded
+                                : model.sort == StorefrontSort.priceDesc
+                                ? Icons.arrow_downward_rounded
+                                : Icons.unfold_more_rounded,
+                            size: 14,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
+            const SizedBox(width: 4),
+            Container(
+              height: 18,
+              width: 1,
+              color: scheme.outlineVariant.withValues(alpha: 0.45),
+            ),
+            const SizedBox(width: 4),
             StorefrontFilterButton(
               key: const ValueKey('shopfront-filter-button'),
               filter: model.filter,

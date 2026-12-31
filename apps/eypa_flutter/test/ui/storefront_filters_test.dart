@@ -1,4 +1,5 @@
 import 'package:eypa/data/demo/demo_repositories.dart';
+import 'package:eypa/data/next/next_commerce_repository.dart';
 import 'package:eypa/design_system/app_theme.dart';
 import 'package:eypa/domain/models/commerce.dart';
 import 'package:eypa/domain/models/page_slice.dart';
@@ -7,6 +8,7 @@ import 'package:eypa/features/mall/shopfront_screen.dart';
 import 'package:eypa/features/mall/storefront_filter_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import '../support/next_fixture.dart';
 import '../support/ui_dependencies.dart';
 
 typedef _RecordedProductQuery = ({
@@ -375,6 +377,160 @@ void main() {
       expect(resetQuery.minPrice, isNull);
       expect(resetQuery.maxPrice, isNull);
       expect(resetQuery.inStockOnly, isFalse);
+    },
+  );
+
+  testWidgets(
+    'MallScreen sends sales_desc and rating_desc sort query parameters via NextCommerceRepository',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final deps = testDependencies();
+      addTearDown(deps.dispose);
+
+      final recordedQueries = <Map<String, String>>[];
+      final fixture = NextFixture((request) {
+        if (request.url.path == '/api/v1/commerce/storefront/products') {
+          recordedQueries.add(
+            Map<String, String>.from(request.url.queryParameters),
+          );
+          return numbered([
+            {
+              'id': '101',
+              'title': '小马谷金属徽章',
+              'merchantId': 7,
+              'merchantName': '夜流的小铺',
+              'minPriceAmount': '28.00',
+            },
+          ]);
+        }
+        if (request.url.path == '/api/v1/commerce/storefront/categories') {
+          return const [
+            {'id': 1, 'slug': 'figures', 'displayName': '手办'},
+            {'id': 2, 'slug': 'badges', 'displayName': '徽章'},
+          ];
+        }
+        if (request.url.path == '/api/v1/commerce/storefront/discovery') {
+          return const {'promotions': [], 'arrivals': []};
+        }
+        throw StateError('Unexpected ${request.method} ${request.url.path}');
+      });
+      addTearDown(fixture.dispose);
+
+      final repo = NextCommerceRepository(fixture.client);
+      final model = MallViewModel(repo, session: deps.session);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: MallScreen(
+            model: model,
+            images: deps.images,
+            onOpenProduct: (_) {},
+            onOpenCart: () {},
+            onOpenOrders: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(recordedQueries.last['sort'], 'latest');
+      expect(find.text('销量'), findsOneWidget);
+      expect(find.text('好评'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('mall-sort-sales')));
+      await tester.pumpAndSettle();
+      expect(recordedQueries.last['sort'], 'sales_desc');
+      expect(recordedQueries.last['page'], '1');
+
+      await tester.tap(find.byKey(const ValueKey('mall-sort-rating')));
+      await tester.pumpAndSettle();
+      expect(recordedQueries.last['sort'], 'rating_desc');
+      expect(recordedQueries.last['page'], '1');
+
+      await tester.tap(find.byKey(const ValueKey('mall-sort-latest')));
+      await tester.pumpAndSettle();
+      expect(recordedQueries.last['sort'], 'latest');
+    },
+  );
+
+  testWidgets(
+    'ShopfrontScreen sends sales_desc and rating_desc sort query parameters via NextCommerceRepository',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final deps = testDependencies();
+      addTearDown(deps.dispose);
+
+      final recordedQueries = <Map<String, String>>[];
+      final fixture = NextFixture((request) {
+        if (request.url.path == '/api/v1/commerce/storefront/shops/7') {
+          return const {
+            'id': '7',
+            'displayName': '夜流的小铺',
+            'summary': '专注小马同人周边制作',
+          };
+        }
+        if (request.url.path == '/api/v1/commerce/storefront/shops/7/offers') {
+          return const {'feeAmount': '0.00', 'spendTiers': []};
+        }
+        if (request.url.path == '/api/v1/commerce/storefront/products') {
+          recordedQueries.add(
+            Map<String, String>.from(request.url.queryParameters),
+          );
+          return numbered([
+            {
+              'id': '201',
+              'title': '云宝金属徽章',
+              'merchantId': 7,
+              'merchantName': '夜流的小铺',
+              'minPriceAmount': '35.00',
+            },
+          ]);
+        }
+        throw StateError('Unexpected ${request.method} ${request.url.path}');
+      });
+      addTearDown(fixture.dispose);
+
+      final repo = NextCommerceRepository(fixture.client);
+      final model = ShopfrontViewModel(
+        repo,
+        merchantId: 7,
+        session: deps.session,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: ShopfrontScreen(
+            model: model,
+            images: deps.images,
+            onOpenProduct: (_) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(recordedQueries.last['sort'], 'latest');
+      expect(recordedQueries.last['merchantId'], '7');
+      expect(find.text('销量'), findsOneWidget);
+      expect(find.text('好评'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('shopfront-sort-sales')));
+      await tester.pumpAndSettle();
+      expect(recordedQueries.last['sort'], 'sales_desc');
+      expect(recordedQueries.last['merchantId'], '7');
+
+      await tester.tap(find.byKey(const ValueKey('shopfront-sort-rating')));
+      await tester.pumpAndSettle();
+      expect(recordedQueries.last['sort'], 'rating_desc');
+      expect(recordedQueries.last['merchantId'], '7');
     },
   );
 }

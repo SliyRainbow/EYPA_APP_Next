@@ -9,6 +9,8 @@ import '../../domain/models/user_profile.dart';
 extension NextStorefrontSort on StorefrontSort {
   String get wireValue => switch (this) {
     StorefrontSort.latest => 'latest',
+    StorefrontSort.salesDesc => 'sales_desc',
+    StorefrontSort.ratingDesc => 'rating_desc',
     StorefrontSort.priceAsc => 'price_asc',
     StorefrontSort.priceDesc => 'price_desc',
   };

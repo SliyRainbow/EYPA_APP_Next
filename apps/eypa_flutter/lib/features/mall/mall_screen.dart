@@ -426,7 +426,36 @@ class _MallScreenState extends State<MallScreen> {
       mainAxisSize: MainAxisSize.min,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(10, 2, 8, 4),
+          padding: const EdgeInsets.fromLTRB(10, 2, 10, 2),
+          child: SizedBox(
+            width: double.infinity,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _categoryTabPill(
+                    scheme,
+                    label: '全部',
+                    selected: model.selectedRootCategoryId == null,
+                    onTap: () => model.selectRootCategory(null),
+                  ),
+                  for (final cat in roots)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 6),
+                      child: _categoryTabPill(
+                        scheme,
+                        label: cat.displayName,
+                        selected: model.selectedRootCategoryId == cat.id,
+                        onTap: () => model.selectRootCategory(cat.id),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(6, 0, 8, 4),
           child: Row(
             children: [
               Expanded(
@@ -434,86 +463,75 @@ class _MallScreenState extends State<MallScreen> {
                   scrollDirection: Axis.horizontal,
                   child: Row(
                     children: [
-                      _categoryTabPill(
+                      _sortButton(
                         scheme,
-                        label: '全部',
-                        selected: model.selectedRootCategoryId == null,
-                        onTap: () => model.selectRootCategory(null),
+                        key: const ValueKey('mall-sort-latest'),
+                        label: '最新',
+                        selected: model.sort == StorefrontSort.latest,
+                        onPressed: () =>
+                            model.selectSort(StorefrontSort.latest),
                       ),
-                      for (final cat in roots)
-                        Padding(
-                          padding: const EdgeInsets.only(left: 6),
-                          child: _categoryTabPill(
-                            scheme,
-                            label: cat.displayName,
-                            selected: model.selectedRootCategoryId == cat.id,
-                            onTap: () => model.selectRootCategory(cat.id),
-                          ),
+                      _sortButton(
+                        scheme,
+                        key: const ValueKey('mall-sort-sales'),
+                        label: '销量',
+                        selected: model.sort == StorefrontSort.salesDesc,
+                        onPressed: () =>
+                            model.selectSort(StorefrontSort.salesDesc),
+                      ),
+                      _sortButton(
+                        scheme,
+                        key: const ValueKey('mall-sort-rating'),
+                        label: '好评',
+                        selected: model.sort == StorefrontSort.ratingDesc,
+                        onPressed: () =>
+                            model.selectSort(StorefrontSort.ratingDesc),
+                      ),
+                      TextButton(
+                        key: const ValueKey('mall-sort-price'),
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          minimumSize: const Size(0, 32),
+                          foregroundColor: priceSorted
+                              ? scheme.primary
+                              : scheme.onSurfaceVariant,
                         ),
+                        onPressed: model.togglePriceSort,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '价格',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: priceSorted
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                              ),
+                            ),
+                            Icon(
+                              model.sort == StorefrontSort.priceAsc
+                                  ? Icons.arrow_upward_rounded
+                                  : model.sort == StorefrontSort.priceDesc
+                                  ? Icons.arrow_downward_rounded
+                                  : Icons.unfold_more_rounded,
+                              size: 14,
+                            ),
+                          ],
+                        ),
+                      ),
                     ],
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 4),
               Container(
                 height: 18,
                 width: 1,
                 color: scheme.outlineVariant.withValues(alpha: 0.45),
               ),
               const SizedBox(width: 4),
-              TextButton(
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  minimumSize: const Size(0, 32),
-                  foregroundColor: model.sort == StorefrontSort.latest
-                      ? scheme.primary
-                      : scheme.onSurfaceVariant,
-                ),
-                onPressed: () => model.selectSort(StorefrontSort.latest),
-                child: Text(
-                  '最新',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: model.sort == StorefrontSort.latest
-                        ? FontWeight.w700
-                        : FontWeight.w500,
-                  ),
-                ),
-              ),
-              TextButton(
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  minimumSize: const Size(0, 32),
-                  foregroundColor: priceSorted
-                      ? scheme.primary
-                      : scheme.onSurfaceVariant,
-                ),
-                onPressed: model.togglePriceSort,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      '价格',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: priceSorted
-                            ? FontWeight.w700
-                            : FontWeight.w500,
-                      ),
-                    ),
-                    Icon(
-                      model.sort == StorefrontSort.priceAsc
-                          ? Icons.arrow_upward_rounded
-                          : model.sort == StorefrontSort.priceDesc
-                          ? Icons.arrow_downward_rounded
-                          : Icons.unfold_more_rounded,
-                      size: 14,
-                    ),
-                  ],
-                ),
-              ),
               StorefrontFilterButton(
                 key: const ValueKey('mall-filter-button'),
                 filter: model.filter,
@@ -562,6 +580,32 @@ class _MallScreenState extends State<MallScreen> {
             ),
           ),
       ],
+    );
+  }
+
+  Widget _sortButton(
+    ColorScheme scheme, {
+    required Key key,
+    required String label,
+    required bool selected,
+    required VoidCallback onPressed,
+  }) {
+    return TextButton(
+      key: key,
+      style: TextButton.styleFrom(
+        visualDensity: VisualDensity.compact,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        minimumSize: const Size(0, 32),
+        foregroundColor: selected ? scheme.primary : scheme.onSurfaceVariant,
+      ),
+      onPressed: onPressed,
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 12.5,
+          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+        ),
+      ),
     );
   }
 
