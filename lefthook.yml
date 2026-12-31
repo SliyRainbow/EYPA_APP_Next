@@ -12,5 +12,5 @@ pre-commit:
       glob: "{tools/**,.github/rulesets/**}"
       run: node --test tools/harmony_signing.test.cjs tools/harmony_plugins.test.cjs tools/audit_dependencies.test.cjs tools/version_parity.test.cjs tools/branch_protection.test.cjs
     version-parity:
-      glob: "{tools/version.json,apps/eypa_flutter/pubspec.yaml}"
+      glob: "{tools/version.json,tools/toolchains.json,apps/eypa_flutter/pubspec.yaml,apps/eypa_flutter/android/settings.gradle.kts,apps/eypa_flutter/android/gradle/wrapper/gradle-wrapper.properties}"
       run: node tools/check_version_parity.cjs
