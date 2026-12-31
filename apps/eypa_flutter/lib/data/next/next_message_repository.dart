@@ -133,7 +133,7 @@ class NextMessageRepository
     final title = subjectTitle.isNotEmpty
         ? (actorName.isNotEmpty ? '$actorName · $subjectTitle' : subjectTitle)
         : (actorName.isNotEmpty ? actorName : fallbackTitle);
-    final body = nextMessagePreview(
+    final rawBody = nextMessagePreview(
       plainText(
         payload['summary'] ??
             payload['content'] ??
@@ -143,6 +143,16 @@ class NextMessageRepository
             '',
       ),
     );
+    final trimmedBody = rawBody.trim();
+    final body = switch (rawType) {
+      'ARTICLE_LIKE' =>
+        trimmedBody.isNotEmpty
+            ? '赞了你的作品：$trimmedBody'
+            : (subjectTitle.isNotEmpty ? '赞了你的作品《$subjectTitle》' : '赞了你的作品'),
+      'ARTICLE_COMMENT_LIKE' =>
+        trimmedBody.isNotEmpty ? '赞了你的评论：$trimmedBody' : '赞了你的评论',
+      _ => rawBody,
+    };
     return MessageSummary(
       '${identifier(value['id'])}',
       title,
