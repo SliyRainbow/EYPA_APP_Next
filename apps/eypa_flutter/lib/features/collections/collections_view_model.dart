@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import '../../core/auth/session_view_model.dart';
 import '../../core/paging/paged_list_view_model.dart';
 import '../../core/utils/error_formatter.dart';
@@ -65,6 +66,8 @@ class CollectionsViewModel extends SessionViewModel {
   bool get canViewCollections => isPublicProfileView || isLoggedIn || demo;
   bool get canManageFolders => isOwner;
   bool get hasActiveFilter => selectedType != null || keyword != null;
+
+  static const int _maxConcurrentRemovals = 5;
 
   static String? _normalizeKeyword(String? raw) {
     final trimmed = raw?.trim() ?? '';
@@ -182,6 +185,29 @@ class CollectionsViewModel extends SessionViewModel {
     await resources.refresh(discard: true);
   }
 
+  Future<bool> _removeFromFoldersInParallel(
+    Iterable<int> folderIds,
+    int resourceId,
+    int request,
+  ) async {
+    final uniqueIds = folderIds.toSet().toList(growable: false);
+    if (uniqueIds.isEmpty) return !disposed && request == revision;
+    for (var i = 0; i < uniqueIds.length; i += _maxConcurrentRemovals) {
+      if (disposed || request != revision) return false;
+      final end = math.min(i + _maxConcurrentRemovals, uniqueIds.length);
+      final batch = uniqueIds.sublist(i, end);
+      await Future.wait(
+        batch.map(
+          (id) =>
+              resourceRepository.removeArticleFromCollection(id, resourceId),
+        ),
+        eagerError: false,
+      );
+      if (disposed || request != revision) return false;
+    }
+    return true;
+  }
+
   Future<bool> removeResourceFromFolder(Resource resource) async {
     if (disposed || mutatingItem || !canManageFolders) return false;
     final request = revision;
@@ -200,10 +226,12 @@ class CollectionsViewModel extends SessionViewModel {
           resource.id,
         );
         if (disposed || request != revision) return false;
-        for (final id in membership.collectionIds) {
-          await resourceRepository.removeArticleFromCollection(id, resource.id);
-          if (disposed || request != revision) return false;
-        }
+        final completed = await _removeFromFoldersInParallel(
+          membership.collectionIds,
+          resource.id,
+          request,
+        );
+        if (!completed) return false;
       }
       if (disposed || request != revision) return false;
       resources.remove(resource.id);
@@ -258,12 +286,17 @@ class CollectionsViewModel extends SessionViewModel {
           );
           if (disposed || request != revision) return false;
         }
-        for (final id in membership.collectionIds) {
-          if (id == targetFolder.id) continue;
-          await resourceRepository.removeArticleFromCollection(id, resource.id);
-          if (disposed || request != revision) return false;
-        }
+        final otherFolderIds = membership.collectionIds.where(
+          (id) => id != targetFolder.id,
+        );
+        final completed = await _removeFromFoldersInParallel(
+          otherFolderIds,
+          resource.id,
+          request,
+        );
+        if (!completed) return false;
       }
+      if (disposed || request != revision) return false;
       await loadFolders();
       return true;
     } catch (exception) {
