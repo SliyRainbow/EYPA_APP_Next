@@ -763,6 +763,11 @@ class _ReaderTypographyPanel extends StatelessWidget {
       const Color(0xFF1C2C21),
       const Color(0xFFBDD4C3),
     ),
+    ReaderPaperPreset.nightDark => (
+      const Color(0xFF181A1F),
+      const Color(0xFFE4E6EB),
+      const Color(0xFF343944),
+    ),
   };
 
   @override
