@@ -25,6 +25,128 @@ class SubtitleCue {
   String toString() => 'SubtitleCue($start -> $end, "$text")';
 }
 
+/// Result of querying a [SubtitleCueIndex] at a playback timestamp.
+///
+/// [cues] remains unchanged for every effective timestamp (`position + offset`)
+/// in `[effective, validUntil)`, or `[effective, +∞)` when [validUntil] is
+/// `null`.
+class SubtitleCueLookup {
+  const SubtitleCueLookup({required this.cues, required this.validUntil});
+
+  /// Empty lookup result with no active cues and an unbounded validity window.
+  static const empty = SubtitleCueLookup(cues: [], validUntil: null);
+
+  final List<SubtitleCue> cues;
+
+  /// Exclusive upper bound of effective playback time during which [cues]
+  /// stays constant, or `null` when no later cue start or active cue end
+  /// exists.
+  final Duration? validUntil;
+}
+
+/// Immutable prefix-max index over a chronologically sorted list of
+/// [SubtitleCue]s, supporting `O(log N + K)` active-cue lookups and
+/// validity-window computation.
+class SubtitleCueIndex {
+  /// Builds an index in `O(N)` time from chronologically sorted [cues].
+  factory SubtitleCueIndex(List<SubtitleCue> cues) {
+    if (cues.isEmpty) return const SubtitleCueIndex._empty();
+    final prefixMaxEnd = List<Duration>.filled(cues.length, Duration.zero);
+    var runningMax = cues[0].end;
+    prefixMaxEnd[0] = runningMax;
+    for (var i = 1; i < cues.length; i++) {
+      final end = cues[i].end;
+      if (end > runningMax) {
+        runningMax = end;
+      }
+      prefixMaxEnd[i] = runningMax;
+    }
+    return SubtitleCueIndex._(cues, prefixMaxEnd);
+  }
+
+  const SubtitleCueIndex._empty() : cues = const [], _prefixMaxEnd = const [];
+
+  const SubtitleCueIndex._(this.cues, this._prefixMaxEnd);
+
+  final List<SubtitleCue> cues;
+  final List<Duration> _prefixMaxEnd;
+
+  bool get isEmpty => cues.isEmpty;
+  int get length => cues.length;
+
+  /// Returns all cues active at [position] + [offset] together with the
+  /// exclusive timestamp [SubtitleCueLookup.validUntil] at which the active
+  /// set can next change.
+  SubtitleCueLookup lookup(
+    Duration position, {
+    Duration offset = Duration.zero,
+  }) {
+    if (cues.isEmpty) return SubtitleCueLookup.empty;
+    final effective = position + offset;
+    if (effective < Duration.zero) {
+      final firstStart = cues[0].start;
+      return SubtitleCueLookup(
+        cues: const [],
+        validUntil: firstStart > Duration.zero ? firstStart : Duration.zero,
+      );
+    }
+
+    // Upper-bound binary search: first index with cue.start > effective.
+    var lo = 0;
+    var hi = cues.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >>> 1;
+      if (cues[mid].start <= effective) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    if (lo == 0) {
+      return SubtitleCueLookup(cues: const [], validUntil: cues[0].start);
+    }
+
+    // Lower-bound binary search on monotonic prefixMaxEnd: first index in
+    // [0, lo) whose prefix contains a cue ending after effective.
+    var firstCandidate = 0;
+    var candidateHi = lo;
+    while (firstCandidate < candidateHi) {
+      final mid = (firstCandidate + candidateHi) >>> 1;
+      if (_prefixMaxEnd[mid] <= effective) {
+        firstCandidate = mid + 1;
+      } else {
+        candidateHi = mid;
+      }
+    }
+
+    Duration? validUntil = lo < cues.length ? cues[lo].start : null;
+    if (firstCandidate >= lo) {
+      return SubtitleCueLookup(cues: const [], validUntil: validUntil);
+    }
+
+    final active = <SubtitleCue>[];
+    for (var i = firstCandidate; i < lo; i++) {
+      final cue = cues[i];
+      if (cue.end > effective) {
+        active.add(cue);
+        if (validUntil == null || cue.end < validUntil) {
+          validUntil = cue.end;
+        }
+      }
+    }
+    if (active.isEmpty) {
+      return SubtitleCueLookup(cues: const [], validUntil: validUntil);
+    }
+    return SubtitleCueLookup(cues: active, validUntil: validUntil);
+  }
+
+  /// Convenience wrapper returning only the active cues at [position] + [offset].
+  List<SubtitleCue> activeCuesAt(
+    Duration position, {
+    Duration offset = Duration.zero,
+  }) => lookup(position, offset: offset).cues;
+}
+
 abstract final class SubtitleParser {
   static final RegExp _bomPattern = RegExp(r'^\uFEFF');
   static final RegExp _blankLineSplit = RegExp(r'\n[ \t]*\n+');
