@@ -29,9 +29,19 @@ class MessagesViewModel extends SessionViewModel {
   Timer? _refreshTimer;
   bool _refreshing = false, _needsRefresh = false;
 
-  int unreadPrivateCount = 0;
-  int unreadNoticeCount = 0;
-  int get totalUnread => unreadPrivateCount + unreadNoticeCount;
+  MessageUnreadCounts unreadCounts = const MessageUnreadCounts();
+  int get unreadPrivateCount => unreadCounts.privateMessages;
+  int get unreadNoticeCount => unreadCounts.notifications;
+  int get totalUnread => unreadCounts.total;
+  int unreadCountForFolder(MessageFolder value) =>
+      unreadCounts.countForFolder(value);
+
+  NotificationPreferences notificationPreferences =
+      const NotificationPreferences();
+  bool preferencesLoaded = false;
+  bool loadingPreferences = false;
+  bool savingPreferences = false;
+  String? preferencesError;
 
   Future<void>? _badgeRefresh;
   bool _badgeDirty = false;
@@ -60,10 +70,8 @@ class MessagesViewModel extends SessionViewModel {
           final counts = await counter.fetchUnreadCounts();
           if (disposed || token != revision) return;
           if (_badgeDirty) continue;
-          if (unreadPrivateCount != counts.privateMessages ||
-              unreadNoticeCount != counts.notifications) {
-            unreadPrivateCount = counts.privateMessages;
-            unreadNoticeCount = counts.notifications;
+          if (unreadCounts != counts) {
+            unreadCounts = counts;
             notifyListeners();
           }
         } catch (_) {
@@ -90,7 +98,9 @@ class MessagesViewModel extends SessionViewModel {
             .where((item) => item.targetId == userId)
             .firstOrNull;
         if (!message.isMe) {
-          unreadPrivateCount++;
+          unreadCounts = unreadCounts.copyWith(
+            privateMessages: unreadCounts.privateMessages + 1,
+          );
           notifyListeners();
         }
         if (conversations.started) {
@@ -132,10 +142,12 @@ class MessagesViewModel extends SessionViewModel {
         unawaited(refreshUnreadCounts());
       case NotificationArrived(:final notification):
         if (notification.unread) {
-          unreadNoticeCount++;
+          unreadCounts = unreadCounts.copyWith(
+            notifications: unreadCounts.notifications + 1,
+          );
           notifyListeners();
         }
-        if (notices.started) {
+        if (notices.started && folder == MessageFolder.all) {
           notices.prepend(notification);
         }
         unawaited(refreshUnreadCounts());
@@ -194,7 +206,7 @@ class MessagesViewModel extends SessionViewModel {
       (repository as MessageCapabilities).canFilterNotifications;
   bool get canHideConversation => repository is ConversationHideRepository;
   late final PagedListViewModel<MessageSummary> conversations, notices;
-  MessageFolder folder = MessageFolder.unread;
+  MessageFolder folder = MessageFolder.all;
   bool privateSelected = true, marking = false;
   String? error;
   PagedListViewModel<MessageSummary> get selected =>
@@ -250,19 +262,142 @@ class MessagesViewModel extends SessionViewModel {
     }
   }
 
+  Future<void> loadNotificationPreferences({bool force = false}) async {
+    if (disposed || !isLoggedIn || loadingPreferences) return;
+    if (preferencesLoaded && !force) return;
+    final request = revision;
+    loadingPreferences = true;
+    preferencesError = null;
+    notifyListeners();
+    try {
+      final loaded = await repository.fetchNotificationPreferences();
+      if (disposed || request != revision) return;
+      notificationPreferences = loaded;
+      preferencesLoaded = true;
+    } catch (exception) {
+      if (!disposed && request == revision) {
+        preferencesError = formatUserError(
+          exception,
+          fallback: '加载通知偏好失败，请稍后重试',
+        );
+      }
+    } finally {
+      if (!disposed && request == revision) {
+        loadingPreferences = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<bool> updateNotificationPreferences(
+    NotificationPreferences next,
+  ) async {
+    if (disposed || !isLoggedIn || savingPreferences) return false;
+    final request = revision;
+    final previous = notificationPreferences;
+    savingPreferences = true;
+    preferencesError = null;
+    notificationPreferences = next;
+    notifyListeners();
+    try {
+      final updated = await repository.updateNotificationPreferences(next);
+      if (disposed || request != revision) return false;
+      notificationPreferences = updated;
+      preferencesLoaded = true;
+      return true;
+    } catch (exception) {
+      if (!disposed && request == revision) {
+        notificationPreferences = previous;
+        preferencesError = formatUserError(
+          exception,
+          fallback: '保存通知偏好失败，请稍后重试',
+        );
+      }
+      return false;
+    } finally {
+      if (!disposed && request == revision) {
+        savingPreferences = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  MessageUnreadCounts _optimisticMarkReadCounts(MessageFolder target) {
+    int clampSub(int current, int delta) =>
+        current > delta ? current - delta : 0;
+    return switch (target) {
+      MessageFolder.all => MessageUnreadCounts(
+        privateMessages: unreadCounts.privateMessages,
+      ),
+      MessageFolder.system => unreadCounts.copyWith(
+        notifications: clampSub(
+          unreadCounts.notifications,
+          unreadCounts.systemUnreadCount,
+        ),
+        systemUnreadCount: 0,
+      ),
+      MessageFolder.interactions => unreadCounts.copyWith(
+        notifications: clampSub(
+          unreadCounts.notifications,
+          unreadCounts.interactionsUnreadCount,
+        ),
+        interactionsUnreadCount: 0,
+        repliesUnreadCount: 0,
+        mentionsUnreadCount: 0,
+        likesUnreadCount: 0,
+      ),
+      MessageFolder.replies => unreadCounts.copyWith(
+        notifications: clampSub(
+          unreadCounts.notifications,
+          unreadCounts.repliesUnreadCount,
+        ),
+        interactionsUnreadCount: clampSub(
+          unreadCounts.interactionsUnreadCount,
+          unreadCounts.repliesUnreadCount,
+        ),
+        repliesUnreadCount: 0,
+      ),
+      MessageFolder.mentions => unreadCounts.copyWith(
+        notifications: clampSub(
+          unreadCounts.notifications,
+          unreadCounts.mentionsUnreadCount,
+        ),
+        interactionsUnreadCount: clampSub(
+          unreadCounts.interactionsUnreadCount,
+          unreadCounts.mentionsUnreadCount,
+        ),
+        mentionsUnreadCount: 0,
+      ),
+      MessageFolder.likes => unreadCounts.copyWith(
+        notifications: clampSub(
+          unreadCounts.notifications,
+          unreadCounts.likesUnreadCount,
+        ),
+        interactionsUnreadCount: clampSub(
+          unreadCounts.interactionsUnreadCount,
+          unreadCounts.likesUnreadCount,
+        ),
+        likesUnreadCount: 0,
+      ),
+    };
+  }
+
   Future<void> markRead({String? id}) async {
     if (marking || disposed) return;
     final request = revision;
+    final targetFolder = folder;
     marking = true;
     error = null;
     notifyListeners();
     try {
-      await repository.markRead(id: id, folder: folder);
+      await repository.markRead(id: id, folder: targetFolder);
       if (disposed || request != revision) return;
       if (id == null) {
-        unreadNoticeCount = 0;
-      } else if (unreadNoticeCount > 0) {
-        unreadNoticeCount--;
+        unreadCounts = _optimisticMarkReadCounts(targetFolder);
+      } else if (unreadCounts.notifications > 0) {
+        unreadCounts = unreadCounts.copyWith(
+          notifications: unreadCounts.notifications - 1,
+        );
       }
       await notices.refresh();
       unawaited(refreshUnreadCounts());
@@ -285,8 +420,12 @@ class MessagesViewModel extends SessionViewModel {
     _needsRefresh = false;
     _badgeRefresh = null;
     _badgeDirty = false;
-    unreadPrivateCount = 0;
-    unreadNoticeCount = 0;
+    unreadCounts = const MessageUnreadCounts();
+    notificationPreferences = const NotificationPreferences();
+    preferencesLoaded = false;
+    loadingPreferences = false;
+    savingPreferences = false;
+    preferencesError = null;
     final wasStarted = conversations.started || notices.started;
     conversations.reset();
     notices.reset();

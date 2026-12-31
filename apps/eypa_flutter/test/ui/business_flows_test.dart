@@ -133,7 +133,7 @@ class CountingMessageLists extends PreviewMessages {
   Future<PageSlice<MessageSummary>> page(
     int page, {
     required bool private,
-    MessageFolder folder = MessageFolder.unread,
+    MessageFolder folder = MessageFolder.all,
   }) async {
     if (private) {
       privateReads++;

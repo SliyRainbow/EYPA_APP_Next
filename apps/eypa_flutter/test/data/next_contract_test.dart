@@ -689,7 +689,7 @@ void main() {
         fixture.requests.last.url.queryParameters['cursor'],
         'notice-next',
       );
-      expect(messages.canFilterNotifications, isFalse);
+      expect(messages.canFilterNotifications, isTrue);
 
       await messages.markConversationRead(999);
       expect(

@@ -1038,11 +1038,13 @@ class DemoCommunityRepository implements CommunityRepository {
 }
 
 class DemoMessageRepository implements MessageRepository {
+  NotificationPreferences _preferences = const NotificationPreferences();
+
   @override
   Future<PageSlice<MessageSummary>> page(
     int page, {
     required bool private,
-    MessageFolder folder = MessageFolder.unread,
+    MessageFolder folder = MessageFolder.all,
   }) async => PageSlice([], false);
   @override
   Future<PageSlice<ChatMessage>> conversation(int userId, int page) async =>
@@ -1052,8 +1054,18 @@ class DemoMessageRepository implements MessageRepository {
   @override
   Future<void> markRead({
     String? id,
-    MessageFolder folder = MessageFolder.unread,
+    MessageFolder folder = MessageFolder.all,
   }) async => _offline();
+  @override
+  Future<NotificationPreferences> fetchNotificationPreferences() async =>
+      _preferences;
+  @override
+  Future<NotificationPreferences> updateNotificationPreferences(
+    NotificationPreferences preferences,
+  ) async {
+    _preferences = preferences;
+    return _preferences;
+  }
 }
 
 class DemoCommentRepository implements CommentRepository, CommentCapabilities {
