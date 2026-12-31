@@ -1,5 +1,7 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
+
 import '../../core/auth/session.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../core/utils/formatters.dart';
@@ -548,168 +550,172 @@ class _PassPurchaseSheetState extends State<_PassPurchaseSheet> {
     final scheme = theme.colorScheme;
     final availablePoints = _currentPoints;
     final shortfall = _pointsShortfall;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        4,
-        20,
-        MediaQuery.viewInsetsOf(context).bottom + 24,
-      ),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              '确认${plan.change?.label ?? '兑换'} · ${plan.name}',
-              style: theme.textTheme.titleLarge,
-            ),
-            const SizedBox(height: 14),
-            Text(
-              '应付：${plan.pricePoints != null ? '${plan.pricePoints} 积分' : '暂未定价'}',
-              style: theme.textTheme.titleMedium?.copyWith(
-                color: scheme.primary,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            if (availablePoints != null) ...[
-              const SizedBox(height: 4),
+    return PopScope(
+      canPop: !_submitting,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          4,
+          20,
+          MediaQuery.viewInsetsOf(context).bottom + 24,
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
               Text(
-                '当前可用积分：$availablePoints 积分',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
+                '确认${plan.change?.label ?? '兑换'} · ${plan.name}',
+                style: theme.textTheme.titleLarge,
+              ),
+              const SizedBox(height: 14),
+              Text(
+                '应付：${plan.pricePoints != null ? '${plan.pricePoints} 积分' : '暂未定价'}',
+                style: theme.textTheme.titleMedium?.copyWith(
+                  color: scheme.primary,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
-            ],
-            if (shortfall > 0) ...[
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: scheme.errorContainer.withValues(alpha: 0.55),
-                  borderRadius: BorderRadius.circular(12),
+              if (availablePoints != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  '当前可用积分：$availablePoints 积分',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '积分不足，还差 $shortfall 积分',
-                      key: const ValueKey('pass-points-shortfall'),
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        color: scheme.onErrorContainer,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '通行证仅支持积分兑换，可通过每日签到与任务赚取积分。',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: scheme.onErrorContainer,
-                      ),
-                    ),
-                    if (widget.onOpenGrowth != null) ...[
-                      const SizedBox(height: 10),
-                      FilledButton.tonalIcon(
-                        key: const ValueKey('pass-sheet-earn-points-cta'),
-                        onPressed: () {
-                          Navigator.pop(context, false);
-                          widget.onOpenGrowth!();
-                        },
-                        icon: const Icon(
-                          Icons.event_available_outlined,
-                          size: 18,
+              ],
+              if (shortfall > 0) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: scheme.errorContainer.withValues(alpha: 0.55),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '积分不足，还差 $shortfall 积分',
+                        key: const ValueKey('pass-points-shortfall'),
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          color: scheme.onErrorContainer,
+                          fontWeight: FontWeight.w600,
                         ),
-                        label: const Text('去签到赚积分'),
                       ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '通行证仅支持积分兑换，可通过每日签到与任务赚取积分。',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onErrorContainer,
+                        ),
+                      ),
+                      if (widget.onOpenGrowth != null) ...[
+                        const SizedBox(height: 10),
+                        FilledButton.tonalIcon(
+                          key: const ValueKey('pass-sheet-earn-points-cta'),
+                          onPressed: () {
+                            Navigator.pop(context, false);
+                            widget.onOpenGrowth!();
+                          },
+                          icon: const Icon(
+                            Icons.event_available_outlined,
+                            size: 18,
+                          ),
+                          label: const Text('去签到赚积分'),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
-            ],
-            if (plan.resultingExpiresAt != null) ...[
-              const SizedBox(height: 12),
-              Text(
-                '生效后到期时间：${plan.resultingExpiresAt}',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
+              ],
+              if (plan.resultingExpiresAt != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  '生效后到期时间：${plan.resultingExpiresAt}',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
                 ),
-              ),
-            ],
-            if (plan.shortensCurrent) ...[
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: scheme.errorContainer.withValues(alpha: 0.55),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '升级期限变更提醒',
-                      style: theme.textTheme.labelLarge?.copyWith(
-                        color: scheme.onErrorContainer,
+              ],
+              if (plan.shortensCurrent) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: scheme.errorContainer.withValues(alpha: 0.55),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '升级期限变更提醒',
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          color: scheme.onErrorContainer,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '当前通行证到期日：${plan.currentExpiresAt ?? '长期'}\n'
-                      '升级后新到期日：${plan.resultingExpiresAt ?? '长期'}\n'
-                      '升级至更高分级后总剩余天数将缩短。',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: scheme.onErrorContainer,
+                      const SizedBox(height: 4),
+                      Text(
+                        '当前通行证到期日：${plan.currentExpiresAt ?? '长期'}\n'
+                        '升级后新到期日：${plan.resultingExpiresAt ?? '长期'}\n'
+                        '升级至更高分级后总剩余天数将缩短。',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onErrorContainer,
+                        ),
                       ),
-                    ),
-                    Material(
-                      color: Colors.transparent,
-                      child: CheckboxListTile(
-                        contentPadding: EdgeInsets.zero,
-                        dense: true,
-                        value: _acceptShorter,
-                        onChanged: _submitting || _uncertain
-                            ? null
-                            : (v) => setState(() => _acceptShorter = v == true),
-                        title: Text(
-                          '我已知晓升级后有效期缩短并确认继续',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: scheme.onErrorContainer,
-                            fontWeight: FontWeight.w600,
+                      Material(
+                        color: Colors.transparent,
+                        child: CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          value: _acceptShorter,
+                          onChanged: _submitting || _uncertain
+                              ? null
+                              : (v) =>
+                                    setState(() => _acceptShorter = v == true),
+                          title: Text(
+                            '我已知晓升级后有效期缩短并确认继续',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: scheme.onErrorContainer,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
+              ],
+              if (plan.ageAttestationRequired) ...[
+                const SizedBox(height: 8),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: _ageAttested,
+                  onChanged: _submitting || _uncertain
+                      ? null
+                      : (v) => setState(() => _ageAttested = v == true),
+                  title: const Text('我确认本人已年满 18 周岁，自愿查阅分级内容'),
+                ),
+              ],
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(_error!, style: TextStyle(color: scheme.error)),
+              ],
+              const SizedBox(height: 16),
+              FilledButton(
+                key: const ValueKey('pass-confirm-purchase'),
+                onPressed: _canSubmit ? _submit : null,
+                child: _submitting
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('确认兑换'),
               ),
             ],
-            if (plan.ageAttestationRequired) ...[
-              const SizedBox(height: 8),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                value: _ageAttested,
-                onChanged: _submitting || _uncertain
-                    ? null
-                    : (v) => setState(() => _ageAttested = v == true),
-                title: const Text('我确认本人已年满 18 周岁，自愿查阅分级内容'),
-              ),
-            ],
-            if (_error != null) ...[
-              const SizedBox(height: 8),
-              Text(_error!, style: TextStyle(color: scheme.error)),
-            ],
-            const SizedBox(height: 16),
-            FilledButton(
-              key: const ValueKey('pass-confirm-purchase'),
-              onPressed: _canSubmit ? _submit : null,
-              child: _submitting
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Text('确认支付'),
-            ),
-          ],
+          ),
         ),
       ),
     );
