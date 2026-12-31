@@ -2368,6 +2368,9 @@ class _OrderEvaluationSheetState extends State<_OrderEvaluationSheet> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final viewInsets = MediaQuery.viewInsetsOf(context);
+    final photoCacheWidth = (76 * MediaQuery.devicePixelRatioOf(context))
+        .ceil()
+        .clamp(152, 320);
     final busy = _uploading || _submitting;
     return PopScope(
       canPop: _allowPop || (!_isDirty && !busy),
@@ -2513,6 +2516,7 @@ class _OrderEvaluationSheetState extends State<_OrderEvaluationSheet> {
                                     ? Image.memory(
                                         _photos[i].previewBytes!,
                                         fit: BoxFit.cover,
+                                        cacheWidth: photoCacheWidth,
                                         errorBuilder: (_, _, _) => ColoredBox(
                                           color: scheme.surfaceContainerHighest,
                                           child: Icon(
