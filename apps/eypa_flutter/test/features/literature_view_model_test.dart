@@ -400,4 +400,109 @@ void main() {
       expect(source.progressSaves, isEmpty);
     },
   );
+
+  test(
+    'explicit chapter open calls readChapter immediately without waiting for remote reading progress',
+    () async {
+      await session.login('reader', 'fixture');
+      final settings = AppSettings(store: MemoryPreferencesStore());
+      addTearDown(settings.dispose);
+      final blockedFetch = Completer<LiteratureReadingProgress?>();
+      source.fetchHandler = (_) => blockedFetch.future;
+
+      final model = LiteratureReaderViewModel(
+        source,
+        literatureBook(),
+        12,
+        session,
+        settings: settings,
+        initialScrollRatio: 0.35,
+        restoreSavedProgress: false,
+      );
+      addTearDown(model.dispose);
+
+      await model.load();
+      expect(source.progressFetches, isEmpty);
+      expect(source.reads, [12]);
+      expect(model.chapter?.id, 12);
+      expect(model.pendingScrollRatio, 0.35);
+      expect(model.error, isNull);
+    },
+  );
+
+  test(
+    'explicit chapter open with missing selected chapter falls back to first chapter without remote fetch',
+    () async {
+      await session.login('reader', 'fixture');
+      final settings = AppSettings(store: MemoryPreferencesStore());
+      addTearDown(settings.dispose);
+      final blockedFetch = Completer<LiteratureReadingProgress?>();
+      source.fetchHandler = (_) => blockedFetch.future;
+
+      final model = LiteratureReaderViewModel(
+        source,
+        literatureBook(),
+        999,
+        session,
+        settings: settings,
+        initialScrollRatio: 0.5,
+        restoreSavedProgress: false,
+      );
+      addTearDown(model.dispose);
+
+      await model.load();
+      expect(source.progressFetches, isEmpty);
+      expect(source.reads, [11]);
+      expect(model.chapter?.id, 11);
+      expect(model.pendingScrollRatio, 0.0);
+      expect(model.error, isNull);
+    },
+  );
+
+  test(
+    'resume mode awaits remote progress fetch and merges before calling readChapter',
+    () async {
+      await session.login('reader', 'fixture');
+      final settings = AppSettings(store: MemoryPreferencesStore());
+      addTearDown(settings.dispose);
+      settings.saveReadingProgress(
+        LiteratureReadingProgress(
+          articleId: 9,
+          chapterId: 11,
+          scrollRatio: 0.15,
+          updatedAt: DateTime.utc(2026, 9, 27, 10, 0),
+        ),
+      );
+      final remoteGate = Completer<LiteratureReadingProgress?>();
+      source.fetchHandler = (_) => remoteGate.future;
+
+      final model = LiteratureReaderViewModel(
+        source,
+        literatureBook(),
+        11,
+        session,
+        settings: settings,
+        restoreSavedProgress: true,
+      );
+      addTearDown(model.dispose);
+
+      final loading = model.load();
+      await Future<void>.delayed(Duration.zero);
+      expect(source.progressFetches, [9]);
+      expect(source.reads, isEmpty);
+
+      remoteGate.complete(
+        LiteratureReadingProgress(
+          articleId: 9,
+          chapterId: 12,
+          scrollRatio: 0.72,
+          updatedAt: DateTime.utc(2026, 9, 27, 11, 0),
+        ),
+      );
+      await loading;
+      expect(source.reads, [12]);
+      expect(model.chapter?.id, 12);
+      expect(model.pendingScrollRatio, 0.72);
+    },
+  );
 }
