@@ -9,8 +9,8 @@ pre-commit:
       glob: "{lib,test,integration_test,verification}/**/*.dart"
       run: flutter analyze --no-pub
     tools-tests:
-      glob: "tools/**"
-      run: node --test tools/harmony_signing.test.cjs tools/harmony_plugins.test.cjs tools/audit_dependencies.test.cjs tools/version_parity.test.cjs
+      glob: "{tools/**,.github/rulesets/**}"
+      run: node --test tools/harmony_signing.test.cjs tools/harmony_plugins.test.cjs tools/audit_dependencies.test.cjs tools/version_parity.test.cjs tools/branch_protection.test.cjs
     version-parity:
       glob: "{tools/version.json,apps/eypa_flutter/pubspec.yaml}"
       run: node tools/check_version_parity.cjs
