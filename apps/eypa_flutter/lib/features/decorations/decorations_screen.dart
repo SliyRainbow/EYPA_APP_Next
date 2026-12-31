@@ -80,6 +80,28 @@ class _DecorationsScreenState extends State<DecorationsScreen> {
     unawaited(_loadWardrobe());
   }
 
+  Future<void> _refreshProfile(int owner) async {
+    if (!widget.session.isLoggedIn || widget.demo) return;
+    try {
+      final refreshed = await widget.profiles.getMyProfile();
+      if (mounted && owner == widget.session.generation) {
+        widget.session.syncProfile(refreshed);
+      }
+    } catch (_) {
+      /* Profile balance refresh is best-effort. */
+    }
+  }
+
+  Future<void> _refreshShop() async {
+    final owner = widget.session.generation;
+    await Future.wait([_shopModel.refresh(), _refreshProfile(owner)]);
+  }
+
+  Future<void> _refreshWardrobe() async {
+    final owner = widget.session.generation;
+    await Future.wait([_loadWardrobe(), _refreshProfile(owner)]);
+  }
+
   Future<void> _loadWardrobe() async {
     if (!widget.session.isLoggedIn || widget.demo) {
       if (mounted) {
@@ -242,13 +264,8 @@ class _DecorationsScreenState extends State<DecorationsScreen> {
         context,
       ).showSnackBar(SnackBar(content: Text('已兑换「${item.name}」')));
       await Future.wait([_loadWardrobe(), _shopModel.refresh()]);
-      if (!mounted || owner != _generation) return;
-      try {
-        final refreshed = await widget.profiles.getMyProfile();
-        if (mounted && owner == widget.session.generation) {
-          widget.session.syncProfile(refreshed);
-        }
-      } catch (_) {}
+      if (!mounted || owner != widget.session.generation) return;
+      await _refreshProfile(owner);
     } catch (exception) {
       if (!mounted || owner != widget.session.generation) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -277,13 +294,8 @@ class _DecorationsScreenState extends State<DecorationsScreen> {
       }
       if (!mounted || owner != _generation) return;
       await _loadWardrobe();
-      if (!mounted || owner != _generation) return;
-      try {
-        final refreshed = await widget.profiles.getMyProfile();
-        if (mounted && owner == widget.session.generation) {
-          widget.session.syncProfile(refreshed);
-        }
-      } catch (_) {}
+      if (!mounted || owner != widget.session.generation) return;
+      await _refreshProfile(owner);
     } catch (exception) {
       if (!mounted || owner != _generation) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -457,6 +469,7 @@ class _DecorationsScreenState extends State<DecorationsScreen> {
         : null;
     return PagedList<DecorationItem>(
       model: _shopModel,
+      onRefresh: _refreshShop,
       emptyMessage: '当前暂无在售装扮',
       padding: const EdgeInsets.all(16),
       separatorBuilder: (_, _) => const SizedBox(height: 12),
@@ -566,17 +579,29 @@ class _DecorationsScreenState extends State<DecorationsScreen> {
       );
     }
     if (_wardrobeError != null) {
-      return StatePanel(message: _wardrobeError!, action: _loadWardrobe);
+      return StatePanel(message: _wardrobeError!, action: _refreshWardrobe);
     }
     final filtered = _wardrobe
         .where((w) => _kindFilter == null || w.item.kind == _kindFilter)
         .toList(growable: false);
     if (filtered.isEmpty) {
-      return const StatePanel(message: '衣柜中还没有这类装扮');
+      return RefreshIndicator(
+        onRefresh: _refreshWardrobe,
+        child: LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: constraints.maxHeight),
+              child: const StatePanel(message: '衣柜中还没有这类装扮'),
+            ),
+          ),
+        ),
+      );
     }
     return RefreshIndicator(
-      onRefresh: _loadWardrobe,
+      onRefresh: _refreshWardrobe,
       child: ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(16),
         itemCount: filtered.length,
         itemBuilder: (_, index) {

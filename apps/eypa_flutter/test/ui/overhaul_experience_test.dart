@@ -415,6 +415,7 @@ void main() {
           theme: AppTheme.dark(),
           home: GrowthScreen(
             repository: deps.userCenter,
+            profiles: deps.profiles,
             session: deps.session,
             onLogin: () {},
           ),

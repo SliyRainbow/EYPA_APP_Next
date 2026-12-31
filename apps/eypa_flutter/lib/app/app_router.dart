@@ -386,6 +386,7 @@ class AppRouter {
     context,
     GrowthScreen(
       repository: dependencies.userCenter,
+      profiles: dependencies.profiles,
       session: dependencies.session,
       demo: dependencies.demo,
       onLogin: () => login(context),

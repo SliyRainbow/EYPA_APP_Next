@@ -9,6 +9,7 @@ class PagedList<T> extends StatefulWidget {
     super.key,
     required this.model,
     required this.itemBuilder,
+    this.onRefresh,
     this.emptyMessage = '暂时没有内容',
     this.emptyActionLabel,
     this.emptyAction,
@@ -19,6 +20,7 @@ class PagedList<T> extends StatefulWidget {
   });
   final PagedListViewModel<T> model;
   final Widget Function(BuildContext context, T item) itemBuilder;
+  final Future<void> Function()? onRefresh;
   final String emptyMessage;
   final String? emptyActionLabel;
   final VoidCallback? emptyAction;
@@ -85,10 +87,13 @@ class _PagedListState<T> extends State<PagedList<T>> {
         );
       }
       if (model.items.isEmpty && model.error != null) {
-        return StatePanel(message: model.error!, action: model.refresh);
+        return StatePanel(
+          message: model.error!,
+          action: widget.onRefresh ?? model.refresh,
+        );
       }
       return RefreshIndicator(
-        onRefresh: model.refresh,
+        onRefresh: widget.onRefresh ?? model.refresh,
         child: ListView.separated(
           controller: _scroll,
           physics: const AlwaysScrollableScrollPhysics(),
