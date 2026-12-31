@@ -190,6 +190,7 @@ class AfterSaleDetailScreen extends StatefulWidget {
     required this.images,
     required this.imagePicker,
     required this.onGallery,
+    this.onContactShop,
     this.demo = false,
   });
 
@@ -199,6 +200,7 @@ class AfterSaleDetailScreen extends StatefulWidget {
   final MediaImageCache images;
   final ImagePickerService imagePicker;
   final void Function(List<String> sources, int initialIndex) onGallery;
+  final FutureOr<void> Function(ShopContactTarget target)? onContactShop;
   final bool demo;
 
   @override
@@ -207,6 +209,7 @@ class AfterSaleDetailScreen extends StatefulWidget {
 
 class _AfterSaleDetailScreenState extends State<AfterSaleDetailScreen> {
   late final AfterSaleDetailViewModel _model;
+  bool _contactingShop = false;
 
   @override
   void initState() {
@@ -232,6 +235,42 @@ class _AfterSaleDetailScreenState extends State<AfterSaleDetailScreen> {
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _contactShop(AfterSaleClaim claim) async {
+    final callback = widget.onContactShop;
+    if (callback == null || _contactingShop || claim.merchantId <= 0) return;
+    if (widget.demo) {
+      _showSnack('离线演示不执行账号操作');
+      return;
+    }
+    if (!widget.session.isLoggedIn) {
+      _showSnack('请先登录');
+      return;
+    }
+    final generation = widget.session.generation;
+    setState(() => _contactingShop = true);
+    try {
+      final target = await widget.repository.shopContact(
+        claim.merchantId,
+        orderId: claim.orderId > 0 ? claim.orderId : null,
+      );
+      if (!mounted || generation != widget.session.generation) return;
+      if (target == null) {
+        _showSnack('暂无法联系该店铺');
+        return;
+      }
+      if (widget.session.profile?.id == target.userId) {
+        _showSnack('不能联系自己的店铺');
+        return;
+      }
+      await callback(target);
+    } catch (exception) {
+      if (!mounted || generation != widget.session.generation) return;
+      _showSnack(formatUserError(exception, fallback: '联系店铺失败，请稍后重试'));
+    } finally {
+      if (mounted) setState(() => _contactingShop = false);
+    }
   }
 
   Future<void> _confirmWithdraw() async {
@@ -371,6 +410,28 @@ class _AfterSaleDetailScreenState extends State<AfterSaleDetailScreen> {
                         runSpacing: 10,
                         alignment: WrapAlignment.end,
                         children: [
+                          if (widget.onContactShop != null &&
+                              claim.merchantId > 0)
+                            OutlinedButton.icon(
+                              key: ValueKey(
+                                'after-sale-detail-contact-shop-${claim.id}',
+                              ),
+                              onPressed: _model.busy || _contactingShop
+                                  ? null
+                                  : () => _contactShop(claim),
+                              icon: _contactingShop
+                                  ? const SizedBox.square(
+                                      dimension: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(
+                                      Icons.chat_bubble_outline,
+                                      size: 18,
+                                    ),
+                              label: const Text('联系店铺'),
+                            ),
                           if (claim.status.canWithdraw)
                             OutlinedButton(
                               onPressed: _model.busy ? null : _confirmWithdraw,

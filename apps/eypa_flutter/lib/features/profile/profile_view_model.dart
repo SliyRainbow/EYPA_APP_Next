@@ -56,6 +56,8 @@ class ProfileViewModel extends SessionViewModel {
   ProfileImageSlot? uploadingSlot;
   PublicProfileTab activeTab = PublicProfileTab.works;
   ResourceKind? selectedWorksType;
+  AuthorWorkSort selectedWorksSort = AuthorWorkSort.latest;
+  String worksKeyword = '';
   List<CollectionFolder> collectionFolders = const [];
   int? selectedFolderId;
   bool foldersLoading = false;
@@ -102,7 +104,13 @@ class ProfileViewModel extends SessionViewModel {
     if (target == null || repo == null) {
       return Future.value(PageSlice<Resource>(const [], false));
     }
-    return repo.authorPosts(target, page, type: selectedWorksType);
+    return repo.authorPosts(
+      target,
+      page,
+      type: selectedWorksType,
+      sort: selectedWorksSort,
+      keyword: worksKeyword.isEmpty ? null : worksKeyword,
+    );
   }
 
   Future<PageSlice<CommunityPost>> _loadForumTopicsPage(int page) {
@@ -209,6 +217,29 @@ class ProfileViewModel extends SessionViewModel {
     }
   }
 
+  Future<void> selectWorksSort(AuthorWorkSort sort) async {
+    if (disposed || selectedWorksSort == sort) return;
+    selectedWorksSort = sort;
+    notifyListeners();
+    if (showPublicTabs) {
+      await works.refresh(discard: true);
+    }
+  }
+
+  Future<void> applyWorksKeyword(String raw) async {
+    if (disposed) return;
+    var next = raw.trim();
+    if (next.length > 100) next = next.substring(0, 100);
+    if (worksKeyword == next) return;
+    worksKeyword = next;
+    notifyListeners();
+    if (showPublicTabs) {
+      await works.refresh(discard: true);
+    }
+  }
+
+  Future<void> clearWorksKeyword() => applyWorksKeyword('');
+
   Future<void> selectCollectionFolder(int? folderId) async {
     if (disposed || selectedFolderId == folderId) return;
     selectedFolderId = folderId;
@@ -224,6 +255,8 @@ class ProfileViewModel extends SessionViewModel {
     publicFavorites.reset();
     userComments.reset();
     selectedWorksType = null;
+    selectedWorksSort = AuthorWorkSort.latest;
+    worksKeyword = '';
     collectionFolders = const [];
     selectedFolderId = null;
     foldersLoading = false;

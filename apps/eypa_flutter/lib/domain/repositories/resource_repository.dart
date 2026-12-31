@@ -79,6 +79,8 @@ abstract interface class ResourceRepository {
     int authorId,
     int page, {
     ResourceKind? type,
+    AuthorWorkSort sort = AuthorWorkSort.latest,
+    String? keyword,
   });
   Future<List<Resource>> related(Resource resource);
   Future<bool> setFavorite(int id, bool active);

@@ -32,6 +32,8 @@ class _StubResourceRepo extends DemoResourceRepository {
   int userFoldersCalls = 0;
   int? lastFavoriteFolderId;
   final List<ResourceKind?> authorPostsTypes = [];
+  final List<AuthorWorkSort> authorPostsSorts = [];
+  final List<String?> authorPostsKeywords = [];
   bool failAuthorPosts = false;
   List<Resource> works = const [];
   List<CollectionFolder> folders = const [];
@@ -42,13 +44,32 @@ class _StubResourceRepo extends DemoResourceRepository {
     int authorId,
     int page, {
     ResourceKind? type,
+    AuthorWorkSort sort = AuthorWorkSort.latest,
+    String? keyword,
   }) async {
     authorPostsCalls++;
     authorPostsTypes.add(type);
+    authorPostsSorts.add(sort);
+    authorPostsKeywords.add(keyword);
     if (failAuthorPosts) throw Exception('作品加载失败');
-    final filtered = type == null
-        ? works
-        : works.where((item) => item.kind == type).toList(growable: false);
+    final normalized = keyword?.trim().toLowerCase() ?? '';
+    final filtered = works
+        .where(
+          (item) =>
+              (type == null || item.kind == type) &&
+              (normalized.isEmpty ||
+                  item.title.toLowerCase().contains(normalized) ||
+                  item.tags.any((t) => t.toLowerCase().contains(normalized))),
+        )
+        .toList();
+    switch (sort) {
+      case AuthorWorkSort.latest:
+        break;
+      case AuthorWorkSort.views:
+        filtered.sort((a, b) => b.views.compareTo(a.views));
+      case AuthorWorkSort.likes:
+        filtered.sort((a, b) => b.likes.compareTo(a.likes));
+    }
     return PageSlice(page == 1 ? filtered : const [], false);
   }
 

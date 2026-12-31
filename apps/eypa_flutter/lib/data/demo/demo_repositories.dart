@@ -731,14 +731,38 @@ class DemoResourceRepository implements ResourceRepository {
     int authorId,
     int page, {
     ResourceKind? type,
-  }) async => PageSlice(
-    page == 1
-        ? resources.where(
-            (v) => v.authorId == authorId && (type == null || v.kind == type),
-          )
-        : const [],
-    false,
-  );
+    AuthorWorkSort sort = AuthorWorkSort.latest,
+    String? keyword,
+  }) async {
+    if (page != 1) return PageSlice(const [], false);
+    final normalized = keyword?.trim().toLowerCase() ?? '';
+    final list = resources
+        .where(
+          (v) =>
+              v.authorId == authorId &&
+              (type == null || v.kind == type) &&
+              (normalized.isEmpty ||
+                  v.title.toLowerCase().contains(normalized) ||
+                  v.tags.any((t) => t.toLowerCase().contains(normalized))),
+        )
+        .toList();
+    switch (sort) {
+      case AuthorWorkSort.latest:
+        break;
+      case AuthorWorkSort.views:
+        list.sort((a, b) {
+          final cmp = b.views.compareTo(a.views);
+          return cmp != 0 ? cmp : b.id.compareTo(a.id);
+        });
+      case AuthorWorkSort.likes:
+        list.sort((a, b) {
+          final cmp = b.likes.compareTo(a.likes);
+          return cmp != 0 ? cmp : b.id.compareTo(a.id);
+        });
+    }
+    return PageSlice(list, false);
+  }
+
   @override
   Future<bool> setFavorite(int id, bool active) async => _offline();
   @override
@@ -1720,6 +1744,7 @@ class DemoCommerceRepository implements CommerceRepository {
   Future<ShopContactTarget?> shopContact(
     int merchantId, {
     int? productId,
+    int? orderId,
   }) async => _offline();
 
   @override

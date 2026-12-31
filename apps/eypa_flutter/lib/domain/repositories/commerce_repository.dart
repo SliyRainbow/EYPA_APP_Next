@@ -28,7 +28,11 @@ abstract interface class CommerceRepository {
     int page, {
     ProductEvaluationFilter filter = ProductEvaluationFilter.all,
   });
-  Future<ShopContactTarget?> shopContact(int merchantId, {int? productId});
+  Future<ShopContactTarget?> shopContact(
+    int merchantId, {
+    int? productId,
+    int? orderId,
+  });
   Future<PageSlice<StorefrontProduct>> favoriteProducts(int page);
   Future<Set<int>> favoritedProductIds(List<int> productIds);
   Future<bool> setProductFavorite(int productId, bool active);

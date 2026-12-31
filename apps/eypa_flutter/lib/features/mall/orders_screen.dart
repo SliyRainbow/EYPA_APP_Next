@@ -458,6 +458,7 @@ class OrderDetailScreen extends StatefulWidget {
     this.onOpenAfterSale,
     this.onOpenProduct,
     this.onOpenShop,
+    this.onContactShop,
     this.onOpenCart,
     this.oauth,
     this.profiles,
@@ -473,6 +474,7 @@ class OrderDetailScreen extends StatefulWidget {
   final Future<void> Function(int afterSaleId)? onOpenAfterSale;
   final void Function(StorefrontProduct summary)? onOpenProduct;
   final void Function(int merchantId)? onOpenShop;
+  final FutureOr<void> Function(ShopContactTarget target)? onContactShop;
   final FutureOr<void> Function()? onOpenCart;
   final OAuthLauncher? oauth;
   final ProfileRepository? profiles;
@@ -489,6 +491,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
   late final OrderDetailViewModel model;
   StreamSubscription<Uri>? _paymentCallbackSub;
   bool _reordering = false;
+  bool _contactingShop = false;
 
   @override
   void initState() {
@@ -539,6 +542,42 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _contactShop(ShopOrder order) async {
+    final callback = widget.onContactShop;
+    if (callback == null || _contactingShop || order.merchantId <= 0) return;
+    if (widget.demo) {
+      _showSnack('离线演示不执行账号操作');
+      return;
+    }
+    if (!widget.session.isLoggedIn) {
+      _showSnack('请先登录');
+      return;
+    }
+    final generation = widget.session.generation;
+    setState(() => _contactingShop = true);
+    try {
+      final target = await widget.repository.shopContact(
+        order.merchantId,
+        orderId: order.id,
+      );
+      if (!mounted || generation != widget.session.generation) return;
+      if (target == null) {
+        _showSnack('暂无法联系该店铺');
+        return;
+      }
+      if (widget.session.profile?.id == target.userId) {
+        _showSnack('不能联系自己的店铺');
+        return;
+      }
+      await callback(target);
+    } catch (exception) {
+      if (!mounted || generation != widget.session.generation) return;
+      _showSnack(formatUserError(exception, fallback: '联系店铺失败，请稍后重试'));
+    } finally {
+      if (mounted) setState(() => _contactingShop = false);
+    }
   }
 
   Future<void> _perform(OrderAction action) async {
@@ -1219,6 +1258,28 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
                       runSpacing: 10,
                       alignment: WrapAlignment.end,
                       children: [
+                        if (widget.onContactShop != null &&
+                            order.merchantId > 0)
+                          OutlinedButton.icon(
+                            key: ValueKey(
+                              'order-detail-contact-shop-${order.id}',
+                            ),
+                            onPressed: actionDisabled || _contactingShop
+                                ? null
+                                : () => _contactShop(order),
+                            icon: _contactingShop
+                                ? const SizedBox.square(
+                                    dimension: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(
+                                    Icons.chat_bubble_outline,
+                                    size: 18,
+                                  ),
+                            label: const Text('联系店铺'),
+                          ),
                         OutlinedButton(
                           key: ValueKey('order-detail-buy-again-${order.id}'),
                           onPressed: actionDisabled || _reordering

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
@@ -77,8 +78,80 @@ class PublicProfileWorksTab extends StatefulWidget {
 
 class _PublicProfileWorksTabState extends State<PublicProfileWorksTab>
     with AutomaticKeepAliveClientMixin {
+  final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocus = FocusNode();
+  Timer? _searchDebounce;
+  String _lastSyncedKeyword = '';
+
   @override
   bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastSyncedKeyword = widget.profileModel.worksKeyword;
+    _searchController.text = _lastSyncedKeyword;
+  }
+
+  @override
+  void didUpdateWidget(covariant PublicProfileWorksTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.profileModel != widget.profileModel) {
+      _searchDebounce?.cancel();
+      _lastSyncedKeyword = widget.profileModel.worksKeyword;
+      _searchController.value = TextEditingValue(
+        text: _lastSyncedKeyword,
+        selection: TextSelection.collapsed(offset: _lastSyncedKeyword.length),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _searchDebounce?.cancel();
+    _searchController.dispose();
+    _searchFocus.dispose();
+    super.dispose();
+  }
+
+  void _syncSearchController(String modelKeyword) {
+    if (modelKeyword == _lastSyncedKeyword) return;
+    _lastSyncedKeyword = modelKeyword;
+    if (_searchController.text != modelKeyword) {
+      _searchController.value = TextEditingValue(
+        text: modelKeyword,
+        selection: TextSelection.collapsed(offset: modelKeyword.length),
+      );
+    }
+  }
+
+  void _onSearchChanged(String value) {
+    setState(() {});
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 350), () {
+      _lastSyncedKeyword = value.trim().length > 100
+          ? value.trim().substring(0, 100)
+          : value.trim();
+      unawaited(widget.profileModel.applyWorksKeyword(value));
+    });
+  }
+
+  void _submitSearch(String value) {
+    _searchDebounce?.cancel();
+    final trimmed = value.trim();
+    _lastSyncedKeyword = trimmed.length > 100
+        ? trimmed.substring(0, 100)
+        : trimmed;
+    unawaited(widget.profileModel.applyWorksKeyword(value));
+  }
+
+  void _clearSearch() {
+    _searchDebounce?.cancel();
+    _lastSyncedKeyword = '';
+    _searchController.clear();
+    setState(() {});
+    unawaited(widget.profileModel.clearWorksKeyword());
+  }
 
   Widget _buildTypeFilterBar(BuildContext context) {
     final model = widget.profileModel;
@@ -86,34 +159,85 @@ class _PublicProfileWorksTabState extends State<PublicProfileWorksTab>
     final allCount = profile?.posts ?? 0;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            ChoiceChip(
-              key: const ValueKey('profile-works-type-all'),
-              label: Text(allCount > 0 ? '全部 ($allCount)' : '全部'),
-              selected: model.selectedWorksType == null,
-              onSelected: (_) => model.selectWorksType(null),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                ChoiceChip(
+                  key: const ValueKey('profile-works-type-all'),
+                  label: Text(allCount > 0 ? '全部 ($allCount)' : '全部'),
+                  selected: model.selectedWorksType == null,
+                  onSelected: (_) => model.selectWorksType(null),
+                ),
+                for (final kind in ResourceKind.values) ...[
+                  const SizedBox(width: 8),
+                  Builder(
+                    builder: (_) {
+                      final count = profile?.worksCountForKind(kind) ?? 0;
+                      return ChoiceChip(
+                        key: ValueKey('profile-works-type-${kind.name}'),
+                        label: Text(
+                          count > 0 ? '${kind.label} ($count)' : kind.label,
+                        ),
+                        selected: model.selectedWorksType == kind,
+                        onSelected: (_) => model.selectWorksType(kind),
+                      );
+                    },
+                  ),
+                ],
+              ],
             ),
-            for (final kind in ResourceKind.values) ...[
-              const SizedBox(width: 8),
-              Builder(
-                builder: (_) {
-                  final count = profile?.worksCountForKind(kind) ?? 0;
-                  return ChoiceChip(
-                    key: ValueKey('profile-works-type-${kind.name}'),
-                    label: Text(
-                      count > 0 ? '${kind.label} ($count)' : kind.label,
-                    ),
-                    selected: model.selectedWorksType == kind,
-                    onSelected: (_) => model.selectWorksType(kind),
-                  );
-                },
-              ),
-            ],
-          ],
-        ),
+          ),
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (var i = 0; i < AuthorWorkSort.values.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 8),
+                  Builder(
+                    builder: (_) {
+                      final sort = AuthorWorkSort.values[i];
+                      return ChoiceChip(
+                        key: ValueKey('profile-works-sort-${sort.name}'),
+                        label: Text(sort.label),
+                        selected: model.selectedWorksSort == sort,
+                        onSelected: (_) => model.selectWorksSort(sort),
+                      );
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            key: const ValueKey('profile-works-search-input'),
+            controller: _searchController,
+            focusNode: _searchFocus,
+            maxLength: 100,
+            textInputAction: TextInputAction.search,
+            onChanged: _onSearchChanged,
+            onSubmitted: _submitSearch,
+            decoration: InputDecoration(
+              isDense: true,
+              counterText: '',
+              hintText: '搜索该创作者的作品标题或标签',
+              prefixIcon: const Icon(Icons.search, size: 20),
+              suffixIcon: _searchController.text.isNotEmpty
+                  ? IconButton(
+                      key: const ValueKey('profile-works-search-clear'),
+                      tooltip: '清空搜索',
+                      icon: const Icon(Icons.close, size: 18),
+                      onPressed: _clearSearch,
+                    )
+                  : null,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -125,7 +249,14 @@ class _PublicProfileWorksTabState extends State<PublicProfileWorksTab>
       listenable: widget.profileModel,
       builder: (context, _) {
         final selectedType = widget.profileModel.selectedWorksType;
-        final emptyMessage = selectedType == null
+        final selectedSort = widget.profileModel.selectedWorksSort;
+        final keyword = widget.profileModel.worksKeyword;
+        _syncSearchController(keyword);
+        final emptyMessage = keyword.isNotEmpty
+            ? selectedType == null
+                  ? '未找到包含“$keyword”的公开作品'
+                  : '未找到包含“$keyword”的公开${selectedType.label}作品'
+            : selectedType == null
             ? '暂无公开作品'
             : '暂无公开${selectedType.label}作品';
         return _ResourceMasonryTab(
@@ -135,7 +266,8 @@ class _PublicProfileWorksTabState extends State<PublicProfileWorksTab>
           onOpenResource: widget.onOpenResource,
           header: _buildTypeFilterBar(context),
           emptyMessage: emptyMessage,
-          storageKey: '${widget.storageKey}-${selectedType?.name ?? 'all'}',
+          storageKey:
+              '${widget.storageKey}-${selectedType?.name ?? 'all'}-${selectedSort.name}-$keyword',
         );
       },
     );
