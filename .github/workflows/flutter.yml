@@ -3,7 +3,7 @@ name: Flutter shared checks and Android preview
 on:
   push:
     branches: [main]
-    paths: ['apps/eypa_flutter/**', 'tools/**', '.github/workflows/flutter.yml']
+    paths: ['apps/eypa_flutter/**', 'tools/**', '.github/workflows/flutter.yml', '.github/rulesets/**']
   pull_request:
   workflow_dispatch:
 
@@ -41,7 +41,7 @@ jobs:
             exit 0
           fi
           changed_files="$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}" 2>/dev/null || git diff --name-only "$BASE_SHA" HEAD)"
-          if printf '%s\n' "$changed_files" | grep -Eq '^(apps/eypa_flutter/|tools/|\.github/workflows/flutter\.yml$)'; then
+          if printf '%s\n' "$changed_files" | grep -Eq '^(apps/eypa_flutter/|tools/|\.github/workflows/flutter\.yml$|\.github/rulesets/)'; then
             echo "run_flutter=true" >> "$GITHUB_OUTPUT"
           else
             echo "run_flutter=false" >> "$GITHUB_OUTPUT"
@@ -79,7 +79,7 @@ jobs:
         run: node ../../tools/check_version_parity.cjs
       - name: Check HarmonyOS signing, plugins, and tooling tests
         run: |
-          node --test ../../tools/harmony_signing.test.cjs ../../tools/harmony_plugins.test.cjs ../../tools/audit_dependencies.test.cjs ../../tools/version_parity.test.cjs
+          node --test ../../tools/harmony_signing.test.cjs ../../tools/harmony_plugins.test.cjs ../../tools/audit_dependencies.test.cjs ../../tools/version_parity.test.cjs ../../tools/branch_protection.test.cjs
           node ../../tools/harmony_signing.cjs init
       - name: Cache pinned official Flutter SDK
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
