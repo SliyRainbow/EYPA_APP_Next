@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../design_system/components/image_attachment_tile.dart';
 import '../../domain/models/comment.dart';
 import '../../domain/models/message_content.dart';
 import '../messaging/smiley_picker.dart';
@@ -275,111 +276,25 @@ class _CommentEditorState extends State<CommentEditor> {
               separatorBuilder: (_, _) => const SizedBox(width: 8),
               itemBuilder: (_, index) {
                 final item = attachments[index];
-                final bytes = item.source?.bytes;
-                return SizedBox(
-                  key: ValueKey('comment-image-tile-${item.id}'),
-                  width: 68,
-                  height: 68,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(10),
-                        child: bytes != null && bytes.isNotEmpty
-                            ? Image.memory(
-                                bytes,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, _, _) => ColoredBox(
-                                  color: scheme.surfaceContainerHighest,
-                                  child: Icon(
-                                    Icons.image_outlined,
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                                ),
-                              )
-                            : ColoredBox(
-                                color: scheme.surfaceContainerHighest,
-                                child: Icon(
-                                  Icons.image_outlined,
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                              ),
-                      ),
-                      if (item.status == CommentAttachmentStatus.uploading)
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(10),
-                          child: ColoredBox(
-                            color: Colors.black.withValues(alpha: 0.45),
-                            child: const Center(
-                              child: SizedBox.square(
-                                dimension: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      if (item.status == CommentAttachmentStatus.failed)
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(10),
-                          child: ColoredBox(
-                            color: scheme.errorContainer.withValues(
-                              alpha: 0.85,
-                            ),
-                            child: Center(
-                              child: IconButton(
-                                key: ValueKey('comment-image-retry-${item.id}'),
-                                tooltip: '重试上传',
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(),
-                                onPressed: widget.model.busy
-                                    ? null
-                                    : () => widget.model.retryAttachment(
-                                        item.id,
-                                        identityGeneration:
-                                            widget.identityGeneration,
-                                        editing: widget.editing,
-                                        replying: widget.replying,
-                                      ),
-                                icon: Icon(
-                                  Icons.refresh_rounded,
-                                  size: 20,
-                                  color: scheme.onErrorContainer,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      Positioned(
-                        top: 2,
-                        right: 2,
-                        child: Material(
-                          color: Colors.black.withValues(alpha: 0.6),
-                          shape: const CircleBorder(),
-                          child: InkWell(
-                            key: ValueKey('comment-image-remove-${item.id}'),
-                            customBorder: const CircleBorder(),
-                            onTap: widget.model.busy
-                                ? null
-                                : () => widget.model.removeAttachment(
-                                    item.id,
-                                    editing: widget.editing,
-                                    replying: widget.replying,
-                                  ),
-                            child: const Padding(
-                              padding: EdgeInsets.all(3),
-                              child: Icon(
-                                Icons.close_rounded,
-                                size: 13,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
+                return ImageAttachmentTile(
+                  item: item,
+                  size: 68,
+                  keyPrefix: 'comment-image',
+                  spinnerSize: 20,
+                  removeIconSize: 13,
+                  removePadding: 3,
+                  retryCompact: true,
+                  disabled: widget.model.busy,
+                  onRetry: () => widget.model.retryAttachment(
+                    item.id,
+                    identityGeneration: widget.identityGeneration,
+                    editing: widget.editing,
+                    replying: widget.replying,
+                  ),
+                  onRemove: () => widget.model.removeAttachment(
+                    item.id,
+                    editing: widget.editing,
+                    replying: widget.replying,
                   ),
                 );
               },
