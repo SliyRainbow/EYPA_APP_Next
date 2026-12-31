@@ -99,6 +99,12 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
       );
 
   FollowingFeedSource _followingSource = FollowingFeedSource.all;
+  int? _followingAuthorId;
+  List<UserProfile> _followingAuthors = const [];
+  bool _followingAuthorsLoading = false;
+  bool _followingAuthorsLoaded = false;
+  int _followingAuthorsRevision = 0;
+  int _followingAuthorsLoadedGeneration = -1;
   bool _followingAnyone = true;
   bool _followingLoaded = false;
   List<SuggestedCreator> _suggestedCreators = const [];
@@ -110,6 +116,18 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
   bool _suggestionsLoaded = false;
 
   FollowingFeedSource get followingSource => _followingSource;
+  int? get followingAuthorId => _followingAuthorId;
+  List<UserProfile> get followingAuthors => _followingAuthors;
+  bool get followingAuthorsLoading => _followingAuthorsLoading;
+  UserProfile? get selectedFollowingAuthor {
+    final id = _followingAuthorId;
+    if (id == null) return null;
+    for (final author in _followingAuthors) {
+      if (author.id == id) return author;
+    }
+    return null;
+  }
+
   bool get followingAnyone => _followingAnyone;
   bool get followingLoaded => _followingLoaded;
   List<SuggestedCreator> get suggestedCreators => _suggestedCreators;
@@ -120,19 +138,25 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
   Future<FollowingFeedPage> _fetchFollowingPage(int page) async {
     final owner = session?.generation ?? -1;
     final requestedSource = _followingSource;
+    final requestedAuthorId = _followingAuthorId;
     final result = await _request.repository.followingFeed(
       page,
       source: requestedSource,
+      authorId: requestedAuthorId,
     );
     if (_closed ||
         owner != (session?.generation ?? -1) ||
-        requestedSource != _followingSource) {
+        requestedSource != _followingSource ||
+        requestedAuthorId != _followingAuthorId) {
       return result;
     }
     if (page == 1) {
       _followingAnyone = result.followingAnyone;
       _followingLoaded = true;
       notifyListeners();
+      if (result.followingAnyone) {
+        unawaited(loadFollowingAuthors());
+      }
       if (!result.followingAnyone || result.items.isEmpty) {
         unawaited(loadSuggestedCreators());
       }
@@ -147,8 +171,64 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     return followingItems.refresh(discard: true);
   }
 
+  Future<void> setFollowingAuthor(int? authorId) {
+    final normalized = authorId != null && authorId > 0 ? authorId : null;
+    if (_closed || _followingAuthorId == normalized) return Future.value();
+    _followingAuthorId = normalized;
+    notifyListeners();
+    return followingItems.refresh(discard: true);
+  }
+
+  Future<void> loadFollowingAuthors({bool force = false}) async {
+    final repo = profiles;
+    final userId = currentUserId;
+    if (_closed ||
+        !isLoggedIn ||
+        repo == null ||
+        userId == null ||
+        userId <= 0) {
+      return;
+    }
+    final gen = session?.generation ?? -1;
+    if (!force &&
+        _followingAuthorsLoaded &&
+        _followingAuthorsLoadedGeneration == gen) {
+      return;
+    }
+    final rev = ++_followingAuthorsRevision;
+    _followingAuthorsLoading = true;
+    notifyListeners();
+    try {
+      final slice = await repo.relations(userId, 1, UserRelation.following);
+      if (_closed ||
+          rev != _followingAuthorsRevision ||
+          gen != (session?.generation ?? -1)) {
+        return;
+      }
+      final seen = <int>{};
+      final deduped = <UserProfile>[];
+      for (final item in slice.items) {
+        if (item.id > 0 && seen.add(item.id)) {
+          deduped.add(item);
+        }
+      }
+      _followingAuthors = List.unmodifiable(deduped);
+      _followingAuthorsLoaded = true;
+      _followingAuthorsLoadedGeneration = gen;
+    } catch (_) {
+      if (_closed || rev != _followingAuthorsRevision) return;
+      _followingAuthorsLoaded = false;
+    } finally {
+      if (!_closed && rev == _followingAuthorsRevision) {
+        _followingAuthorsLoading = false;
+        notifyListeners();
+      }
+    }
+  }
+
   Future<void> refreshFollowing({bool discard = false}) {
     if (_closed) return Future.value();
+    unawaited(loadFollowingAuthors(force: !discard));
     return followingItems.refresh(discard: discard);
   }
 
@@ -208,6 +288,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
               ? creator.copyWith(following: result)
               : creator,
       ]);
+      _followingAuthorsLoaded = false;
       notifyListeners();
       return result;
     } finally {
@@ -309,6 +390,12 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     if (_request.homeMode == HomeFeedMode.following && !isLoggedIn) {
       _request.homeMode = HomeFeedMode.recommended;
     }
+    _followingAuthorId = null;
+    _followingAuthors = const [];
+    _followingAuthorsLoading = false;
+    _followingAuthorsLoaded = false;
+    _followingAuthorsRevision++;
+    _followingAuthorsLoadedGeneration = -1;
     _followingAnyone = true;
     _followingLoaded = false;
     _suggestionsRevision++;

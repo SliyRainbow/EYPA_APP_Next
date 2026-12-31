@@ -11,6 +11,7 @@ import '../../design_system/components/user_avatar.dart';
 import '../../domain/models/community_post.dart';
 import '../../domain/models/following_feed.dart';
 import '../../domain/models/resource.dart';
+import '../../domain/models/user_profile.dart';
 import '../resources/resource_card.dart';
 import 'discover_view_model.dart';
 
@@ -46,6 +47,9 @@ class _FollowingFeedViewState extends State<FollowingFeedView> {
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
+    if (widget.model.isLoggedIn) {
+      widget.model.loadFollowingAuthors();
+    }
   }
 
   void _onScroll() {
@@ -73,6 +77,65 @@ class _FollowingFeedViewState extends State<FollowingFeedView> {
         ),
       );
     }
+  }
+
+  Widget _buildAuthorFilterStrip(BuildContext context) {
+    final authors = widget.model.followingAuthors;
+    if (authors.isEmpty) return const SizedBox.shrink();
+    final selectedId = widget.model.followingAuthorId;
+    return SingleChildScrollView(
+      key: const ValueKey('following-author-strip'),
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _AuthorFilterItem(
+            key: const ValueKey('following-author-all'),
+            label: '全部',
+            selected: selectedId == null,
+            onTap: () => widget.model.setFollowingAuthor(null),
+            avatar: Builder(
+              builder: (context) {
+                final scheme = Theme.of(context).colorScheme;
+                final isSelected = selectedId == null;
+                return ClipOval(
+                  child: SizedBox.square(
+                    dimension: 44,
+                    child: ColoredBox(
+                      color: isSelected
+                          ? scheme.secondaryContainer
+                          : scheme.surfaceContainerHigh,
+                      child: Icon(
+                        Icons.people_outline_rounded,
+                        size: 22,
+                        color: isSelected
+                            ? scheme.onSecondaryContainer
+                            : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          for (final author in authors) ...[
+            const SizedBox(width: 8),
+            _AuthorFilterItem(
+              key: ValueKey('following-author-${author.id}'),
+              label: author.name.isEmpty ? '创作者' : author.name,
+              selected: selectedId == author.id,
+              onTap: () => widget.model.setFollowingAuthor(author.id),
+              avatar: UserAvatar(
+                source: author.avatar,
+                images: widget.images,
+                size: 44,
+                priority: ImageLoadPriority.normal,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
   Widget _buildSourceFilterBar(BuildContext context) {
@@ -112,9 +175,23 @@ class _FollowingFeedViewState extends State<FollowingFeedView> {
     );
   }
 
-  String _emptyMessage(FollowingFeedSource source, bool followingAnyone) {
+  String _emptyMessage(
+    FollowingFeedSource source,
+    bool followingAnyone,
+    UserProfile? selectedAuthor,
+    int? selectedAuthorId,
+  ) {
     if (!followingAnyone) {
       return '还没有关注任何创作者';
+    }
+    if (selectedAuthorId != null) {
+      final name = selectedAuthor?.name.trim() ?? '';
+      final subject = name.isNotEmpty ? name : '该创作者';
+      return switch (source) {
+        FollowingFeedSource.all => '$subject 最近还没有发布新动态',
+        FollowingFeedSource.content => '$subject 最近还没有发布新作品',
+        FollowingFeedSource.forumTopic => '$subject 最近还没有发布新帖子',
+      };
     }
     return switch (source) {
       FollowingFeedSource.all => '关注的创作者最近还没有发布新动态',
@@ -123,14 +200,22 @@ class _FollowingFeedViewState extends State<FollowingFeedView> {
     };
   }
 
-  String _emptySubtitle(bool followingAnyone) => followingAnyone
-      ? '去发现更多感兴趣的创作者，或稍后下拉刷新看看。'
-      : '关注喜欢的创作者，在这里第一时间看到他们的作品和社区帖子。';
+  String _emptySubtitle(bool followingAnyone, int? selectedAuthorId) {
+    if (!followingAnyone) {
+      return '关注喜欢的创作者，在这里第一时间看到他们的作品和社区帖子。';
+    }
+    if (selectedAuthorId != null) {
+      return '可以切换回“全部”查看其他关注创作者的最新动态。';
+    }
+    return '去发现更多感兴趣的创作者，或稍后下拉刷新看看。';
+  }
 
   Widget _buildEmptyAndSuggestions(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final followingAnyone = widget.model.followingAnyone;
+    final selectedAuthorId = widget.model.followingAuthorId;
+    final selectedAuthor = widget.model.selectedFollowingAuthor;
     final creators = widget.model.suggestedCreators;
     final loadingSuggestions = widget.model.suggestedCreatorsLoading;
     final suggestionsError = widget.model.suggestedCreatorsError;
@@ -152,7 +237,12 @@ class _FollowingFeedViewState extends State<FollowingFeedView> {
               ),
               const SizedBox(height: 10),
               Text(
-                _emptyMessage(widget.model.followingSource, followingAnyone),
+                _emptyMessage(
+                  widget.model.followingSource,
+                  followingAnyone,
+                  selectedAuthor,
+                  selectedAuthorId,
+                ),
                 textAlign: TextAlign.center,
                 style: theme.textTheme.titleMedium?.copyWith(
                   fontWeight: FontWeight.w600,
@@ -160,13 +250,21 @@ class _FollowingFeedViewState extends State<FollowingFeedView> {
               ),
               const SizedBox(height: 6),
               Text(
-                _emptySubtitle(followingAnyone),
+                _emptySubtitle(followingAnyone, selectedAuthorId),
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: scheme.onSurfaceVariant,
                 ),
               ),
-              if (followedAny) ...[
+              if (selectedAuthorId != null) ...[
+                const SizedBox(height: 14),
+                FilledButton.tonalIcon(
+                  key: const ValueKey('following-clear-author-filter'),
+                  onPressed: () => widget.model.setFollowingAuthor(null),
+                  icon: const Icon(Icons.people_outline_rounded, size: 18),
+                  label: const Text('查看全部关注'),
+                ),
+              ] else if (followedAny) ...[
                 const SizedBox(height: 14),
                 FilledButton.tonalIcon(
                   key: const ValueKey('following-refresh-after-follow'),
@@ -295,6 +393,13 @@ class _FollowingFeedViewState extends State<FollowingFeedView> {
                     SliverPadding(
                       padding: EdgeInsets.fromLTRB(side, 8, side, 0),
                       sliver: SliverToBoxAdapter(child: widget.header),
+                    ),
+                  if (widget.model.followingAuthors.isNotEmpty)
+                    SliverPadding(
+                      padding: EdgeInsets.fromLTRB(side, 10, side, 2),
+                      sliver: SliverToBoxAdapter(
+                        child: _buildAuthorFilterStrip(context),
+                      ),
                     ),
                   SliverPadding(
                     padding: EdgeInsets.fromLTRB(side, 8, side, 4),
@@ -857,6 +962,75 @@ class _SuggestedCreatorCard extends StatelessWidget {
                     child: const Text('关注'),
                   ),
               ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AuthorFilterItem extends StatelessWidget {
+  const _AuthorFilterItem({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.avatar,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final Widget avatar;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(12),
+          child: SizedBox(
+            width: 62,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(2),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: selected ? scheme.primary : Colors.transparent,
+                        width: 2,
+                      ),
+                    ),
+                    child: avatar,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontSize: 11.5,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: selected
+                          ? scheme.primary
+                          : scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

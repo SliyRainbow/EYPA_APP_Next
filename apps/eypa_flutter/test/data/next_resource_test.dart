@@ -466,6 +466,85 @@ void main() {
   );
 
   test(
+    'followingFeed serializes author filter and preserves independent cursors per source and author',
+    () async {
+      final fixture = NextFixture((request) {
+        expect(request.url.path, '/api/v1/feed/following');
+        final source = request.url.queryParameters['source'] ?? 'ALL';
+        final author = request.url.queryParameters['author'] ?? 'all';
+        return {
+          'items': const [],
+          'nextCursor': 'cursor-$source-$author',
+          'hasMore': true,
+          'followingAnyone': true,
+        };
+      });
+      addTearDown(fixture.dispose);
+      await fixture.session.login('tester', 'password');
+      final repository = NextResourceRepository(fixture.client);
+
+      final allPage1 = await repository.followingFeed(1);
+      expect(
+        fixture.requests.last.url.queryParameters.containsKey('author'),
+        isFalse,
+      );
+      expect(allPage1.nextCursor, 'cursor-ALL-all');
+
+      await repository.followingFeed(1, authorId: 0);
+      expect(
+        fixture.requests.last.url.queryParameters.containsKey('author'),
+        isFalse,
+      );
+
+      final authorAllPage1 = await repository.followingFeed(1, authorId: 42);
+      expect(fixture.requests.last.url.queryParameters['author'], '42');
+      expect(
+        fixture.requests.last.url.queryParameters.containsKey('source'),
+        isFalse,
+      );
+      expect(authorAllPage1.nextCursor, 'cursor-ALL-42');
+
+      final authorContentPage1 = await repository.followingFeed(
+        1,
+        source: FollowingFeedSource.content,
+        authorId: 42,
+      );
+      expect(fixture.requests.last.url.queryParameters['source'], 'CONTENT');
+      expect(fixture.requests.last.url.queryParameters['author'], '42');
+      expect(authorContentPage1.nextCursor, 'cursor-CONTENT-42');
+
+      await repository.followingFeed(2);
+      expect(
+        fixture.requests.last.url.queryParameters['cursor'],
+        'cursor-ALL-all',
+      );
+      expect(
+        fixture.requests.last.url.queryParameters.containsKey('author'),
+        isFalse,
+      );
+
+      await repository.followingFeed(2, authorId: 42);
+      expect(
+        fixture.requests.last.url.queryParameters['cursor'],
+        'cursor-ALL-42',
+      );
+      expect(fixture.requests.last.url.queryParameters['author'], '42');
+
+      await repository.followingFeed(
+        2,
+        source: FollowingFeedSource.content,
+        authorId: 42,
+      );
+      expect(
+        fixture.requests.last.url.queryParameters['cursor'],
+        'cursor-CONTENT-42',
+      );
+      expect(fixture.requests.last.url.queryParameters['source'], 'CONTENT');
+      expect(fixture.requests.last.url.queryParameters['author'], '42');
+    },
+  );
+
+  test(
     'followingFeed decodes mixed content and forum topic items and preserves followingAnyone metadata',
     () async {
       var callCount = 0;

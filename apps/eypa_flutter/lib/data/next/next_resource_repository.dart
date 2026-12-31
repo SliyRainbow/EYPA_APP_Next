@@ -182,8 +182,16 @@ class NextResourceRepository
   Future<FollowingFeedPage> followingFeed(
     int page, {
     FollowingFeedSource source = FollowingFeedSource.all,
+    int? authorId,
   }) async {
-    final key = '${client.session.generation}:feed:following:${source.name}';
+    final normalizedAuthorId = authorId != null && authorId > 0
+        ? authorId
+        : null;
+    final authorKey = normalizedAuthorId == null
+        ? 'all'
+        : '$normalizedAuthorId';
+    final key =
+        '${client.session.generation}:feed:following:${source.name}:$authorKey';
     final sourceParam = _followingSourceQuery(source);
     final slice = await _followingCursor.page(key, page, (cursor) async {
       final raw = jsonObject(
@@ -191,7 +199,12 @@ class NextResourceRepository
           'GET',
           '/api/v1/feed/following',
           requireLogin: true,
-          query: {'source': ?sourceParam, 'size': '20', 'cursor': ?cursor},
+          query: {
+            'source': ?sourceParam,
+            if (normalizedAuthorId != null) 'author': '$normalizedAuthorId',
+            'size': '20',
+            'cursor': ?cursor,
+          },
         ),
       );
       final rawCursor = raw['nextCursor'];

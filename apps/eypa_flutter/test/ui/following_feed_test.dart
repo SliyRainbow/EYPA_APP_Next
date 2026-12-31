@@ -3,6 +3,8 @@ import 'package:eypa/domain/models/community_post.dart';
 import 'package:eypa/domain/models/following_feed.dart';
 import 'package:eypa/domain/models/page_slice.dart';
 import 'package:eypa/domain/models/resource.dart';
+import 'package:eypa/domain/models/user_profile.dart';
+import 'package:eypa/domain/repositories/profile_repository.dart';
 import 'package:eypa/features/discover/discover_screen.dart';
 import 'package:eypa/features/discover/discover_view_model.dart';
 import 'package:flutter/material.dart';
@@ -20,6 +22,7 @@ class _TrackingFollowingResourceRepository extends DemoResourceRepository {
   bool followingAnyone;
   List<SuggestedCreator> creators;
   final followingSourcesRequested = <FollowingFeedSource>[];
+  final followingRequests = <({FollowingFeedSource source, int? authorId})>[];
   int suggestionsCalls = 0;
   int recommendationsCalls = 0;
   int latestCalls = 0;
@@ -40,8 +43,10 @@ class _TrackingFollowingResourceRepository extends DemoResourceRepository {
   Future<FollowingFeedPage> followingFeed(
     int page, {
     FollowingFeedSource source = FollowingFeedSource.all,
+    int? authorId,
   }) async {
     followingSourcesRequested.add(source);
+    followingRequests.add((source: source, authorId: authorId));
     if (page > 1) {
       return FollowingFeedPage(
         const [],
@@ -49,7 +54,13 @@ class _TrackingFollowingResourceRepository extends DemoResourceRepository {
         followingAnyone: followingAnyone,
       );
     }
+    final normalizedAuthorId = authorId != null && authorId > 0
+        ? authorId
+        : null;
     final filtered = items.where((item) {
+      if (normalizedAuthorId != null && item.authorId != normalizedAuthorId) {
+        return false;
+      }
       return switch (source) {
         FollowingFeedSource.all => true,
         FollowingFeedSource.content => item is FollowingContentItem,
@@ -67,12 +78,29 @@ class _TrackingFollowingResourceRepository extends DemoResourceRepository {
 }
 
 class _TrackingProfileRepository extends DemoProfileRepository {
+  _TrackingProfileRepository({this.followingUsers = const []});
+
+  final List<UserProfile> followingUsers;
   final followCalls = <({int id, bool active})>[];
+  int followingRelationsCalls = 0;
 
   @override
   Future<bool> setFollowing(int id, bool active) async {
     followCalls.add((id: id, active: active));
     return active;
+  }
+
+  @override
+  Future<PageSlice<UserProfile>> relations(
+    int id,
+    int page,
+    UserRelation relation,
+  ) async {
+    if (relation == UserRelation.following) {
+      followingRelationsCalls++;
+      return PageSlice(page == 1 ? followingUsers : const [], false);
+    }
+    return super.relations(id, page, relation);
   }
 }
 
@@ -373,6 +401,240 @@ void main() {
       expect(find.text('关注的创作者最近还没有发布新动态'), findsOneWidget);
       expect(find.text('发现更多创作者'), findsOneWidget);
       expect(find.text('电音制作人'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Following tab renders horizontal followed-creator avatar strip above source filters, filters by author while preserving source, and resets to All',
+    (tester) async {
+      _setPhoneSize(tester);
+      final author1Work = Resource(
+        id: 701,
+        kind: ResourceKind.video,
+        title: '星野的幕后分镜解析',
+        author: '星野创作者',
+        authorId: 101,
+        avatar: '',
+        cover: '',
+        excerpt: '分镜节奏拆解',
+        body: '',
+        date: '2026-04-02 21:00',
+      );
+      final author2Work = Resource(
+        id: 702,
+        kind: ResourceKind.music,
+        title: '声景工坊氛围原声集',
+        author: '声景工坊',
+        authorId: 202,
+        avatar: '',
+        cover: '',
+        excerpt: '合成器氛围音轨',
+        body: '',
+        date: '2026-04-02 20:30',
+      );
+      final author2Topic = FollowingForumTopicItem(
+        topic: const CommunityPost(
+          id: 703,
+          title: '混响与空间感处理笔记',
+          author: '声景工坊',
+          authorId: 202,
+          avatar: '',
+          body: '分享近期混音心得。',
+          plate: '音乐交流',
+          boardSlug: 'music-talk',
+          date: '2026-04-02 20:00',
+          replies: 8,
+          views: 180,
+          favorites: 6,
+        ),
+        publishedAt: '2026-04-02 20:00',
+        excerpt: '分享近期混音心得。',
+      );
+
+      final repo = _TrackingFollowingResourceRepository(
+        items: [
+          FollowingContentItem(
+            content: author1Work,
+            publishedAt: author1Work.date,
+          ),
+          FollowingContentItem(
+            content: author2Work,
+            publishedAt: author2Work.date,
+          ),
+          author2Topic,
+        ],
+      );
+      final profiles = _TrackingProfileRepository(
+        followingUsers: const [
+          UserProfile(101, '星野创作者', '', '', ''),
+          UserProfile(202, '声景工坊', '', '', ''),
+          UserProfile(303, '潜水画师', '', '', ''),
+        ],
+      );
+      final deps = testDependencies(resources: repo, profiles: profiles);
+      addTearDown(deps.dispose);
+      await deps.session.authorize();
+      final model = DiscoverViewModel(
+        repo,
+        profiles: profiles,
+        session: deps.session,
+      );
+      addTearDown(model.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DiscoverScreen(
+              model: model,
+              images: deps.images,
+              openResource: (_) {},
+              openTopic: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('关注'));
+      await tester.pumpAndSettle();
+
+      // Avatar strip renders above the source filter chips.
+      final stripFinder = find.byKey(const ValueKey('following-author-strip'));
+      final sourceChipFinder = find.byKey(
+        const ValueKey('following-filter-all'),
+      );
+      expect(stripFinder, findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('following-author-all')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('following-author-101')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('following-author-202')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('following-author-303')),
+        findsOneWidget,
+      );
+      expect(
+        tester.getTopLeft(stripFinder).dy,
+        lessThan(tester.getTopLeft(sourceChipFinder).dy),
+      );
+      expect(profiles.followingRelationsCalls, greaterThanOrEqualTo(1));
+      expect(repo.followingRequests.last, (
+        source: FollowingFeedSource.all,
+        authorId: null,
+      ));
+      expect(
+        find.byKey(const ValueKey('following-content-card-701')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('following-content-card-702')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('following-topic-card-703')),
+        findsOneWidget,
+      );
+
+      // Select creator 202 -> reloads with authorId: 202.
+      await tester.tap(find.byKey(const ValueKey('following-author-202')));
+      await tester.pumpAndSettle();
+      expect(repo.followingRequests.last, (
+        source: FollowingFeedSource.all,
+        authorId: 202,
+      ));
+      expect(
+        find.byKey(const ValueKey('following-content-card-701')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('following-content-card-702')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('following-topic-card-703')),
+        findsOneWidget,
+      );
+
+      // Switch source filter to 作品 -> preserves authorId: 202.
+      await tester.tap(find.byKey(const ValueKey('following-filter-content')));
+      await tester.pumpAndSettle();
+      expect(repo.followingRequests.last, (
+        source: FollowingFeedSource.content,
+        authorId: 202,
+      ));
+      expect(
+        find.byKey(const ValueKey('following-content-card-702')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('following-topic-card-703')),
+        findsNothing,
+      );
+
+      // Switch creator to 101 -> preserves source filter 作品.
+      await tester.tap(find.byKey(const ValueKey('following-author-101')));
+      await tester.pumpAndSettle();
+      expect(repo.followingRequests.last, (
+        source: FollowingFeedSource.content,
+        authorId: 101,
+      ));
+      expect(
+        find.byKey(const ValueKey('following-content-card-701')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('following-content-card-702')),
+        findsNothing,
+      );
+
+      // Clear back to All -> resets authorId to null while preserving source filter 作品.
+      await tester.tap(find.byKey(const ValueKey('following-author-all')));
+      await tester.pumpAndSettle();
+      expect(repo.followingRequests.last, (
+        source: FollowingFeedSource.content,
+        authorId: null,
+      ));
+      expect(
+        find.byKey(const ValueKey('following-content-card-701')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('following-content-card-702')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('following-topic-card-703')),
+        findsNothing,
+      );
+
+      // Select creator 303 with no items -> shows author-scoped empty state and clear button.
+      await tester.tap(find.byKey(const ValueKey('following-author-303')));
+      await tester.pumpAndSettle();
+      expect(repo.followingRequests.last, (
+        source: FollowingFeedSource.content,
+        authorId: 303,
+      ));
+      expect(find.text('潜水画师 最近还没有发布新作品'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey('following-clear-author-filter')),
+      );
+      await tester.pumpAndSettle();
+      expect(repo.followingRequests.last, (
+        source: FollowingFeedSource.content,
+        authorId: null,
+      ));
+      expect(
+        find.byKey(const ValueKey('following-content-card-701')),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     },
   );
