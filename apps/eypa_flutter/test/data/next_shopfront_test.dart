@@ -127,6 +127,50 @@ void main() {
   );
 
   test(
+    'NextCommerceRepository.products serializes sales_desc and rating_desc sort query parameters',
+    () async {
+      final recordedQueries = <Map<String, String>>[];
+      final fixture = NextFixture((request) {
+        if (request.url.path == '/api/v1/commerce/storefront/products') {
+          recordedQueries.add(
+            Map<String, String>.from(request.url.queryParameters),
+          );
+          return numbered(const []);
+        }
+        throw StateError('Unexpected ${request.method} ${request.url.path}');
+      });
+      addTearDown(fixture.dispose);
+
+      final repo = NextCommerceRepository(fixture.client);
+
+      await repo.products(1, sort: StorefrontSort.salesDesc);
+      expect(recordedQueries.last['sort'], 'sales_desc');
+
+      await repo.products(1, sort: StorefrontSort.ratingDesc);
+      expect(recordedQueries.last['sort'], 'rating_desc');
+
+      await repo.products(1, merchantId: '7', sort: StorefrontSort.salesDesc);
+      expect(recordedQueries.last, {
+        'page': '1',
+        'size': '20',
+        'sort': 'sales_desc',
+        'merchantId': '7',
+      });
+
+      await repo.products(1, merchantId: '7', sort: StorefrontSort.ratingDesc);
+      expect(recordedQueries.last, {
+        'page': '1',
+        'size': '20',
+        'sort': 'rating_desc',
+        'merchantId': '7',
+      });
+
+      await repo.products(1, sort: StorefrontSort.priceDesc);
+      expect(recordedQueries.last['sort'], 'price_desc');
+    },
+  );
+
+  test(
     'NextCommerceRepository.getShop fetches shop detail and surfaces 404 for closed shops',
     () async {
       final fixture = NextFixture((request) {
