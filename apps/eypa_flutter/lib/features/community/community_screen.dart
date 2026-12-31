@@ -86,6 +86,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
           imagePicker: model.imagePicker,
           onUploadImage: model.uploadTopicImage,
           imageCache: widget.images,
+          onSearchMentionUsers: model.profiles == null
+              ? null
+              : model.searchMentionUsers,
           onSubmit: model.createTopic,
         ),
       ),

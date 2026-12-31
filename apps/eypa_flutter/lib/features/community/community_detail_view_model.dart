@@ -161,6 +161,15 @@ class CommunityDetailViewModel extends SessionViewModel {
   Future<String> uploadTopicImage(UploadableImage image) =>
       repository.uploadTopicImage(image);
 
+  Future<List<UserProfile>> searchMentionUsers(String query) async {
+    final repo = profiles;
+    final trimmed = query.trim();
+    if (disposed || repo == null || trimmed.isEmpty) return const [];
+    final slice = await repo.searchUsers(1, trimmed);
+    if (disposed) return const [];
+    return List.unmodifiable(slice.items.take(8));
+  }
+
   Future<CommunityPost> updateTopic(UpdateForumTopic patch) async {
     final token = revision;
     final updated = await repository.updateTopic(summary.id, patch);

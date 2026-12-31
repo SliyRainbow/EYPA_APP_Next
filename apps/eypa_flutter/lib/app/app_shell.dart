@@ -100,6 +100,7 @@ class _AppShellState extends State<AppShell> {
         final community = CommunityViewModel(
           services.community,
           session: services.session,
+          profiles: services.profiles,
           smileyCategories: List.from(smileyCaps),
           imagePicker: services.imagePicker,
         );

@@ -286,6 +286,7 @@ class AppRouter {
         ),
         onLogin: () => login(context),
         onOpenTopic: (topic) => community(context, topic, onChanged: onChanged),
+        onOpenTag: (tag) => discover(context, initialTag: tag),
       ),
     );
     if (owner != dependencies.session.generation || !detailModel.changed) {

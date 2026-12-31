@@ -6,18 +6,22 @@ import '../../domain/models/community_post.dart';
 import '../../domain/models/message_content.dart';
 import '../../domain/models/page_slice.dart';
 import '../../domain/models/user_center.dart';
+import '../../domain/models/user_profile.dart';
 import '../../domain/repositories/community_repository.dart';
+import '../../domain/repositories/profile_repository.dart';
 import '../../platform/images/image_picker_service.dart';
 
 class CommunityViewModel extends PagedListViewModel<CommunityPost> {
   CommunityViewModel(
     CommunityRepository repository, {
     Session? session,
+    ProfileRepository? profiles,
     List<SmileyCategory> smileyCategories = const [],
     ImagePickerService? imagePicker,
   }) : this._(
          _CommunityQuery(repository),
          session: session,
+         profiles: profiles,
          smileyCategories: smileyCategories,
          imagePicker: imagePicker,
        );
@@ -25,6 +29,7 @@ class CommunityViewModel extends PagedListViewModel<CommunityPost> {
   CommunityViewModel._(
     this._query, {
     this.session,
+    this.profiles,
     this.smileyCategories = const [],
     this.imagePicker,
   }) : super(_query.fetch, (post) => post.id) {
@@ -48,10 +53,20 @@ class CommunityViewModel extends PagedListViewModel<CommunityPost> {
 
   final _CommunityQuery _query;
   final Session? session;
+  final ProfileRepository? profiles;
   final List<SmileyCategory> smileyCategories;
   final ImagePickerService? imagePicker;
 
   CommunityRepository get repository => _query.repository;
+
+  Future<List<UserProfile>> searchMentionUsers(String query) async {
+    final repo = profiles;
+    final trimmed = query.trim();
+    if (_closed || repo == null || trimmed.isEmpty) return const [];
+    final slice = await repo.searchUsers(1, trimmed);
+    if (_closed) return const [];
+    return List.unmodifiable(slice.items.take(8));
+  }
 
   Future<String> uploadTopicImage(UploadableImage image) =>
       _query.repository.uploadTopicImage(image);
