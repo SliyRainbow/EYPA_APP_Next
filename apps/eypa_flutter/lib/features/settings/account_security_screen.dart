@@ -112,6 +112,14 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
     _showFeedback(error ?? '已下线所有其他设备');
   }
 
+  Future<void> _openWebSecurityCenter() async {
+    final error = await _model.openWebSecurityPage();
+    if (!mounted) return;
+    if (error != null) {
+      _showFeedback(error);
+    }
+  }
+
   Widget _card(ColorScheme scheme, {required Widget child}) => DecoratedBox(
     decoration: BoxDecoration(
       borderRadius: BorderRadius.circular(18),
@@ -239,6 +247,20 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
                                 _model.sessions[i],
                               ),
                             ],
+                          const SizedBox(height: 20),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
+                            child: Text(
+                              '密码与邮箱安全',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: scheme.primary,
+                                letterSpacing: 0.2,
+                              ),
+                            ),
+                          ),
+                          _buildCredentialSecurityCard(theme, scheme),
                         ],
                       ),
                     ),
@@ -246,6 +268,149 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen> {
                 ),
         );
       },
+    );
+  }
+
+  Widget _buildCredentialSecurityCard(ThemeData theme, ColorScheme scheme) {
+    final isDark = scheme.brightness == Brightness.dark;
+    final busy = _model.openingWebPage;
+    return _card(
+      scheme,
+      child: Column(
+        key: const ValueKey('security-credentials-card'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildCredentialActionRow(
+            key: const ValueKey('security-change-password-tile'),
+            theme: theme,
+            scheme: scheme,
+            isDark: isDark,
+            icon: Icons.lock_reset_rounded,
+            title: '修改密码',
+            subtitle: '前往网页安全中心修改登录密码',
+            busy: busy,
+            onTap: busy ? null : _openWebSecurityCenter,
+          ),
+          Divider(
+            height: 1,
+            indent: 16,
+            endIndent: 16,
+            color: scheme.outlineVariant.withValues(alpha: 0.5),
+          ),
+          _buildCredentialActionRow(
+            key: const ValueKey('security-manage-email-tile'),
+            theme: theme,
+            scheme: scheme,
+            isDark: isDark,
+            icon: Icons.mark_email_read_outlined,
+            title: '管理邮箱',
+            subtitle: '前往网页安全中心绑定或更换安全邮箱',
+            busy: busy,
+            onTap: busy ? null : _openWebSecurityCenter,
+          ),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+            color: scheme.surfaceContainerHighest.withValues(
+              alpha: isDark ? 0.28 : 0.45,
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Icon(
+                    Icons.shield_outlined,
+                    size: 15,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '为保障账号安全，密码与邮箱等敏感凭据变更将在系统浏览器中打开网页安全中心完成，客户端不会触碰您的登录密码。',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                      height: 1.45,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCredentialActionRow({
+    required Key key,
+    required ThemeData theme,
+    required ColorScheme scheme,
+    required bool isDark,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required bool busy,
+    required VoidCallback? onTap,
+  }) {
+    return InkWell(
+      key: key,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 14),
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: scheme.secondaryContainer.withValues(
+                  alpha: isDark ? 0.48 : 0.62,
+                ),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(icon, size: 20, color: scheme.onSecondaryContainer),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            busy
+                ? SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: scheme.primary,
+                    ),
+                  )
+                : Icon(
+                    Icons.open_in_browser_outlined,
+                    size: 20,
+                    color: scheme.onSurfaceVariant,
+                  ),
+          ],
+        ),
+      ),
     );
   }
 

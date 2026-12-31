@@ -80,7 +80,7 @@ class AuthenticatedUser {
   final String credential;
 }
 
-enum AccountWebPage { registration, passwordReset }
+enum AccountWebPage { registration, passwordReset, accountSecurity }
 
 enum AuthMode { login, register, forgotPassword }
 

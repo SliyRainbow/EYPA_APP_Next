@@ -4,6 +4,7 @@ import 'package:eypa/core/network/api_client.dart';
 import 'package:eypa/data/demo/memory_token_store.dart';
 import 'package:eypa/design_system/app_theme.dart';
 import 'package:eypa/domain/models/active_session.dart';
+import 'package:eypa/domain/models/user_profile.dart';
 import 'package:eypa/features/settings/account_security_screen.dart';
 import 'package:eypa/features/settings/account_security_view_model.dart';
 import 'package:eypa/features/settings/settings_screen.dart';
@@ -46,8 +47,15 @@ class _FakeSessionAccountRepository extends AccountFixture {
   Object? listError;
   Object? revokeError;
   Object? revokeOthersError;
+  Object? openWebPageError;
   final revokedIds = <String>[];
   int revokeOthersCalls = 0;
+
+  @override
+  Future<void> openWebPage(AccountWebPage page) async {
+    if (openWebPageError != null) throw openWebPageError!;
+    await super.openWebPage(page);
+  }
 
   @override
   Future<List<ActiveSession>> listActiveSessions() async {
@@ -283,6 +291,98 @@ void main() {
         find.byKey(const ValueKey('session-card-sess-web')),
         findsOneWidget,
       );
+    });
+
+    testWidgets(
+      'renders Password & Email Security card and launches external browser handoff',
+      (tester) async {
+        final repo = _FakeSessionAccountRepository();
+        final session = Session(repo, MemoryTokenStore());
+        addTearDown(session.dispose);
+        await session.login('first', 'password');
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: AccountSecurityScreen(
+              accounts: repo,
+              session: session,
+              onLogin: () {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final card = find.byKey(const ValueKey('security-credentials-card'));
+        await tester.scrollUntilVisible(
+          card,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('密码与邮箱安全'), findsOneWidget);
+        expect(find.text('修改密码'), findsOneWidget);
+        expect(find.text('管理邮箱'), findsOneWidget);
+        expect(find.textContaining('系统浏览器中打开网页安全中心'), findsOneWidget);
+
+        final changePasswordTile = find.byKey(
+          const ValueKey('security-change-password-tile'),
+        );
+        await tester.ensureVisible(changePasswordTile);
+        await tester.tap(changePasswordTile);
+        await tester.pumpAndSettle();
+
+        final manageEmailTile = find.byKey(
+          const ValueKey('security-manage-email-tile'),
+        );
+        await tester.ensureVisible(manageEmailTile);
+        await tester.tap(manageEmailTile);
+        await tester.pumpAndSettle();
+
+        expect(repo.openedPages, [
+          AccountWebPage.accountSecurity,
+          AccountWebPage.accountSecurity,
+        ]);
+      },
+    );
+
+    testWidgets('shows error SnackBar when launching web security page fails', (
+      tester,
+    ) async {
+      final repo = _FakeSessionAccountRepository()
+        ..openWebPageError = const ApiException('离线演示不执行账号操作');
+      final session = Session(repo, MemoryTokenStore());
+      addTearDown(session.dispose);
+      await session.login('first', 'password');
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: AccountSecurityScreen(
+            accounts: repo,
+            session: session,
+            onLogin: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final changePasswordTile = find.byKey(
+        const ValueKey('security-change-password-tile'),
+      );
+      await tester.scrollUntilVisible(
+        changePasswordTile,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(changePasswordTile);
+      await tester.pumpAndSettle();
+
+      expect(find.text('离线演示不执行账号操作'), findsOneWidget);
+      expect(repo.openedPages, isEmpty);
     });
   });
 
