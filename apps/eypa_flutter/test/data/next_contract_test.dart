@@ -132,10 +132,13 @@ void main() {
 
       await account.openWebPage(AccountWebPage.registration);
       await account.openWebPage(AccountWebPage.passwordReset);
-      expect(launcher.openedUrls.skip(1).map((u) => '${u.path}?${u.query}'), [
-        '/?auth=register',
-        '/?auth=forgot-password',
-      ]);
+      await account.openWebPage(AccountWebPage.accountSecurity);
+      expect(
+        launcher.openedUrls
+            .skip(1)
+            .map((u) => u.hasQuery ? '${u.path}?${u.query}' : u.path),
+        ['/?auth=register', '/?auth=forgot-password', '/account/security'],
+      );
     },
   );
 

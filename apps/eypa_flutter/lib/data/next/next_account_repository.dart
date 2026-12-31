@@ -140,13 +140,18 @@ class NextAccountRepository
 
   @override
   Future<void> openWebPage(AccountWebPage page) {
-    final mode = switch (page) {
-      AccountWebPage.registration => 'register',
-      AccountWebPage.passwordReset => 'forgot-password',
+    final uri = switch (page) {
+      AccountWebPage.registration =>
+        api.baseUri.resolve('/').replace(queryParameters: {'auth': 'register'}),
+      AccountWebPage.passwordReset =>
+        api.baseUri
+            .resolve('/')
+            .replace(queryParameters: {'auth': 'forgot-password'}),
+      AccountWebPage.accountSecurity => api.baseUri.resolve(
+        '/account/security',
+      ),
     };
-    return oauth.openBrowser(
-      api.baseUri.resolve('/').replace(queryParameters: {'auth': mode}),
-    );
+    return oauth.openBrowser(uri);
   }
 
   @override
