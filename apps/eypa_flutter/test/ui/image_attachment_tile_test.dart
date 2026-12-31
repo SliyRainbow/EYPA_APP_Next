@@ -189,4 +189,70 @@ void main() {
     expect(find.byType(MediaImage), findsNothing);
     expect(find.byType(Image), findsOneWidget);
   });
+
+  testWidgets(
+    'bounds Image.memory preview decode width via ResizeImage across DPR values',
+    (tester) async {
+      final bytes = Uint8List.fromList(const [
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, //
+        0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+        0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41,
+        0x54, 0x08, 0xD7, 0x63, 0xB8, 0x9B, 0xEE, 0x1F,
+        0x00, 0x03, 0x5F, 0x01, 0xA8, 0x7C, 0x1E, 0x4D,
+        0x1B, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
+        0x44, 0xAE, 0x42, 0x60, 0x82,
+      ]);
+      final item = ImageAttachmentItem(
+        id: 'mem-dpr',
+        status: ImageAttachmentStatus.uploaded,
+        source: UploadableImage(
+          bytes: bytes,
+          fileName: 'photo.png',
+          mimeType: 'image/png',
+        ),
+      );
+
+      Future<ResizeImage> pumpAtDpr(double dpr, {double size = 68}) async {
+        await tester.pumpWidget(
+          MediaQuery(
+            data: MediaQueryData(devicePixelRatio: dpr),
+            child: MaterialApp(
+              home: Scaffold(
+                body: ImageAttachmentTile(
+                  item: item,
+                  keyPrefix: 'comment-image',
+                  size: size,
+                  onRetry: () {},
+                  onRemove: () {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        final image = tester.widget<Image>(find.byType(Image));
+        expect(image.image, isA<ResizeImage>());
+        final resized = image.image as ResizeImage;
+        expect(resized.imageProvider, isA<MemoryImage>());
+        final memory = resized.imageProvider as MemoryImage;
+        expect(memory.bytes, same(bytes));
+        return resized;
+      }
+
+      // Low DPR clamps to minimum 136 px.
+      expect((await pumpAtDpr(1.0, size: 68)).width, 136);
+      expect((await pumpAtDpr(0.5, size: 88)).width, 136);
+
+      // Standard DPR scales with tile size (68 * 3 = 204, 88 * 3 = 264).
+      expect((await pumpAtDpr(3.0, size: 68)).width, 204);
+      expect((await pumpAtDpr(3.0, size: 88)).width, 264);
+
+      // High DPR clamps to maximum 360 px.
+      expect((await pumpAtDpr(6.0, size: 68)).width, 360);
+      expect((await pumpAtDpr(6.0, size: 88)).width, 360);
+    },
+  );
 }

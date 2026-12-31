@@ -38,12 +38,13 @@ class ImageAttachmentTile extends StatelessWidget {
     child: Icon(Icons.image_outlined, color: scheme.onSurfaceVariant),
   );
 
-  Widget _buildPreview(ColorScheme scheme) {
+  Widget _buildPreview(ColorScheme scheme, int cacheWidth) {
     final bytes = item.source?.bytes;
     if (bytes != null && bytes.isNotEmpty) {
       return Image.memory(
         bytes,
         fit: BoxFit.cover,
+        cacheWidth: cacheWidth,
         errorBuilder: (_, _, _) => _placeholder(scheme),
       );
     }
@@ -58,6 +59,9 @@ class ImageAttachmentTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final cacheWidth = (size * MediaQuery.devicePixelRatioOf(context))
+        .ceil()
+        .clamp(136, 360);
     return SizedBox(
       key: ValueKey('$keyPrefix-tile-${item.id}'),
       width: size,
@@ -67,7 +71,7 @@ class ImageAttachmentTile extends StatelessWidget {
         children: [
           ClipRRect(
             borderRadius: BorderRadius.circular(10),
-            child: _buildPreview(scheme),
+            child: _buildPreview(scheme, cacheWidth),
           ),
           if (item.status == ImageAttachmentStatus.uploading)
             ClipRRect(

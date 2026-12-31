@@ -808,6 +808,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                                   width: 48,
                                   height: 48,
                                   fit: BoxFit.cover,
+                                  cacheWidth:
+                                      (48 *
+                                              MediaQuery.devicePixelRatioOf(
+                                                context,
+                                              ))
+                                          .ceil()
+                                          .clamp(96, 240),
                                   errorBuilder: (_, _, _) => const SizedBox(
                                     width: 48,
                                     height: 48,
