@@ -232,9 +232,14 @@ class LiteratureReaderViewModel extends SessionViewModel {
   void flushProgress({bool force = false}) {
     _syncTimer?.cancel();
     _syncTimer = null;
-    if (disposed || identityInvalid || chapter == null) return;
-    if (!force && !_dirtyProgress) return;
-    _persistCurrentProgress(_now());
+    if (disposed || identityInvalid || chapter == null) {
+      unawaited(settings?.flushPersistence());
+      return;
+    }
+    if (force || _dirtyProgress) {
+      _persistCurrentProgress(_now());
+    }
+    unawaited(settings?.flushPersistence());
   }
 
   void _persistCurrentProgress(DateTime timestamp) {

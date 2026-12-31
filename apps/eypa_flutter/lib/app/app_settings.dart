@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../domain/models/danmaku_settings.dart';
 import '../domain/models/literature.dart';
@@ -38,13 +39,22 @@ enum MusicRepeatMode {
 }
 
 class AppSettings extends ChangeNotifier {
-  AppSettings({PreferencesStore? store}) : _store = store;
+  AppSettings({
+    PreferencesStore? store,
+    Duration persistDebounce = defaultPersistDebounce,
+  }) : _store = store,
+       _persistDebounce = persistDebounce;
 
   static const int maxLocalReadingProgressEntries = 80;
   static const int _maxPayloadBytes = 16000;
+  static const Duration defaultPersistDebounce = Duration(milliseconds: 500);
 
   final PreferencesStore? _store;
-  ThemeMode _themeMode = ThemeMode.system;
+  final Duration _persistDebounce;
+  final ValueNotifier<ThemeMode> _themeModeNotifier = ValueNotifier<ThemeMode>(
+    ThemeMode.system,
+  );
+  final ValueNotifier<int> _readingProgressNotifier = ValueNotifier<int>(0);
   double _readerFontSize = 17;
   double _readerLineHeight = 1.75;
   ReaderPaperPreset _readerPaper = ReaderPaperPreset.followTheme;
@@ -57,9 +67,14 @@ class AppSettings extends ChangeNotifier {
   PlaybackResumeHistory _resumeHistory = PlaybackResumeHistory();
   SearchHistory _searchHistory = SearchHistory();
   final Map<int, LiteratureReadingProgress> _readingProgress = {};
+  Timer? _persistTimer;
+  bool _persistDirty = false;
   bool _disposed = false;
 
-  ThemeMode get themeMode => _themeMode;
+  ThemeMode get themeMode => _themeModeNotifier.value;
+  ValueListenable<ThemeMode> get themeModeListenable => _themeModeNotifier;
+  ValueListenable<int> get readingProgressListenable =>
+      _readingProgressNotifier;
   double get readerFontSize => _readerFontSize;
   double get readerLineHeight => _readerLineHeight;
   ReaderPaperPreset get readerPaper => _readerPaper;
@@ -116,13 +131,14 @@ class AppSettings extends ChangeNotifier {
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return;
       var changed = false;
+      var readingProgressChanged = false;
       final modeName = decoded['themeMode'];
       if (modeName is String) {
         final parsed = ThemeMode.values
             .where((item) => item.name == modeName)
             .firstOrNull;
-        if (parsed != null && parsed != _themeMode) {
-          _themeMode = parsed;
+        if (parsed != null && parsed != _themeModeNotifier.value) {
+          _themeModeNotifier.value = parsed;
           changed = true;
         }
       }
@@ -243,11 +259,13 @@ class AppSettings extends ChangeNotifier {
           );
           if (merged != null && merged != existing) {
             _readingProgress[articleId] = merged;
+            readingProgressChanged = true;
             changed = true;
           }
         }
         _pruneReadingProgress();
       }
+      if (readingProgressChanged) _readingProgressNotifier.value++;
       if (changed) notifyListeners();
     } on FormatException {
       // Ignore malformed historical local preference payload.
@@ -255,6 +273,7 @@ class AppSettings extends ChangeNotifier {
   }
 
   void saveReadingProgress(LiteratureReadingProgress progress) {
+    if (_disposed) return;
     if (progress.articleId <= 0 || progress.chapterId <= 0) return;
     final existing = _readingProgress[progress.articleId];
     if (existing != null && existing.updatedAt.isAfter(progress.updatedAt)) {
@@ -263,12 +282,15 @@ class AppSettings extends ChangeNotifier {
     if (existing == progress) return;
     _readingProgress[progress.articleId] = progress;
     _pruneReadingProgress();
-    _notifyAndPersist();
+    _readingProgressNotifier.value++;
+    _scheduleDebouncedPersist();
   }
 
   void clearReadingProgress(int articleId) {
+    if (_disposed) return;
     if (_readingProgress.remove(articleId) == null) return;
-    _notifyAndPersist();
+    _readingProgressNotifier.value++;
+    _scheduleDebouncedPersist();
   }
 
   void _pruneReadingProgress() {
@@ -329,8 +351,8 @@ class AppSettings extends ChangeNotifier {
       };
 
   void setThemeMode(ThemeMode value) {
-    if (_themeMode == value) return;
-    _themeMode = value;
+    if (_disposed || _themeModeNotifier.value == value) return;
+    _themeModeNotifier.value = value;
     _notifyAndPersist();
   }
 
@@ -394,7 +416,7 @@ class AppSettings extends ChangeNotifier {
     Map<String, dynamic> buildMap(
       Iterable<MapEntry<int, LiteratureReadingProgress>> entries,
     ) => {
-      'themeMode': _themeMode.name,
+      'themeMode': _themeModeNotifier.value.name,
       'readerFontSize': _readerFontSize,
       'readerLineHeight': _readerLineHeight,
       'readerPaper': _readerPaper.name,
@@ -442,16 +464,47 @@ class AppSettings extends ChangeNotifier {
     return payload;
   }
 
+  Future<void> flushPersistence() {
+    _persistTimer?.cancel();
+    _persistTimer = null;
+    if (_disposed || !_persistDirty) return Future.value();
+    return _persistNow();
+  }
+
   void _notifyAndPersist() {
     if (_disposed) return;
     notifyListeners();
     _persist();
   }
 
+  void _scheduleDebouncedPersist() {
+    if (_disposed || _store == null) return;
+    _persistDirty = true;
+    _persistTimer?.cancel();
+    if (_persistDebounce <= Duration.zero) {
+      _persistTimer = null;
+      unawaited(_persistNow());
+      return;
+    }
+    _persistTimer = Timer(_persistDebounce, () {
+      _persistTimer = null;
+      if (_disposed || !_persistDirty) return;
+      unawaited(_persistNow());
+    });
+  }
+
   void _persist() {
+    if (_disposed || _store == null) return;
+    _persistTimer?.cancel();
+    _persistTimer = null;
+    unawaited(_persistNow());
+  }
+
+  Future<void> _persistNow() {
     final store = _store;
-    if (_disposed || store == null) return;
-    unawaited(store.write(_encodePayload()));
+    if (_disposed || store == null) return Future.value();
+    _persistDirty = false;
+    return store.write(_encodePayload());
   }
 
   static bool _listEquals(List<String> a, List<String> b) {
@@ -464,7 +517,19 @@ class AppSettings extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (_disposed) return;
+    _persistTimer?.cancel();
+    _persistTimer = null;
+    if (_persistDirty) {
+      _persistDirty = false;
+      final store = _store;
+      if (store != null) {
+        unawaited(store.write(_encodePayload()));
+      }
+    }
     _disposed = true;
+    _themeModeNotifier.dispose();
+    _readingProgressNotifier.dispose();
     super.dispose();
   }
 }

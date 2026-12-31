@@ -209,6 +209,7 @@ void main() {
           ),
         );
       }
+      await settings.flushPersistence();
       final raw = await store.read();
       expect(raw, isNotNull);
       expect(raw!.length, lessThanOrEqualTo(16384));
