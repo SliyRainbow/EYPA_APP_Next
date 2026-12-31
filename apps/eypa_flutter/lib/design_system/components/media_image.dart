@@ -9,16 +9,37 @@ class MediaImage extends StatefulWidget {
     required this.cache,
     this.fit = BoxFit.cover,
     this.semanticLabel,
-    this.decodeWidth = 960,
+    this.decodeWidth,
     this.priority = ImageLoadPriority.normal,
   });
+
+  static const int defaultDecodeWidth = 960;
+  static const int _minDecodeWidth = 64;
+  static const int _maxDecodeWidth = 1280;
+  static const int _decodeWidthBucket = 64;
 
   final String source;
   final MediaImageCache cache;
   final BoxFit fit;
   final String? semanticLabel;
-  final int decodeWidth;
+  final int? decodeWidth;
   final ImageLoadPriority priority;
+
+  static int _deriveDecodeWidth(double maxWidth, double devicePixelRatio) {
+    if (!maxWidth.isFinite ||
+        maxWidth <= 0 ||
+        !devicePixelRatio.isFinite ||
+        devicePixelRatio <= 0) {
+      return defaultDecodeWidth;
+    }
+    final physicalPixels = maxWidth * devicePixelRatio;
+    if (!physicalPixels.isFinite || physicalPixels <= 0) {
+      return defaultDecodeWidth;
+    }
+    final bucketed =
+        (physicalPixels / _decodeWidthBucket).ceil() * _decodeWidthBucket;
+    return bucketed.clamp(_minDecodeWidth, _maxDecodeWidth);
+  }
 
   @override
   State<MediaImage> createState() => _MediaImageState();
@@ -112,14 +133,13 @@ class _MediaImageState extends State<MediaImage> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildImage(BuildContext context, int decodeWidth) {
     if (widget.source.startsWith('asset:')) {
       return Image.asset(
         widget.source.substring(6),
         fit: widget.fit,
         semanticLabel: widget.semanticLabel,
-        cacheWidth: widget.decodeWidth,
+        cacheWidth: decodeWidth,
         errorBuilder: (context, error, stack) =>
             _placeholder(context, failed: true),
       );
@@ -130,7 +150,7 @@ class _MediaImageState extends State<MediaImage> {
       key: ValueKey(reference.identity),
       image: ScrollAwareImageProvider(
         context: _scrollContext,
-        imageProvider: AuthorizedImageProvider(reference, widget.decodeWidth),
+        imageProvider: AuthorizedImageProvider(reference, decodeWidth),
       ),
       fit: widget.fit,
       semanticLabel: widget.semanticLabel,
@@ -141,6 +161,24 @@ class _MediaImageState extends State<MediaImage> {
       },
       errorBuilder: (context, error, stack) =>
           _placeholder(context, failed: true),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.source.startsWith('asset:') && _reference == null) {
+      return _placeholder(context, failed: _failed);
+    }
+    final explicitDecodeWidth = widget.decodeWidth;
+    if (explicitDecodeWidth != null) {
+      return _buildImage(context, explicitDecodeWidth);
+    }
+    final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
+    return LayoutBuilder(
+      builder: (context, constraints) => _buildImage(
+        context,
+        MediaImage._deriveDecodeWidth(constraints.maxWidth, devicePixelRatio),
+      ),
     );
   }
 }
