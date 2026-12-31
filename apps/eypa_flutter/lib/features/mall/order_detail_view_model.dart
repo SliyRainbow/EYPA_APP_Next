@@ -6,6 +6,7 @@ import '../../domain/models/user_profile.dart';
 import '../../domain/repositories/commerce_repository.dart';
 import '../../domain/repositories/profile_repository.dart';
 import '../../platform/oauth/oauth_launcher.dart';
+import '../commerce/online_payment_support.dart';
 
 enum OrderAction { cancel, payPoints, payBalance, confirm }
 
@@ -195,15 +196,13 @@ class OrderDetailViewModel extends SessionViewModel {
 
   Future<void> _loadChannels(int token) async {
     try {
-      final available = await repository.paymentChannels();
+      final loaded = await loadOnlinePaymentChannels(
+        repository,
+        currentSelection: selectedChannel,
+      );
       if (token != revision) return;
-      channels = available;
-      if (available.isEmpty) {
-        selectedChannel = null;
-      } else if (selectedChannel == null ||
-          !available.contains(selectedChannel)) {
-        selectedChannel = available.first;
-      }
+      channels = loaded.channels;
+      selectedChannel = loaded.selectedChannel;
     } catch (_) {
       if (token != revision) return;
       channels = const [];
@@ -254,7 +253,17 @@ class OrderDetailViewModel extends SessionViewModel {
         awaitingOnlinePayment = false;
       }
       if (action == OrderAction.payPoints || action == OrderAction.payBalance) {
-        unawaited(_refreshProfile(token));
+        unawaited(
+          refreshSessionProfile(
+            profiles: profiles,
+            session: session,
+            isValid: () => token == revision,
+            onSynced: (refreshed) {
+              profile = refreshed;
+              notifyListeners();
+            },
+          ),
+        );
       }
       return switch (action) {
         OrderAction.cancel => '订单已取消',
@@ -316,7 +325,17 @@ class OrderDetailViewModel extends SessionViewModel {
       order = initiation.order;
       if (!initiation.order.canPay) {
         awaitingOnlinePayment = false;
-        unawaited(_refreshProfile(token));
+        unawaited(
+          refreshSessionProfile(
+            profiles: profiles,
+            session: session,
+            isValid: () => token == revision,
+            onSynced: (refreshed) {
+              profile = refreshed;
+              notifyListeners();
+            },
+          ),
+        );
         return '订单支付状态已更新';
       }
       final launchUri = OAuthLauncher.parseValidHttpsLaunchUrl(
@@ -362,7 +381,17 @@ class OrderDetailViewModel extends SessionViewModel {
       order = updated;
       if (!updated.canPay) {
         awaitingOnlinePayment = false;
-        unawaited(_refreshProfile(token));
+        unawaited(
+          refreshSessionProfile(
+            profiles: profiles,
+            session: session,
+            isValid: () => token == revision,
+            onSynced: (refreshed) {
+              profile = refreshed;
+              notifyListeners();
+            },
+          ),
+        );
         return updated.status == OrderStatus.paid
             ? '支付成功，订单状态已更新'
             : '订单状态已更新为${updated.status.label}';
@@ -441,21 +470,6 @@ class OrderDetailViewModel extends SessionViewModel {
         busy = false;
         notifyListeners();
       }
-    }
-  }
-
-  Future<void> _refreshProfile(int token) async {
-    final repo = profiles;
-    if (repo == null) return;
-    try {
-      final refreshed = await repo.getMyProfile();
-      if (token == revision) {
-        profile = refreshed;
-        session.syncProfile(refreshed);
-        notifyListeners();
-      }
-    } catch (_) {
-      /* Profile balance refresh is best-effort after settlement. */
     }
   }
 }

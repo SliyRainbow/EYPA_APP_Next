@@ -7,6 +7,8 @@ import '../../domain/models/commerce.dart';
 import '../../domain/repositories/commerce_repository.dart';
 import '../../domain/repositories/profile_repository.dart';
 import '../../platform/oauth/oauth_launcher.dart';
+import '../commerce/online_payment_support.dart';
+import '../commerce/payment_channel_selector.dart';
 
 class PendingWalletRecharge {
   const PendingWalletRecharge({required this.payNo, required this.amount});
@@ -58,8 +60,7 @@ class WalletRechargeSheet extends StatefulWidget {
   State<WalletRechargeSheet> createState() => _WalletRechargeSheetState();
 }
 
-class _WalletRechargeSheetState extends State<WalletRechargeSheet>
-    with WidgetsBindingObserver {
+class _WalletRechargeSheetState extends State<WalletRechargeSheet> {
   static const _presetAmounts = <String>[
     '10.00',
     '30.00',
@@ -81,7 +82,7 @@ class _WalletRechargeSheetState extends State<WalletRechargeSheet>
   bool _syncing = false;
   String? _statusMessage;
   String? _errorMessage;
-  StreamSubscription<Uri>? _paymentCallbackSub;
+  late final OnlinePaymentReturnObserver _paymentReturnObserver;
 
   bool get _sessionValid =>
       widget.session.generation == _generation && widget.session.isLoggedIn;
@@ -90,19 +91,19 @@ class _WalletRechargeSheetState extends State<WalletRechargeSheet>
   void initState() {
     super.initState();
     _pending = widget.initialPending;
-    WidgetsBinding.instance.addObserver(this);
     widget.session.addListener(_onSessionChanged);
-    _paymentCallbackSub = widget.oauth?.paymentCallbacks.listen(
-      _onPaymentCallback,
+    _paymentReturnObserver = OnlinePaymentReturnObserver(
+      oauth: widget.oauth,
+      onResume: _onAppResumed,
+      onCallback: _onPaymentCallback,
     );
     unawaited(_loadChannels());
   }
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
+    _paymentReturnObserver.dispose();
     widget.session.removeListener(_onSessionChanged);
-    unawaited(_paymentCallbackSub?.cancel());
     _amountController.dispose();
     super.dispose();
   }
@@ -114,9 +115,8 @@ class _WalletRechargeSheetState extends State<WalletRechargeSheet>
     }
   }
 
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _pending != null) {
+  void _onAppResumed() {
+    if (_pending != null) {
       unawaited(_syncRecharge(automatic: true));
     }
   }
@@ -139,11 +139,14 @@ class _WalletRechargeSheetState extends State<WalletRechargeSheet>
       return;
     }
     try {
-      final loaded = await widget.commerce.paymentChannels();
+      final loaded = await loadOnlinePaymentChannels(
+        widget.commerce,
+        currentSelection: _selectedChannel,
+      );
       if (!mounted || !_sessionValid) return;
       setState(() {
-        _channels = loaded;
-        _selectedChannel = loaded.isEmpty ? null : loaded.first;
+        _channels = loaded.channels;
+        _selectedChannel = loaded.selectedChannel;
         _loadingChannels = false;
       });
     } catch (e) {
@@ -252,7 +255,11 @@ class _WalletRechargeSheetState extends State<WalletRechargeSheet>
       final result = await widget.commerce.syncWalletRecharge(active.payNo);
       if (!mounted || !_sessionValid) return;
       if (result.status.isPaid) {
-        await _refreshProfile();
+        await refreshSessionProfile(
+          profiles: widget.profiles,
+          session: widget.session,
+          isValid: () => _sessionValid,
+        );
         if (!mounted || !_sessionValid) return;
         Navigator.of(
           context,
@@ -283,19 +290,6 @@ class _WalletRechargeSheetState extends State<WalletRechargeSheet>
       if (mounted) {
         setState(() => _syncing = false);
       }
-    }
-  }
-
-  Future<void> _refreshProfile() async {
-    final repo = widget.profiles;
-    if (repo == null) return;
-    try {
-      final refreshed = await repo.getMyProfile();
-      if (_sessionValid) {
-        widget.session.syncProfile(refreshed);
-      }
-    } catch (_) {
-      /* Profile balance refresh is best-effort. */
     }
   }
 
@@ -401,19 +395,12 @@ class _WalletRechargeSheetState extends State<WalletRechargeSheet>
                   ),
                 )
               else
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final channel in _channels)
-                      ChoiceChip(
-                        label: Text(channel.label),
-                        selected: _selectedChannel == channel,
-                        onSelected: busy
-                            ? null
-                            : (_) => setState(() => _selectedChannel = channel),
-                      ),
-                  ],
+                PaymentChannelSelector(
+                  channels: _channels,
+                  selectedChannel: _selectedChannel,
+                  enabled: !busy,
+                  onSelected: (channel) =>
+                      setState(() => _selectedChannel = channel),
                 ),
               if (_pending != null) ...[
                 const SizedBox(height: 14),
