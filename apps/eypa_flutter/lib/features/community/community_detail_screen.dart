@@ -3,6 +3,7 @@ import '../../core/media/media_image_cache.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/content_report_dialog.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
+import '../../design_system/components/smiley_rich_text.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../design_system/components/user_avatar.dart';
 import '../../domain/models/community_post.dart';
@@ -729,8 +730,16 @@ class _CommunityDetailScreenState extends State<CommunityDetailScreen> {
                               ],
                             ),
                             const SizedBox(height: 4),
-                            Text(
-                              replies[i].text,
+                            Text.rich(
+                              TextSpan(
+                                children: buildMentionTextSpans(
+                                  replies[i].text,
+                                  mentionStyle: TextStyle(
+                                    color: scheme.primary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
                               maxLines: 4,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.bodyMedium?.copyWith(

@@ -49,14 +49,19 @@ class CommentFixture extends DemoCommentRepository {
     return Comment(100, 'EYPA 用户', '', text, '刚刚', authorId: 1, rawText: text);
   }
 
+  final submittedMentionIds = <List<int>>[];
+
   @override
   Future<Comment> submit(
     int postId,
     String content, {
     int parentId = 0,
     List<String> images = const [],
+    List<int> mentionUserIds = const [],
+    List<CommentMention> mentions = const [],
   }) {
     submissions.add((postId: postId, parentId: parentId, text: content));
+    submittedMentionIds.add(List<int>.from(mentionUserIds));
     return _result(content);
   }
 

@@ -82,6 +82,7 @@ class CommentsViewModel extends SessionViewModel {
   bool get canPin => capabilities?.canPin ?? true;
   bool get canFilterByAuthor => capabilities?.canFilterByAuthor ?? true;
   bool get canReport => profiles != null;
+  bool get canMention => profiles != null;
   bool get canUploadImages => imagePicker != null;
   List<SmileyCategory> get smileyCategories =>
       capabilities?.smileyCategories ?? const [];
@@ -91,10 +92,12 @@ class CommentsViewModel extends SessionViewModel {
   bool authorOnly = false, busy = false, pendingSubmitted = false;
   static const maxContentLength = 4000;
   static const maxAttachmentCount = 6;
+  static const maxMentionCount = 10;
 
   // Per-page, per-account drafts; never persisted or shared between targets.
   final _drafts = <(int?, int?), String>{};
   final _draftAttachments = <(int?, int?), List<CommentImageAttachment>>{};
+  final _draftMentions = <(int?, int?), List<CommentMention>>{};
   int _attachmentSeq = 0;
   final _childPages = <int, int>{};
   Set<int> loadingChildParents = const {};
@@ -111,6 +114,50 @@ class CommentsViewModel extends SessionViewModel {
 
   String draft({Comment? editing, Comment? replying}) =>
       _drafts[(editing?.id, replying?.id)] ?? editing?.rawText ?? '';
+
+  List<CommentMention> draftMentions({Comment? editing, Comment? replying}) =>
+      List.unmodifiable(
+        _draftMentions[(editing?.id, replying?.id)] ?? const [],
+      );
+
+  Future<List<UserProfile>> searchMentionUsers(String query) async {
+    final repo = profiles;
+    final trimmed = query.trim();
+    if (disposed || repo == null || trimmed.isEmpty) return const [];
+    final slice = await repo.searchUsers(1, trimmed);
+    if (disposed) return const [];
+    return List.unmodifiable(slice.items.take(8));
+  }
+
+  void addDraftMention(
+    CommentMention mention, {
+    required int identityGeneration,
+    Comment? editing,
+    Comment? replying,
+  }) {
+    if (disposed ||
+        !isLoggedIn ||
+        session.generation != identityGeneration ||
+        editing != null ||
+        mention.id <= 0 ||
+        mention.name.trim().isEmpty) {
+      return;
+    }
+    final key = (editing?.id, replying?.id);
+    final list = _draftMentions.putIfAbsent(key, () => <CommentMention>[]);
+    list.add(CommentMention(id: mention.id, name: mention.name.trim()));
+  }
+
+  List<int> resolvedMentionUserIds(
+    String text, {
+    Comment? editing,
+    Comment? replying,
+  }) {
+    if (editing != null) return const [];
+    final tracked = _draftMentions[(editing?.id, replying?.id)];
+    if (tracked == null || tracked.isEmpty) return const [];
+    return resolveMentionUserIds(text, tracked, maxCount: maxMentionCount);
+  }
 
   List<CommentImageAttachment> draftAttachments({
     Comment? editing,
@@ -293,6 +340,9 @@ class CommentsViewModel extends SessionViewModel {
     }
     final key = (editing?.id, replying?.id);
     _drafts.remove(key);
+    if (text.trim().isEmpty) {
+      _draftMentions.remove(key);
+    }
     if (text == (editing?.rawText ?? '')) return;
     _drafts[key] = text.characters.take(maxContentLength).toString();
     while (_drafts.length > 8) {
@@ -387,11 +437,25 @@ class CommentsViewModel extends SessionViewModel {
       if (editing != null) {
         await repository.edit(editing.id, text);
       } else {
+        final key = (editing?.id, replying?.id);
+        final trackedMentions = _draftMentions[key] ?? const <CommentMention>[];
+        final activeClaims = claimCommentMentions(text, trackedMentions);
+        final activeMentionIds = resolveMentionUserIds(
+          text,
+          trackedMentions,
+          maxCount: maxMentionCount,
+        );
+        final activeMentions = [
+          for (final claim in activeClaims)
+            CommentMention(id: claim.id, name: claim.name),
+        ];
         created = await repository.submit(
           postId,
           text,
           parentId: replying?.id ?? 0,
           images: attachedImages,
+          mentionUserIds: activeMentionIds,
+          mentions: activeMentions,
         );
       }
       if (isCurrent()) {
@@ -399,6 +463,7 @@ class CommentsViewModel extends SessionViewModel {
         final key = (editing?.id, replying?.id);
         _drafts.remove(key);
         _draftAttachments.remove(key);
+        _draftMentions.remove(key);
         _childPages.clear();
         await comments.refresh();
       }
@@ -549,6 +614,7 @@ class CommentsViewModel extends SessionViewModel {
   void onIdentityChanged() {
     _drafts.clear();
     _draftAttachments.clear();
+    _draftMentions.clear();
     _childPages.clear();
     loadingChildParents = const {};
     pendingSubmitted = false;
@@ -562,6 +628,7 @@ class CommentsViewModel extends SessionViewModel {
   void dispose() {
     _drafts.clear();
     _draftAttachments.clear();
+    _draftMentions.clear();
     _childPages.clear();
     comments.dispose();
     super.dispose();

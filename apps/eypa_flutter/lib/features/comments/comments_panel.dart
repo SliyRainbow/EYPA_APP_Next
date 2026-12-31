@@ -439,6 +439,7 @@ class _CommentsPanelState extends State<CommentsPanel> {
                       color: scheme.onSurface,
                     ),
                     selectable: true,
+                    highlightMentions: true,
                   ),
                 if (comment.images.isNotEmpty) _commentImages(comment.images),
                 const SizedBox(height: 6),
@@ -594,13 +595,17 @@ class _CommentsPanelState extends State<CommentsPanel> {
                                             color: scheme.onSurfaceVariant,
                                           ),
                                         ),
-                                        TextSpan(
-                                          text:
-                                              child.text.trim().isEmpty &&
-                                                  child.images.isNotEmpty
-                                              ? '[图片]'
-                                              : child.text,
-                                        ),
+                                        if (child.text.trim().isEmpty &&
+                                            child.images.isNotEmpty)
+                                          const TextSpan(text: '[图片]')
+                                        else
+                                          ...buildMentionTextSpans(
+                                            child.text,
+                                            mentionStyle: TextStyle(
+                                              color: scheme.primary,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
                                       ],
                                     ),
                                   ),
