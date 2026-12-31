@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:eypa/core/network/api_client.dart';
 import 'package:eypa/core/paging/paged_list_view_model.dart';
 import 'package:eypa/domain/models/page_slice.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -57,5 +60,55 @@ void main() {
     expect(model.items, isEmpty);
     await model.loadNext();
     expect(model.items, [1, 2]);
+  });
+
+  group('error formatting', () {
+    test(
+      'maps TimeoutException to friendly Chinese fallback message',
+      () async {
+        final model = PagedListViewModel<int>(
+          (_) => Future<PageSlice<int>>.error(
+            TimeoutException('request timed out'),
+          ),
+          (item) => item,
+        );
+        addTearDown(model.dispose);
+
+        await model.loadNext();
+
+        expect(model.error, '加载失败，请稍后重试');
+        expect(model.error, isNot(contains('TimeoutException')));
+        expect(model.loading, isFalse);
+      },
+    );
+
+    test('maps FormatException to friendly Chinese fallback message', () async {
+      final model = PagedListViewModel<int>(
+        (_) => Future<PageSlice<int>>.error(
+          const FormatException('Unexpected character'),
+        ),
+        (item) => item,
+      );
+      addTearDown(model.dispose);
+
+      await model.loadNext();
+
+      expect(model.error, '加载失败，请稍后重试');
+      expect(model.error, isNot(contains('FormatException')));
+      expect(model.loading, isFalse);
+    });
+
+    test('preserves localized ApiException message', () async {
+      final model = PagedListViewModel<int>(
+        (_) => Future<PageSlice<int>>.error(const ApiException('服务暂时不可用')),
+        (item) => item,
+      );
+      addTearDown(model.dispose);
+
+      await model.loadNext();
+
+      expect(model.error, '服务暂时不可用');
+      expect(model.loading, isFalse);
+    });
   });
 }

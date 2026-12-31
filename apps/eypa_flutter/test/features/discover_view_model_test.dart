@@ -150,7 +150,7 @@ void main() {
     repository.calls[1].completeError(StateError('offline'));
     await next;
     expect(model.items, hasLength(20));
-    expect(model.error, contains('offline'));
+    expect(model.error, '加载失败，请稍后重试');
     final retry = model.loadNext();
     repository.calls[2].complete(resources(21, 2));
     await retry;

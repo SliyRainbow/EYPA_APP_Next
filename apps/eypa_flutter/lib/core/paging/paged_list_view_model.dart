@@ -1,6 +1,7 @@
 import 'dart:collection';
 import 'package:flutter/foundation.dart';
 import '../../domain/models/page_slice.dart';
+import '../utils/error_formatter.dart';
 
 /// Coalesces page requests, discards stale responses, and keeps successful rows
 /// on refresh failures. A new filter/identity can explicitly discard old rows.
@@ -83,7 +84,9 @@ class PagedListViewModel<T> extends ChangeNotifier {
       hasMore = result.hasMore;
       _page++;
     } catch (exception) {
-      if (!_disposed && revision == _revision) error = exception.toString();
+      if (!_disposed && revision == _revision) {
+        error = formatUserError(exception, fallback: '加载失败，请稍后重试');
+      }
     } finally {
       if (!_disposed && revision == _revision) {
         loading = false;
