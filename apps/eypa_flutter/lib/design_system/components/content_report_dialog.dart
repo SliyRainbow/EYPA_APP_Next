@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/utils/error_formatter.dart';
 import '../../domain/models/user_profile.dart';
 
 /// Unified Material 3 moderation report dialog supporting `USER`, `ARTICLE`,
@@ -75,7 +76,7 @@ class _ContentReportDialogState extends State<_ContentReportDialog> {
     } catch (exception) {
       if (mounted) {
         setState(() {
-          _error = exception.toString();
+          _error = formatUserError(exception, fallback: '举报提交失败，请稍后重试');
           _busy = false;
         });
       }
