@@ -25,6 +25,9 @@ class EypaApp extends StatefulWidget {
 }
 
 class _EypaAppState extends State<EypaApp> with WidgetsBindingObserver {
+  static final ThemeData _lightTheme = AppTheme.light();
+  static final ThemeData _darkTheme = AppTheme.dark();
+
   final _messenger = GlobalKey<ScaffoldMessengerState>();
   @override
   void initState() {
@@ -51,13 +54,21 @@ class _EypaAppState extends State<EypaApp> with WidgetsBindingObserver {
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) =>
-      _setMessageForeground(state);
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _setMessageForeground(state);
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      unawaited(widget.dependencies.settings.flushPersistence());
+    }
+  }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _setMessageForeground(AppLifecycleState.detached);
+    unawaited(widget.dependencies.settings.flushPersistence());
     super.dispose();
   }
 
@@ -75,18 +86,18 @@ class _EypaAppState extends State<EypaApp> with WidgetsBindingObserver {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.dependencies.settings,
-    builder: (context, _) => MaterialApp(
+  Widget build(BuildContext context) => ValueListenableBuilder<ThemeMode>(
+    valueListenable: widget.dependencies.settings.themeModeListenable,
+    builder: (context, settingsThemeMode, _) => MaterialApp(
       title: 'EYPA',
       locale: const Locale('zh', 'CN'),
       supportedLocales: const [Locale('zh', 'CN')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       debugShowCheckedModeBanner: false,
       scaffoldMessengerKey: _messenger,
-      theme: AppTheme.light(),
-      darkTheme: AppTheme.dark(),
-      themeMode: widget.themeMode ?? widget.dependencies.settings.themeMode,
+      theme: _lightTheme,
+      darkTheme: _darkTheme,
+      themeMode: widget.themeMode ?? settingsThemeMode,
       builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
         value: AppSystemUi.style(Theme.of(context).brightness),
         child: ColoredBox(
