@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:eypa/app/app_settings.dart';
 import 'package:eypa/core/auth/session.dart';
 import 'package:eypa/core/media/media_access_coordinator.dart';
@@ -80,6 +82,8 @@ class _FakeModerationProfileRepository extends DemoProfileRepository {
   final List<MySanction> sanctions;
   final List<({String sanctionId, String reason})> submittedAppeals = [];
   bool paginateReports = false;
+  Future<SanctionAppealSummary> Function(String sanctionId, String reason)?
+  onSubmitAppeal;
 
   @override
   Future<PageSlice<MyModerationReport>> myReports(
@@ -112,6 +116,10 @@ class _FakeModerationProfileRepository extends DemoProfileRepository {
     required String reason,
   }) async {
     submittedAppeals.add((sanctionId: sanctionId, reason: reason));
+    final override = onSubmitAppeal;
+    if (override != null) {
+      return override(sanctionId, reason);
+    }
     final created = SanctionAppealSummary(
       id: '8999',
       status: SanctionAppealStatus.pending,
@@ -302,6 +310,67 @@ void main() {
           find.byKey(const ValueKey('sanction-appeal-button-7001')),
         );
         expect(updatedButton.onPressed, isNull);
+      },
+    );
+
+    testWidgets(
+      'blocks back navigation in appeal sheet while submitting and re-enables it after settlement',
+      (tester) async {
+        final completer = Completer<SanctionAppealSummary>();
+        final profiles = _FakeModerationProfileRepository()
+          ..onSubmitAppeal = (_, _) => completer.future;
+        final session = Session(AccountFixture(), MemoryTokenStore());
+        addTearDown(session.dispose);
+        await session.login('first', 'password');
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: ModerationScreen(
+              profiles: profiles,
+              session: session,
+              onLogin: () {},
+              initialTab: 1,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const ValueKey('sanction-appeal-button-7001')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('提交处罚申诉'), findsOneWidget);
+
+        await tester.enterText(
+          find.byKey(const ValueKey('appeal-reason-input')),
+          '请求人工复核处罚原因',
+        );
+        await tester.tap(find.byKey(const ValueKey('appeal-submit-button')));
+        await tester.pump();
+
+        // While in flight, PopScope disables popping and back navigation is blocked.
+        final inFlightScope = tester.widget<PopScope<Object?>>(
+          find.byWidgetPredicate((widget) => widget is PopScope<Object?>),
+        );
+        expect(inFlightScope.canPop, isFalse);
+
+        await tester.binding.handlePopRoute();
+        await tester.pump();
+        expect(find.text('提交处罚申诉'), findsOneWidget);
+
+        // Once submission settles (with an error), back navigation is re-enabled.
+        completer.completeError(Exception('network timeout'));
+        await tester.pumpAndSettle();
+
+        final settledScope = tester.widget<PopScope<Object?>>(
+          find.byWidgetPredicate((widget) => widget is PopScope<Object?>),
+        );
+        expect(settledScope.canPop, isTrue);
+
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text('提交处罚申诉'), findsNothing);
       },
     );
 

@@ -777,73 +777,76 @@ class _SanctionAppealSheetState extends State<_SanctionAppealSheet> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(20, 4, 20, bottomInset + 20),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            '提交处罚申诉',
-            style: theme.textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            widget.sanction.reason.isNotEmpty
-                ? '${widget.sanction.typeLabel} · ${widget.sanction.reason}'
-                : widget.sanction.typeLabel,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 14),
-          TextField(
-            key: const ValueKey('appeal-reason-input'),
-            controller: _controller,
-            enabled: !_submitting,
-            maxLength: 500,
-            minLines: 4,
-            maxLines: 6,
-            decoration: const InputDecoration(
-              labelText: '申诉理由',
-              hintText: '请客观说明情况与申诉依据（最多 500 字）',
-              border: OutlineInputBorder(),
-              alignLabelWithHint: true,
-            ),
-          ),
-          if (_error != null) ...[
-            const SizedBox(height: 8),
+    return PopScope(
+      canPop: !_submitting,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(20, 4, 20, bottomInset + 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
             Text(
-              _error!,
-              style: TextStyle(fontSize: 12.5, color: scheme.error),
-            ),
-          ],
-          const SizedBox(height: 14),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              TextButton(
-                onPressed: _submitting
-                    ? null
-                    : () => Navigator.of(context).pop(false),
-                child: const Text('取消'),
+              '提交处罚申诉',
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w700,
               ),
-              const SizedBox(width: 8),
-              FilledButton(
-                key: const ValueKey('appeal-submit-button'),
-                onPressed: _submitting ? null : _submit,
-                child: _submitting
-                    ? const SizedBox.square(
-                        dimension: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Text('确认提交'),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              widget.sanction.reason.isNotEmpty
+                  ? '${widget.sanction.typeLabel} · ${widget.sanction.reason}'
+                  : widget.sanction.typeLabel,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              key: const ValueKey('appeal-reason-input'),
+              controller: _controller,
+              enabled: !_submitting,
+              maxLength: 500,
+              minLines: 4,
+              maxLines: 6,
+              decoration: const InputDecoration(
+                labelText: '申诉理由',
+                hintText: '请客观说明情况与申诉依据（最多 500 字）',
+                border: OutlineInputBorder(),
+                alignLabelWithHint: true,
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _error!,
+                style: TextStyle(fontSize: 12.5, color: scheme.error),
               ),
             ],
-          ),
-        ],
+            const SizedBox(height: 14),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: _submitting
+                      ? null
+                      : () => Navigator.of(context).pop(false),
+                  child: const Text('取消'),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  key: const ValueKey('appeal-submit-button'),
+                  onPressed: _submitting ? null : _submit,
+                  child: _submitting
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text('确认提交'),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
