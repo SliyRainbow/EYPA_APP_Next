@@ -1,5 +1,6 @@
 import 'package:eypa/core/network/api_client.dart';
 import 'package:eypa/data/next/resource_mapper.dart';
+import 'package:eypa/domain/models/resource.dart';
 import 'package:flutter_test/flutter_test.dart';
 import '../support/next_fixture.dart';
 
@@ -129,6 +130,91 @@ void main() {
         'eypa-ebook:11:TXT',
       ]);
       expect(novel.attachments.first.name, '坎特洛特纪事.epub');
+    },
+  );
+
+  test(
+    'game content media maps both image screenshots and video trailers in position order',
+    () {
+      final game = decodeResource({
+        ...nextCard(15, type: 'GAME'),
+        'content': {
+          'kind': 'GAME',
+          'developer': 'EYPA Game Lab',
+          'engine': 'Godot',
+          'media': [
+            {
+              'position': 2,
+              'label': '实机截图 B',
+              'source': {
+                'id': '903',
+                'url': '/asset',
+                'mimeType': 'image/webp',
+              },
+            },
+            {
+              'position': 1,
+              'label': '官方宣传片',
+              'source': {
+                'id': '902',
+                'url': '/asset',
+                'mimeType': 'video/mp4',
+                'durationMs': 95000,
+              },
+            },
+            {
+              'position': 0,
+              'label': '实机截图 A',
+              'source': {'id': '901', 'url': '/asset', 'mimeType': 'image/png'},
+            },
+            {
+              'position': 3,
+              'label': '忽略文档',
+              'source': {
+                'id': '904',
+                'url': '/asset',
+                'mimeType': 'application/pdf',
+              },
+            },
+            {
+              'position': 4,
+              'label': '第二支预告',
+              'source': {
+                'id': '905',
+                'url': '/asset',
+                'mimeType': 'video/webm',
+                'durationMs': 42000,
+              },
+            },
+          ],
+        },
+      }, Uri.parse('https://next.example/'));
+
+      final info = game.game;
+      expect(info, isNotNull);
+      expect(info!.media.map((m) => m.source), [
+        'eypa-asset:901',
+        'eypa-asset:902',
+        'eypa-asset:903',
+        'eypa-asset:905',
+      ]);
+      expect(info.media.map((m) => m.kind), [
+        GameShowcaseMediaKind.image,
+        GameShowcaseMediaKind.video,
+        GameShowcaseMediaKind.image,
+        GameShowcaseMediaKind.video,
+      ]);
+      expect(info.screenshots, ['eypa-asset:901', 'eypa-asset:903']);
+      expect(game.gallery, ['eypa-asset:901', 'eypa-asset:903']);
+      expect(info.trailers.map((t) => t.source), [
+        'eypa-asset:902',
+        'eypa-asset:905',
+      ]);
+      expect(info.trailers.first.label, '官方宣传片');
+      expect(info.trailers.first.mimeType, 'video/mp4');
+      expect(info.trailers.first.durationMs, 95000);
+      expect(info.trailers.last.label, '第二支预告');
+      expect(info.trailers.last.durationMs, 42000);
     },
   );
 

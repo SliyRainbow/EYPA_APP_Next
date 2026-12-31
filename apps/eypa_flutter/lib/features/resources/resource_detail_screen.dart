@@ -30,6 +30,8 @@ import '../playback/music_shuffle_queue.dart';
 import '../playback/player_panel.dart';
 import 'collection_picker_sheet.dart';
 import 'game_info_section.dart';
+import 'game_showcase_strip.dart';
+import 'game_trailer_player_screen.dart';
 import 'music_player_panel.dart';
 import 'related_resource_list.dart';
 import 'resource_actions.dart';
@@ -1227,9 +1229,39 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
     );
   }
 
+  Future<void> _openGameTrailer(
+    List<GameShowcaseMedia> trailers,
+    int initialIndex,
+    String posterSource,
+  ) async {
+    if (trailers.isEmpty) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => GameTrailerPlayerScreen(
+          player: widget.player,
+          trailers: trailers,
+          initialIndex: initialIndex,
+          gameTitle: widget.model.resource.title,
+          images: widget.images,
+          posterSource: posterSource,
+        ),
+      ),
+    );
+    if (mounted) {
+      unawaited(widget.player.pause());
+    }
+  }
+
   Widget _article() {
     final model = widget.model, resource = model.resource;
     if (resource.literature != null) return _literature();
+    final gameMedia = resource.game?.media ?? const <GameShowcaseMedia>[];
+    final gameTrailers = resource.game?.trailers ?? const <GameShowcaseMedia>[];
+    final showGameShowcase =
+        resource.kind == ResourceKind.game &&
+        !model.loading &&
+        model.error == null &&
+        gameTrailers.isNotEmpty;
     final gameShots = resource.game?.screenshots ?? const [];
     final sources = model.loading || model.error != null
         ? <String>[]
@@ -1240,11 +1272,34 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
         : resource.cover.isNotEmpty
         ? [resource.cover]
         : <String>[];
+    final showcaseImages = [
+      for (final item in gameMedia)
+        if (item.isImage) item.source,
+    ];
+    final trailerPoster = resource.cover.isNotEmpty
+        ? resource.cover
+        : showcaseImages.isNotEmpty
+        ? showcaseImages.first
+        : '';
     return ListView(
       key: const PageStorageKey('resource-article'),
       padding: const EdgeInsets.only(bottom: 24),
       children: [
-        if (sources.isNotEmpty)
+        if (showGameShowcase)
+          GameShowcaseStrip(
+            key: ValueKey(Object.hashAll(gameMedia.map((e) => e.source))),
+            items: gameMedia,
+            images: widget.images,
+            fallbackPoster: trailerPoster,
+            onOpenImage: (index) {
+              if (showcaseImages.isNotEmpty) {
+                widget.onGallery(showcaseImages, index);
+              }
+            },
+            onOpenTrailer: (index) =>
+                unawaited(_openGameTrailer(gameTrailers, index, trailerPoster)),
+          )
+        else if (sources.isNotEmpty)
           ResourceGalleryPager(
             key: ValueKey(Object.hashAll(sources)),
             sources: sources,
