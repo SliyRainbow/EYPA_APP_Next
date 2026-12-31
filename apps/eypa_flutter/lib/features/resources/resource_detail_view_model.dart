@@ -1064,6 +1064,7 @@ class ResourceDetailViewModel extends SessionViewModel {
 
   Future<bool> sendDanmaku(VideoDanmakuItem item) async {
     if (disposed) return false;
+    actionError = null;
     final token = _danmakuRevision;
     if (!isLoggedIn) {
       actionError = '请先登录以发送弹幕';

@@ -200,14 +200,19 @@ class _DanmakuComposerSheetState extends State<_DanmakuComposerSheet> {
       _sending = true;
       _error = null;
     });
-    final ok = await widget.onSend(
-      VideoDanmakuItem(
-        text: text,
-        timeSeconds: widget.currentSeconds,
-        colorHex: _selectedHex,
-        mode: _mode,
-      ),
-    );
+    var ok = false;
+    try {
+      ok = await widget.onSend(
+        VideoDanmakuItem(
+          text: text,
+          timeSeconds: widget.currentSeconds,
+          colorHex: _selectedHex,
+          mode: _mode,
+        ),
+      );
+    } catch (_) {
+      ok = false;
+    }
     if (!mounted) return;
     if (ok) {
       Navigator.pop(context);
@@ -223,104 +228,111 @@ class _DanmakuComposerSheetState extends State<_DanmakuComposerSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        4,
-        20,
-        MediaQuery.viewInsetsOf(context).bottom + 20,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(child: Text('发送弹幕', style: theme.textTheme.titleMedium)),
-              SegmentedButton<int>(
-                style: const ButtonStyle(visualDensity: VisualDensity.compact),
-                segments: const [
-                  ButtonSegment(value: 0, label: Text('滚动')),
-                  ButtonSegment(value: 1, label: Text('顶部')),
-                  ButtonSegment(value: 2, label: Text('底部')),
-                ],
-                selected: {_mode},
-                onSelectionChanged: _sending
-                    ? null
-                    : (s) => setState(() => _mode = s.first),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 10,
-            runSpacing: 8,
-            children: [
-              for (final entry in _colors)
-                Semantics(
-                  label: '弹幕颜色 ${entry.$3}',
-                  selected: _selectedHex == entry.$1,
-                  button: true,
-                  child: InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: _sending
-                        ? null
-                        : () => setState(() => _selectedHex = entry.$1),
-                    child: Container(
-                      width: 28,
-                      height: 28,
-                      decoration: BoxDecoration(
-                        color: entry.$2,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: _selectedHex == entry.$1
-                              ? scheme.primary
-                              : scheme.outlineVariant,
-                          width: _selectedHex == entry.$1 ? 2.5 : 1,
+    return PopScope(
+      canPop: !_sending,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          20,
+          4,
+          20,
+          MediaQuery.viewInsetsOf(context).bottom + 20,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text('发送弹幕', style: theme.textTheme.titleMedium),
+                ),
+                SegmentedButton<int>(
+                  style: const ButtonStyle(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  segments: const [
+                    ButtonSegment(value: 0, label: Text('滚动')),
+                    ButtonSegment(value: 1, label: Text('顶部')),
+                    ButtonSegment(value: 2, label: Text('底部')),
+                  ],
+                  selected: {_mode},
+                  onSelectionChanged: _sending
+                      ? null
+                      : (s) => setState(() => _mode = s.first),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              children: [
+                for (final entry in _colors)
+                  Semantics(
+                    label: '弹幕颜色 ${entry.$3}',
+                    selected: _selectedHex == entry.$1,
+                    button: true,
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: _sending
+                          ? null
+                          : () => setState(() => _selectedHex = entry.$1),
+                      child: Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: entry.$2,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: _selectedHex == entry.$1
+                                ? scheme.primary
+                                : scheme.outlineVariant,
+                            width: _selectedHex == entry.$1 ? 2.5 : 1,
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  key: const ValueKey('danmaku-input'),
-                  controller: _controller,
-                  autofocus: true,
-                  enabled: !_sending,
-                  maxLength: 100,
-                  textInputAction: TextInputAction.send,
-                  onSubmitted: (_) => _submit(),
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    counterText: '',
-                    hintText: '发个友善的弹幕见证当下…',
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const ValueKey('danmaku-input'),
+                    controller: _controller,
+                    autofocus: true,
+                    enabled: !_sending,
+                    maxLength: 100,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) => _submit(),
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      counterText: '',
+                      hintText: '发个友善的弹幕见证当下…',
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              FilledButton(
-                onPressed: _sending ? null : _submit,
-                child: _sending
-                    ? const SizedBox.square(
-                        dimension: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Text('发送'),
-              ),
-            ],
-          ),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(_error!, style: TextStyle(color: scheme.error)),
+                const SizedBox(width: 10),
+                FilledButton(
+                  onPressed: _sending ? null : _submit,
+                  child: _sending
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Text('发送'),
+                ),
+              ],
             ),
-        ],
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(_error!, style: TextStyle(color: scheme.error)),
+              ),
+          ],
+        ),
       ),
     );
   }
