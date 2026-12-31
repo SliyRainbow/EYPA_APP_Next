@@ -189,6 +189,8 @@ class AppRouter {
         ),
         images: dependencies.images,
         settings: dependencies.settings,
+        onComments: () =>
+            comments(context, book.id, articleAuthorId: book.authorId),
       ),
     );
   }
