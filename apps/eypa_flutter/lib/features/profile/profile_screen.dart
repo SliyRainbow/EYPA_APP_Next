@@ -479,7 +479,7 @@ class _ProfileScreenState extends State<ProfileScreen>
         controller: _tabController,
         children: [
           PublicProfileWorksTab(
-            model: model.works,
+            profileModel: model,
             images: widget.images,
             onRefresh: () => model.refreshTab(PublicProfileTab.works),
             onOpenResource: widget.onOpenResource,

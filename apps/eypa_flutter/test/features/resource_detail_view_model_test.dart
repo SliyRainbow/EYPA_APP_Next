@@ -32,7 +32,11 @@ class RelatedResources extends DemoResourceRepository {
   int authorReads = 0;
   int relatedReads = 0;
   @override
-  Future<PageSlice<Resource>> authorPosts(int id, int page) async {
+  Future<PageSlice<Resource>> authorPosts(
+    int id,
+    int page, {
+    ResourceKind? type,
+  }) async {
     authorReads++;
     return PageSlice([], false);
   }

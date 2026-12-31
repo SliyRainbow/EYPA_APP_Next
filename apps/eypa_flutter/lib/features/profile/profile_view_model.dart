@@ -55,6 +55,7 @@ class ProfileViewModel extends SessionViewModel {
   UserGrowthSummary? growth;
   ProfileImageSlot? uploadingSlot;
   PublicProfileTab activeTab = PublicProfileTab.works;
+  ResourceKind? selectedWorksType;
   List<CollectionFolder> collectionFolders = const [];
   int? selectedFolderId;
   bool foldersLoading = false;
@@ -101,7 +102,7 @@ class ProfileViewModel extends SessionViewModel {
     if (target == null || repo == null) {
       return Future.value(PageSlice<Resource>(const [], false));
     }
-    return repo.authorPosts(target, page);
+    return repo.authorPosts(target, page, type: selectedWorksType);
   }
 
   Future<PageSlice<CommunityPost>> _loadForumTopicsPage(int page) {
@@ -199,6 +200,15 @@ class ProfileViewModel extends SessionViewModel {
     }
   }
 
+  Future<void> selectWorksType(ResourceKind? type) async {
+    if (disposed || selectedWorksType == type) return;
+    selectedWorksType = type;
+    notifyListeners();
+    if (showPublicTabs) {
+      await works.refresh(discard: true);
+    }
+  }
+
   Future<void> selectCollectionFolder(int? folderId) async {
     if (disposed || selectedFolderId == folderId) return;
     selectedFolderId = folderId;
@@ -213,6 +223,7 @@ class ProfileViewModel extends SessionViewModel {
     forumTopics.reset();
     publicFavorites.reset();
     userComments.reset();
+    selectedWorksType = null;
     collectionFolders = const [];
     selectedFolderId = null;
     foldersLoading = false;

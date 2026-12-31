@@ -31,16 +31,25 @@ class _StubResourceRepo extends DemoResourceRepository {
   int userFavoritesCalls = 0;
   int userFoldersCalls = 0;
   int? lastFavoriteFolderId;
+  final List<ResourceKind?> authorPostsTypes = [];
   bool failAuthorPosts = false;
   List<Resource> works = const [];
   List<CollectionFolder> folders = const [];
   Map<int?, List<Resource>> favoritesByFolder = const {};
 
   @override
-  Future<PageSlice<Resource>> authorPosts(int authorId, int page) async {
+  Future<PageSlice<Resource>> authorPosts(
+    int authorId,
+    int page, {
+    ResourceKind? type,
+  }) async {
     authorPostsCalls++;
+    authorPostsTypes.add(type);
     if (failAuthorPosts) throw Exception('作品加载失败');
-    return PageSlice(page == 1 ? works : const [], false);
+    final filtered = type == null
+        ? works
+        : works.where((item) => item.kind == type).toList(growable: false);
+    return PageSlice(page == 1 ? filtered : const [], false);
   }
 
   @override
@@ -93,14 +102,18 @@ class _StubCommentRepo extends DemoCommentRepository {
   }
 }
 
-Resource _resource(int id, String title) => Resource(
+Resource _resource(
+  int id,
+  String title, {
+  ResourceKind kind = ResourceKind.video,
+}) => Resource(
   id: id,
   title: title,
   cover: '',
   author: '创作者A',
   authorId: 2,
   avatar: '',
-  kind: ResourceKind.video,
+  kind: kind,
 );
 
 CommunityPost _topic(int id, String title) => CommunityPost(
@@ -546,6 +559,127 @@ void main() {
         find.byKey(const ValueKey('profile-storefront-cta')),
         findsNothing,
       );
+    },
+  );
+
+  testWidgets(
+    'works tab renders media-type filter chips with counts and reloads filtered works on chip switch',
+    (tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final deps = testDependencies();
+      addTearDown(deps.dispose);
+
+      final profiles = _StubProfileRepo({
+        2: const UserProfile(
+          2,
+          '创作者A',
+          '',
+          '',
+          '多类型创作者',
+          posts: 3,
+          videoCount: 2,
+          musicCount: 1,
+          galleryCount: 0,
+          gameCount: 0,
+          literatureCount: 0,
+        ),
+      });
+      final resources = _StubResourceRepo()
+        ..works = [
+          _resource(101, '视频作品甲', kind: ResourceKind.video),
+          _resource(102, '视频作品乙', kind: ResourceKind.video),
+          _resource(103, '音乐作品丙', kind: ResourceKind.music),
+        ];
+
+      final model = ProfileViewModel(
+        profiles,
+        deps.session,
+        userId: 2,
+        resources: resources,
+        community: _StubCommunityRepo(),
+        comments: _StubCommentRepo(),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ProfileScreen(
+            model: model,
+            images: deps.images,
+            onLogin: () {},
+            onPosts: (_, _) {},
+            onRelation: (_, _) {},
+            onChat: (_, _, _) {},
+            onSettings: () {},
+            onCollections: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Chip bar renders with optional counts (>0 shows count, 0 omits count).
+      expect(find.text('全部 (3)'), findsOneWidget);
+      expect(find.text('视频 (2)'), findsOneWidget);
+      expect(find.text('音乐 (1)'), findsOneWidget);
+      expect(find.text('图集'), findsOneWidget);
+
+      // Initial load requests all works (type: null).
+      expect(resources.authorPostsTypes, [null]);
+      expect(find.text('视频作品甲'), findsOneWidget);
+      expect(find.text('音乐作品丙'), findsOneWidget);
+
+      // Switch to Video chip.
+      await tester.tap(find.byKey(const ValueKey('profile-works-type-video')));
+      await tester.pumpAndSettle();
+      expect(resources.authorPostsTypes, [null, ResourceKind.video]);
+      expect(find.text('视频作品甲'), findsOneWidget);
+      expect(find.text('视频作品乙'), findsOneWidget);
+      expect(find.text('音乐作品丙'), findsNothing);
+
+      // Switch to Music chip.
+      await tester.tap(find.byKey(const ValueKey('profile-works-type-music')));
+      await tester.pumpAndSettle();
+      expect(resources.authorPostsTypes, [
+        null,
+        ResourceKind.video,
+        ResourceKind.music,
+      ]);
+      expect(find.text('音乐作品丙'), findsOneWidget);
+      expect(find.text('视频作品甲'), findsNothing);
+
+      // Switch to empty Gallery chip (scroll horizontal bar into view first).
+      final galleryChip = find.byKey(
+        const ValueKey('profile-works-type-gallery'),
+      );
+      await tester.ensureVisible(galleryChip);
+      await tester.pumpAndSettle();
+      await tester.tap(galleryChip);
+      await tester.pumpAndSettle();
+      expect(resources.authorPostsTypes, [
+        null,
+        ResourceKind.video,
+        ResourceKind.music,
+        ResourceKind.gallery,
+      ]);
+      expect(find.text('暂无公开图集作品'), findsOneWidget);
+
+      // Switch back to All chip.
+      final allChip = find.byKey(const ValueKey('profile-works-type-all'));
+      await tester.ensureVisible(allChip);
+      await tester.pumpAndSettle();
+      await tester.tap(allChip);
+      await tester.pumpAndSettle();
+      expect(resources.authorPostsTypes, [
+        null,
+        ResourceKind.video,
+        ResourceKind.music,
+        ResourceKind.gallery,
+        null,
+      ]);
+      expect(find.text('视频作品甲'), findsOneWidget);
+      expect(find.text('音乐作品丙'), findsOneWidget);
     },
   );
 }

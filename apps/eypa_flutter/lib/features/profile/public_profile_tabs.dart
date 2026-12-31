@@ -58,14 +58,14 @@ class PublicProfileTabBarDelegate extends SliverPersistentHeaderDelegate {
 class PublicProfileWorksTab extends StatefulWidget {
   const PublicProfileWorksTab({
     super.key,
-    required this.model,
+    required this.profileModel,
     required this.images,
     required this.onRefresh,
     this.onOpenResource,
     required this.storageKey,
   });
 
-  final PagedListViewModel<Resource> model;
+  final ProfileViewModel profileModel;
   final MediaImageCache images;
   final Future<void> Function() onRefresh;
   final ValueChanged<Resource>? onOpenResource;
@@ -80,16 +80,64 @@ class _PublicProfileWorksTabState extends State<PublicProfileWorksTab>
   @override
   bool get wantKeepAlive => true;
 
+  Widget _buildTypeFilterBar(BuildContext context) {
+    final model = widget.profileModel;
+    final profile = model.profile;
+    final allCount = profile?.posts ?? 0;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            ChoiceChip(
+              key: const ValueKey('profile-works-type-all'),
+              label: Text(allCount > 0 ? '全部 ($allCount)' : '全部'),
+              selected: model.selectedWorksType == null,
+              onSelected: (_) => model.selectWorksType(null),
+            ),
+            for (final kind in ResourceKind.values) ...[
+              const SizedBox(width: 8),
+              Builder(
+                builder: (_) {
+                  final count = profile?.worksCountForKind(kind) ?? 0;
+                  return ChoiceChip(
+                    key: ValueKey('profile-works-type-${kind.name}'),
+                    label: Text(
+                      count > 0 ? '${kind.label} ($count)' : kind.label,
+                    ),
+                    selected: model.selectedWorksType == kind,
+                    onSelected: (_) => model.selectWorksType(kind),
+                  );
+                },
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    return _ResourceMasonryTab(
-      model: widget.model,
-      images: widget.images,
-      onRefresh: widget.onRefresh,
-      onOpenResource: widget.onOpenResource,
-      emptyMessage: '暂无公开作品',
-      storageKey: widget.storageKey,
+    return ListenableBuilder(
+      listenable: widget.profileModel,
+      builder: (context, _) {
+        final selectedType = widget.profileModel.selectedWorksType;
+        final emptyMessage = selectedType == null
+            ? '暂无公开作品'
+            : '暂无公开${selectedType.label}作品';
+        return _ResourceMasonryTab(
+          model: widget.profileModel.works,
+          images: widget.images,
+          onRefresh: widget.onRefresh,
+          onOpenResource: widget.onOpenResource,
+          header: _buildTypeFilterBar(context),
+          emptyMessage: emptyMessage,
+          storageKey: '${widget.storageKey}-${selectedType?.name ?? 'all'}',
+        );
+      },
     );
   }
 }

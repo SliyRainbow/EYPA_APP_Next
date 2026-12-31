@@ -1,3 +1,5 @@
+import 'resource.dart';
+
 class UserProfileStorefront {
   const UserProfileStorefront({
     required this.merchantId,
@@ -18,6 +20,11 @@ class UserProfile {
     this.cover,
     this.description, {
     this.posts = 0,
+    this.videoCount = 0,
+    this.musicCount = 0,
+    this.galleryCount = 0,
+    this.gameCount = 0,
+    this.literatureCount = 0,
     this.forumTopics = 0,
     this.followers = 0,
     this.following = 0,
@@ -51,6 +58,7 @@ class UserProfile {
 
   final int id;
   final int posts, forumTopics, followers, following;
+  final int videoCount, musicCount, galleryCount, gameCount, literatureCount;
   final int favorites, favoriteTopics, favoriteProducts;
   final int likes, comments, level, experience;
   final String name, avatar, cover, description;
@@ -63,6 +71,14 @@ class UserProfile {
 
   /// Unified favorite sum matching the website's `totalFavoriteCount` rule.
   int get totalFavorites => favorites + favoriteTopics + favoriteProducts;
+
+  int worksCountForKind(ResourceKind kind) => switch (kind) {
+    ResourceKind.video => videoCount,
+    ResourceKind.music => musicCount,
+    ResourceKind.gallery => galleryCount,
+    ResourceKind.game => gameCount,
+    ResourceKind.article => literatureCount,
+  };
 }
 
 class UserProfilePatch {

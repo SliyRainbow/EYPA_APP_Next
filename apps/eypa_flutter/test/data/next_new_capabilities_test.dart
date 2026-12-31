@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:eypa/core/network/api_client.dart';
+import 'package:eypa/data/next/next_account_repository.dart';
 import 'package:eypa/data/next/next_comment_repository.dart';
 import 'package:eypa/data/next/next_commerce_repository.dart';
 import 'package:eypa/data/next/next_community_repository.dart';
@@ -658,20 +659,18 @@ void main() {
   test(
     'categoryFeed forwards sort query parameter and isolates cursor cache keys per sort mode',
     () async {
-      final queries = <Map<String, String>>[];
+      final calls = <Map<String, Object?>>[];
       final fixture = NextFixture((request) {
         if (request.url.path == '/api/v1/content/feed') {
           final q = Map<String, String>.from(request.url.queryParameters);
-          queries.add(q);
+          calls.add({'path': request.url.path, 'query': q});
           final sort = q['sort'] ?? 'latest';
           final cursor = q['cursor'];
           if (cursor == null) {
             return {
               'items': [
                 {
-                  'id': sort == 'trending'
-                      ? 201
-                      : (sort == 'recommended' ? 301 : 101),
+                  'id': sort == 'trending' ? 201 : 101,
                   'type': 'VIDEO',
                   'title': '$sort-page-1',
                   'author': {'id': 1, 'displayName': 'Author'},
@@ -684,11 +683,40 @@ void main() {
           return {
             'items': [
               {
-                'id': sort == 'trending'
-                    ? 202
-                    : (sort == 'recommended' ? 302 : 102),
+                'id': sort == 'trending' ? 202 : 102,
                 'type': 'VIDEO',
                 'title': '$sort-page-2-$cursor',
+                'author': {'id': 1, 'displayName': 'Author'},
+              },
+            ],
+            'nextCursor': null,
+            'hasMore': false,
+          };
+        }
+        if (request.url.path == '/api/v1/recommendations') {
+          final q = Map<String, String>.from(request.url.queryParameters);
+          calls.add({'path': request.url.path, 'query': q});
+          final cursor = q['cursor'];
+          if (cursor == null) {
+            return {
+              'items': [
+                {
+                  'id': 301,
+                  'type': 'VIDEO',
+                  'title': 'recommended-page-1',
+                  'author': {'id': 1, 'displayName': 'Author'},
+                },
+              ],
+              'nextCursor': 'cursor-recommended-2',
+              'hasMore': true,
+            };
+          }
+          return {
+            'items': [
+              {
+                'id': 302,
+                'type': 'VIDEO',
+                'title': 'recommended-page-2-$cursor',
                 'author': {'id': 1, 'displayName': 'Author'},
               },
             ],
@@ -739,7 +767,7 @@ void main() {
         'trending-page-2-cursor-trending-2',
       );
 
-      // Load 'recommended' page 1 and page 2.
+      // Load 'recommended' page 1 and page 2: routed to /api/v1/recommendations.
       final recPage1 = await repo.categoryFeed(
         1,
         category: ResourceKind.video.index,
@@ -765,37 +793,211 @@ void main() {
         sort: 'unknown',
       );
 
+      expect(calls, [
+        {
+          'path': '/api/v1/content/feed',
+          'query': {
+            'type': 'VIDEO',
+            'sort': 'latest',
+            'size': '20',
+            'category': 'pmv',
+          },
+        },
+        {
+          'path': '/api/v1/content/feed',
+          'query': {
+            'type': 'VIDEO',
+            'sort': 'trending',
+            'size': '20',
+            'category': 'pmv',
+          },
+        },
+        {
+          'path': '/api/v1/content/feed',
+          'query': {
+            'type': 'VIDEO',
+            'sort': 'latest',
+            'size': '20',
+            'category': 'pmv',
+            'cursor': 'cursor-latest-2',
+          },
+        },
+        {
+          'path': '/api/v1/content/feed',
+          'query': {
+            'type': 'VIDEO',
+            'sort': 'trending',
+            'size': '20',
+            'category': 'pmv',
+            'cursor': 'cursor-trending-2',
+          },
+        },
+        {
+          'path': '/api/v1/recommendations',
+          'query': {'type': 'VIDEO', 'size': '20', 'category': 'pmv'},
+        },
+        {
+          'path': '/api/v1/recommendations',
+          'query': {
+            'type': 'VIDEO',
+            'size': '20',
+            'category': 'pmv',
+            'cursor': 'cursor-recommended-2',
+          },
+        },
+        {
+          'path': '/api/v1/content/feed',
+          'query': {'type': 'VIDEO', 'sort': 'latest', 'size': '20'},
+        },
+      ]);
+    },
+  );
+
+  test(
+    'categoryFeed routes recommended sort to /api/v1/recommendations with and without taxonomyKey',
+    () async {
+      final calls = <Map<String, Object?>>[];
+      final fixture = NextFixture((request) {
+        if (request.url.path == '/api/v1/recommendations') {
+          final q = Map<String, String>.from(request.url.queryParameters);
+          calls.add({'path': request.url.path, 'query': q});
+          final cat = q['category'] ?? 'all';
+          final cursor = q['cursor'];
+          return {
+            'items': [
+              {
+                'id': cursor == null ? 401 : 402,
+                'type': 'MUSIC',
+                'title': cursor == null ? 'rec-$cat-1' : 'rec-$cat-2-$cursor',
+                'author': {'id': 1, 'displayName': 'Author'},
+              },
+            ],
+            'nextCursor': cursor == null ? 'cur-$cat-2' : null,
+            'hasMore': cursor == null,
+          };
+        }
+        throw StateError('Unexpected ${request.url.path}');
+      });
+      addTearDown(fixture.dispose);
+      final repo = NextResourceRepository(fixture.client);
+
+      final allPage1 = await repo.categoryFeed(
+        1,
+        category: ResourceKind.music.index,
+        sort: 'recommended',
+      );
+      expect(allPage1.items.single.title, 'rec-all-1');
+
+      final subPage1 = await repo.categoryFeed(
+        1,
+        category: ResourceKind.music.index,
+        taxonomyKey: ' OST ',
+        sort: 'RECOMMENDED',
+      );
+      expect(subPage1.items.single.title, 'rec-ost-1');
+
+      // Cursor cache keys stay isolated between no-key and taxonomyKey.
+      final allPage2 = await repo.categoryFeed(
+        2,
+        category: ResourceKind.music.index,
+        sort: 'recommended',
+      );
+      expect(allPage2.items.single.title, 'rec-all-2-cur-all-2');
+
+      final subPage2 = await repo.categoryFeed(
+        2,
+        category: ResourceKind.music.index,
+        taxonomyKey: 'ost',
+        sort: 'recommended',
+      );
+      expect(subPage2.items.single.title, 'rec-ost-2-cur-ost-2');
+
+      expect(calls, [
+        {
+          'path': '/api/v1/recommendations',
+          'query': {'type': 'MUSIC', 'size': '20'},
+        },
+        {
+          'path': '/api/v1/recommendations',
+          'query': {'type': 'MUSIC', 'size': '20', 'category': 'ost'},
+        },
+        {
+          'path': '/api/v1/recommendations',
+          'query': {'type': 'MUSIC', 'size': '20', 'cursor': 'cur-all-2'},
+        },
+        {
+          'path': '/api/v1/recommendations',
+          'query': {
+            'type': 'MUSIC',
+            'size': '20',
+            'category': 'ost',
+            'cursor': 'cur-ost-2',
+          },
+        },
+      ]);
+    },
+  );
+
+  test(
+    'decodeProfile parses per-type works counts and authorPosts forwards optional type query param',
+    () async {
+      final profile = decodeProfile({
+        'id': 42,
+        'nickname': '创作者',
+        'contentCount': 15,
+        'videoCount': 5,
+        'musicCount': 4,
+        'galleryCount': 3,
+        'gameCount': 2,
+        'literatureCount': 1,
+      });
+      expect(profile.posts, 15);
+      expect(profile.videoCount, 5);
+      expect(profile.musicCount, 4);
+      expect(profile.galleryCount, 3);
+      expect(profile.gameCount, 2);
+      expect(profile.literatureCount, 1);
+      expect(profile.worksCountForKind(ResourceKind.video), 5);
+      expect(profile.worksCountForKind(ResourceKind.music), 4);
+      expect(profile.worksCountForKind(ResourceKind.gallery), 3);
+      expect(profile.worksCountForKind(ResourceKind.game), 2);
+      expect(profile.worksCountForKind(ResourceKind.article), 1);
+
+      final queries = <Map<String, String>>[];
+      final fixture = NextFixture((request) {
+        if (request.url.path == '/api/v1/content/authors/42/articles') {
+          queries.add(Map<String, String>.from(request.url.queryParameters));
+          return {
+            'content': [
+              {
+                'id': 500 + queries.length,
+                'type': request.url.queryParameters['type'] ?? 'VIDEO',
+                'title': 'Work ${queries.length}',
+                'author': {'id': 42, 'displayName': '创作者'},
+              },
+            ],
+            'last': true,
+          };
+        }
+        throw StateError('Unexpected ${request.url.path}');
+      });
+      addTearDown(fixture.dispose);
+      final repo = NextResourceRepository(fixture.client);
+
+      await repo.authorPosts(42, 1);
+      await repo.authorPosts(42, 1, type: ResourceKind.video);
+      await repo.authorPosts(42, 1, type: ResourceKind.music);
+      await repo.authorPosts(42, 1, type: ResourceKind.gallery);
+      await repo.authorPosts(42, 1, type: ResourceKind.game);
+      await repo.authorPosts(42, 2, type: ResourceKind.article);
+
       expect(queries, [
-        {'type': 'VIDEO', 'sort': 'latest', 'size': '20', 'category': 'pmv'},
-        {'type': 'VIDEO', 'sort': 'trending', 'size': '20', 'category': 'pmv'},
-        {
-          'type': 'VIDEO',
-          'sort': 'latest',
-          'size': '20',
-          'category': 'pmv',
-          'cursor': 'cursor-latest-2',
-        },
-        {
-          'type': 'VIDEO',
-          'sort': 'trending',
-          'size': '20',
-          'category': 'pmv',
-          'cursor': 'cursor-trending-2',
-        },
-        {
-          'type': 'VIDEO',
-          'sort': 'recommended',
-          'size': '20',
-          'category': 'pmv',
-        },
-        {
-          'type': 'VIDEO',
-          'sort': 'recommended',
-          'size': '20',
-          'category': 'pmv',
-          'cursor': 'cursor-recommended-2',
-        },
-        {'type': 'VIDEO', 'sort': 'latest', 'size': '20'},
+        {'page': '1', 'size': '20'},
+        {'page': '1', 'size': '20', 'type': 'VIDEO'},
+        {'page': '1', 'size': '20', 'type': 'MUSIC'},
+        {'page': '1', 'size': '20', 'type': 'GALLERY'},
+        {'page': '1', 'size': '20', 'type': 'GAME'},
+        {'page': '2', 'size': '20', 'type': 'LITERATURE'},
       ]);
     },
   );

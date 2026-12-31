@@ -727,11 +727,18 @@ class DemoResourceRepository implements ResourceRepository {
   }
 
   @override
-  Future<PageSlice<Resource>> authorPosts(int authorId, int page) async =>
-      PageSlice(
-        page == 1 ? resources.where((v) => v.authorId == authorId) : const [],
-        false,
-      );
+  Future<PageSlice<Resource>> authorPosts(
+    int authorId,
+    int page, {
+    ResourceKind? type,
+  }) async => PageSlice(
+    page == 1
+        ? resources.where(
+            (v) => v.authorId == authorId && (type == null || v.kind == type),
+          )
+        : const [],
+    false,
+  );
   @override
   Future<bool> setFavorite(int id, bool active) async => _offline();
   @override

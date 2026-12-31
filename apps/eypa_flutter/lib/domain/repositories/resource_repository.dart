@@ -75,7 +75,11 @@ abstract interface class ResourceRepository {
   Future<CollectionVisibility> setDefaultCollectionVisibility(
     CollectionVisibility visibility,
   );
-  Future<PageSlice<Resource>> authorPosts(int authorId, int page);
+  Future<PageSlice<Resource>> authorPosts(
+    int authorId,
+    int page, {
+    ResourceKind? type,
+  });
   Future<List<Resource>> related(Resource resource);
   Future<bool> setFavorite(int id, bool active);
   Future<LikeState> setLike(int id, bool active);
