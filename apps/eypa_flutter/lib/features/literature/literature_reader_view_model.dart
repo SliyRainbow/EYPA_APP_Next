@@ -93,31 +93,31 @@ class LiteratureReaderViewModel extends SessionViewModel {
 
       if (!manualSwitch && !_initialResolved) {
         _initialResolved = true;
-        final local = settings?.readingProgressFor(book.id);
-        LiteratureReadingProgress? remote;
-        if (isLoggedIn) {
-          remote = await _fetchRemoteSafe(session.generation);
-          if (disposed || request != revision) return;
-        }
-        final merged = LiteratureReadingProgress.mergeLatest(
-          local: local,
-          remote: remote,
-        );
-        if (merged != null) {
-          if (remote != null &&
-              merged == remote &&
-              (local == null || remote.updatedAt.isAfter(local.updatedAt))) {
-            settings?.saveReadingProgress(remote);
-          } else if (isLoggedIn &&
-              local != null &&
-              merged == local &&
-              hasChapter(local.chapterId) &&
-              (remote == null || local.updatedAt.isAfter(remote.updatedAt))) {
-            unawaited(_saveRemoteSafe(local, session.generation));
-          }
-        }
-
         if (restoreSavedProgress) {
+          final local = settings?.readingProgressFor(book.id);
+          LiteratureReadingProgress? remote;
+          if (isLoggedIn) {
+            remote = await _fetchRemoteSafe(session.generation);
+            if (disposed || request != revision) return;
+          }
+          final merged = LiteratureReadingProgress.mergeLatest(
+            local: local,
+            remote: remote,
+          );
+          if (merged != null) {
+            if (remote != null &&
+                merged == remote &&
+                (local == null || remote.updatedAt.isAfter(local.updatedAt))) {
+              settings?.saveReadingProgress(remote);
+            } else if (isLoggedIn &&
+                local != null &&
+                merged == local &&
+                hasChapter(local.chapterId) &&
+                (remote == null || local.updatedAt.isAfter(remote.updatedAt))) {
+              unawaited(_saveRemoteSafe(local, session.generation));
+            }
+          }
+
           if (merged != null) {
             if (hasChapter(merged.chapterId)) {
               targetChapterId = merged.chapterId;
