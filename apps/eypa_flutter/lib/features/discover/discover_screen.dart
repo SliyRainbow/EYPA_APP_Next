@@ -24,6 +24,7 @@ class DiscoverScreen extends StatefulWidget {
     this.openTopic,
     this.openUser,
     this.onLogin,
+    this.initialTag,
     this.active = true,
   });
 
@@ -33,6 +34,7 @@ class DiscoverScreen extends StatefulWidget {
   final ValueChanged<CommunityPost>? openTopic;
   final ValueChanged<int>? openUser;
   final VoidCallback? onLogin;
+  final String? initialTag;
   final bool active;
 
   @override
@@ -51,6 +53,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   late final CurvedAnimation _searchCurve;
   late final AnimationController _spinController;
   bool _searching = false;
+  bool _launchedWithInitialTag = false;
   bool _onboardingSheetOpen = false;
   int? _browseCategory;
   int _searchScope = _scopeAllWorks;
@@ -74,7 +77,22 @@ class _DiscoverScreenState extends State<DiscoverScreen>
       duration: const Duration(milliseconds: 450),
     );
     widget.model.addListener(_onModelChanged);
-    widget.model.initialize().then((_) => _maybeShowInterestOnboarding());
+    final initialTags = widget.initialTag == null
+        ? const <String>[]
+        : SearchFilter.normalizeTags([widget.initialTag!]);
+    if (initialTags.isNotEmpty) {
+      _searching = true;
+      _launchedWithInitialTag = true;
+      _searchScope = _scopeAllWorks;
+      _searchTransition.value = 1.0;
+      widget.model.setSearchMode(true);
+      widget.model.initialize(
+        initialSearchFilter: SearchFilter(tags: initialTags),
+        searchAllCategories: true,
+      );
+    } else {
+      widget.model.initialize().then((_) => _maybeShowInterestOnboarding());
+    }
   }
 
   @override
@@ -1204,14 +1222,13 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     final fieldHeight = 48 + MediaQuery.textScalerOf(context).scale(16) - 16;
     final scheme = Theme.of(context).colorScheme;
     return PopScope(
-      canPop: !_searching || !widget.active,
+      canPop: !_searching || !widget.active || _launchedWithInitialTag,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && widget.active && _searching) _closeSearch();
       },
       child: Column(
         children: [
           AppBar(
-            automaticallyImplyLeading: false,
             toolbarHeight: fieldHeight + 8,
             titleSpacing: 16,
             title: _toolbar(fieldHeight),

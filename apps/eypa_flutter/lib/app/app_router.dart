@@ -18,6 +18,8 @@ import '../features/comments/comments_view_model.dart';
 import '../features/community/community_detail_screen.dart';
 import '../features/community/community_detail_view_model.dart';
 import '../features/decorations/decorations_screen.dart';
+import '../features/discover/discover_screen.dart';
+import '../features/discover/discover_view_model.dart';
 import '../features/docs/docs_screen.dart';
 import '../features/downloads/download_dialog.dart';
 import '../features/downloads/download_view_model.dart';
@@ -75,6 +77,30 @@ class AppRouter {
     );
   }
 
+  Future<void> discover(BuildContext context, {String? initialTag}) {
+    final model = DiscoverViewModel(
+      dependencies.resources,
+      community: dependencies.community,
+      profiles: dependencies.profiles,
+      session: dependencies.session,
+      settings: dependencies.settings,
+    );
+    return _push(
+      context,
+      Scaffold(
+        body: DiscoverScreen(
+          model: model,
+          images: dependencies.images,
+          initialTag: initialTag,
+          openResource: (item) => resource(context, item),
+          openTopic: (post) => community(context, post),
+          openUser: (id) => profile(context, id),
+          onLogin: () => login(context),
+        ),
+      ),
+    );
+  }
+
   Future<bool> resource(BuildContext context, Resource summary) async {
     final reattached = dependencies.backgroundMusic.takePlayerFor(summary.id);
     final model = ResourceDetailViewModel(
@@ -120,6 +146,7 @@ class AppRouter {
         onGallery: (sources, index) => gallery(context, sources, index),
         onDownload: (file) => download(context, file),
         onOpenResource: (item) => resource(context, item),
+        onOpenTag: (tag) => discover(context, initialTag: tag),
         onOpenChapter: (id, {bool resume = false}) async {
           if (model.disposed ||
               model.loading ||

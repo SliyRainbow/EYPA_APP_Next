@@ -55,6 +55,7 @@ class ResourceDetailScreen extends StatefulWidget {
     required this.onDownload,
     required this.onOpenResource,
     this.onOpenChapter,
+    this.onOpenTag,
     this.backgroundMusic,
     this.settings,
     this.mediaSession = const NoopMediaSessionService(),
@@ -79,6 +80,7 @@ class ResourceDetailScreen extends StatefulWidget {
   final ValueChanged<DownloadRequest> onDownload;
   final ValueChanged<Resource> onOpenResource;
   final void Function(int chapterId, {bool resume})? onOpenChapter;
+  final ValueChanged<String>? onOpenTag;
   final bool demo;
   final String? reattachedSource;
   final List<int>? reattachedShuffleOrder;
@@ -698,7 +700,10 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
           for (final tag in resource.tags)
             InkWell(
               borderRadius: BorderRadius.circular(999),
-              onTap: () => copyToClipboard(
+              onTap: widget.onOpenTag == null
+                  ? null
+                  : () => widget.onOpenTag!(tag),
+              onLongPress: () => copyToClipboard(
                 tag,
                 context: context,
                 feedbackMessage: '已复制标签 #$tag',
