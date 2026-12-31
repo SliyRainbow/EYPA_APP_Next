@@ -55,12 +55,8 @@ class CollectionsViewModel extends SessionViewModel {
   bool foldersLoading = false;
   bool mutatingFolder = false;
   bool mutatingItem = false;
-  bool togglingVisibility = false;
   String? foldersError;
   String? actionError;
-
-  CollectionVisibility _fallbackVisibility =
-      CollectionVisibility.publicCollection;
 
   bool get isPublicProfileView => ownerId != null;
   bool get isOwner => ownerId == null
@@ -85,13 +81,6 @@ class CollectionsViewModel extends SessionViewModel {
       if (folder.id == targetId) return folder;
     }
     return null;
-  }
-
-  CollectionVisibility get visibility {
-    for (final folder in folders) {
-      if (folder.isDefault) return folder.visibility;
-    }
-    return _fallbackVisibility;
   }
 
   Future<PageSlice<Resource>> _loadFavoritesPage(int page) {
@@ -129,12 +118,6 @@ class CollectionsViewModel extends SessionViewModel {
       if (selectedFolderId != null &&
           !folders.any((folder) => folder.id == selectedFolderId)) {
         selectedFolderId = null;
-      }
-      for (final folder in folders) {
-        if (folder.isDefault) {
-          _fallbackVisibility = folder.visibility;
-          break;
-        }
       }
     } catch (exception) {
       if (!disposed && request == revision) {
@@ -351,9 +334,6 @@ class CollectionsViewModel extends SessionViewModel {
         for (final folder in folders)
           if (folder.id == collectionId) updated else folder,
       ]);
-      if (updated.isDefault) {
-        _fallbackVisibility = updated.visibility;
-      }
       return updated;
     } catch (exception) {
       if (!disposed && request == revision) {
@@ -413,53 +393,6 @@ class CollectionsViewModel extends SessionViewModel {
     }
   }
 
-  Future<void> loadVisibility() async {
-    if (disposed || !isLoggedIn) return;
-    final request = revision;
-    try {
-      final loaded = await resourceRepository.defaultCollectionVisibility();
-      if (disposed || request != revision) return;
-      _fallbackVisibility = loaded;
-      notifyListeners();
-    } catch (_) {}
-  }
-
-  Future<bool> toggleVisibility() async {
-    if (disposed || togglingVisibility || !isLoggedIn) return false;
-    final request = revision;
-    final target = visibility == CollectionVisibility.publicCollection
-        ? CollectionVisibility.privateCollection
-        : CollectionVisibility.publicCollection;
-    togglingVisibility = true;
-    actionError = null;
-    notifyListeners();
-    try {
-      final updated = await resourceRepository.setDefaultCollectionVisibility(
-        target,
-      );
-      if (disposed || request != revision) return false;
-      _fallbackVisibility = updated;
-      folders = List.unmodifiable([
-        for (final folder in folders)
-          if (folder.isDefault)
-            folder.copyWith(visibility: updated)
-          else
-            folder,
-      ]);
-      return true;
-    } catch (exception) {
-      if (!disposed && request == revision) {
-        actionError = formatUserError(exception, fallback: '更新收藏夹可见性失败，请稍后重试');
-      }
-      return false;
-    } finally {
-      if (!disposed && request == revision) {
-        togglingVisibility = false;
-        notifyListeners();
-      }
-    }
-  }
-
   @override
   void onIdentityChanged() {
     resources.reset();
@@ -472,10 +405,8 @@ class CollectionsViewModel extends SessionViewModel {
     foldersLoading = false;
     mutatingFolder = false;
     mutatingItem = false;
-    togglingVisibility = false;
     foldersError = null;
     actionError = null;
-    _fallbackVisibility = CollectionVisibility.publicCollection;
     if (canViewCollections) {
       resources.loadNext();
       unawaited(loadFolders());
