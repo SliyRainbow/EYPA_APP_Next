@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../design_system/components/paged_list.dart';
@@ -181,6 +182,161 @@ class _MessagesScreenState extends State<MessagesScreen>
     },
   );
 
+  String _folderLabel(MessageFolder folder) => switch (folder) {
+    MessageFolder.all => '全部',
+    MessageFolder.interactions => '互动',
+    MessageFolder.replies => '回复',
+    MessageFolder.mentions => '@我',
+    MessageFolder.likes => '点赞',
+    MessageFolder.system => '系统',
+  };
+
+  Future<void> _showNotificationPreferencesSheet() async {
+    unawaited(widget.model.loadNotificationPreferences(force: true));
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => ListenableBuilder(
+        listenable: widget.model,
+        builder: (context, _) {
+          final model = widget.model;
+          final prefs = model.notificationPreferences;
+          final scheme = Theme.of(context).colorScheme;
+          final busy = model.loadingPreferences || model.savingPreferences;
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '通知偏好设置',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      if (model.savingPreferences)
+                        const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  if (model.loadingPreferences && !model.preferencesLoaded)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 28),
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  else ...[
+                    if (model.preferencesError != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                model.preferencesError!,
+                                style: TextStyle(color: scheme.error),
+                              ),
+                            ),
+                            if (!model.preferencesLoaded)
+                              TextButton(
+                                onPressed: () => model
+                                    .loadNotificationPreferences(force: true),
+                                child: const Text('重试'),
+                              ),
+                          ],
+                        ),
+                      ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('静音回复通知'),
+                      subtitle: const Text('不再接收帖子和评论的回复提醒'),
+                      value: prefs.muteReplies,
+                      onChanged: busy
+                          ? null
+                          : (value) => model.updateNotificationPreferences(
+                              prefs.copyWith(muteReplies: value),
+                            ),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('静音 @提及通知'),
+                      subtitle: const Text('不再接收评论和帖子中的 @提及提醒'),
+                      value: prefs.muteMentions,
+                      onChanged: busy
+                          ? null
+                          : (value) => model.updateNotificationPreferences(
+                              prefs.copyWith(muteMentions: value),
+                            ),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('静音点赞通知'),
+                      subtitle: const Text('不再接收回复和内容点赞提醒'),
+                      value: prefs.muteLikes,
+                      onChanged: busy
+                          ? null
+                          : (value) => model.updateNotificationPreferences(
+                              prefs.copyWith(muteLikes: value),
+                            ),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('静音非关键系统通知'),
+                      subtitle: const Text('仅静音一般系统通知，不影响重要提醒'),
+                      value: prefs.muteSystem,
+                      onChanged: busy
+                          ? null
+                          : (value) => model.updateNotificationPreferences(
+                              prefs.copyWith(muteSystem: value),
+                            ),
+                    ),
+                    const SizedBox(height: 8),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerHighest.withValues(
+                          alpha: .6,
+                        ),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(
+                            Icons.info_outline,
+                            size: 18,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '社区治理、处罚申诉、账号安全及订单/退款等重要通知不可静音，将始终保持送达。',
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: scheme.onSurfaceVariant),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _notices() => Column(
     children: [
       if (widget.model.canFilterNotifications)
@@ -194,12 +350,22 @@ class _MessagesScreenState extends State<MessagesScreen>
                   padding: const EdgeInsets.only(right: 8),
                   child: ChoiceChip(
                     showCheckmark: false,
-                    label: Text(switch (folder) {
-                      MessageFolder.unread => '未读',
-                      MessageFolder.comments => '评论',
-                      MessageFolder.likes => '点赞',
-                      MessageFolder.system => '系统',
-                    }),
+                    label: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(_folderLabel(folder)),
+                        if (widget.model.unreadCountForFolder(folder) > 0) ...[
+                          const SizedBox(width: 6),
+                          Badge(
+                            label: Text(
+                              widget.model.unreadCountForFolder(folder) > 99
+                                  ? '99+'
+                                  : '${widget.model.unreadCountForFolder(folder)}',
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                     selected: widget.model.folder == folder,
                     onSelected: (_) => widget.model.selectFolder(folder),
                   ),
@@ -231,12 +397,20 @@ class _MessagesScreenState extends State<MessagesScreen>
             titleSpacing: 16,
             title: const Text('消息'),
             actions: [
-              if (model.isLoggedIn && !model.privateSelected)
+              if (model.isLoggedIn && !model.privateSelected) ...[
                 IconButton(
-                  tooltip: '全部标为已读',
+                  tooltip: model.folder == MessageFolder.all
+                      ? '全部标为已读'
+                      : '将${_folderLabel(model.folder)}标为已读',
                   onPressed: model.marking ? null : () => model.markRead(),
                   icon: const Icon(Icons.done_all),
                 ),
+                IconButton(
+                  tooltip: '通知偏好设置',
+                  onPressed: _showNotificationPreferencesSheet,
+                  icon: const Icon(Icons.tune_outlined),
+                ),
+              ],
             ],
           ),
           if (!model.isLoggedIn)

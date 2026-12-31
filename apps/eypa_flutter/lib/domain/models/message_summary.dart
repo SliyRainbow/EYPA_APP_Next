@@ -1,6 +1,54 @@
 import 'message_content.dart';
 
-enum MessageFolder { unread, comments, likes, system }
+enum MessageFolder {
+  all('all'),
+  interactions('interactions'),
+  replies('replies'),
+  mentions('mentions'),
+  likes('likes'),
+  system('system');
+
+  const MessageFolder(this.apiValue);
+  final String apiValue;
+}
+
+class NotificationPreferences {
+  const NotificationPreferences({
+    this.muteReplies = false,
+    this.muteMentions = false,
+    this.muteLikes = false,
+    this.muteSystem = false,
+  });
+
+  final bool muteReplies;
+  final bool muteMentions;
+  final bool muteLikes;
+  final bool muteSystem;
+
+  NotificationPreferences copyWith({
+    bool? muteReplies,
+    bool? muteMentions,
+    bool? muteLikes,
+    bool? muteSystem,
+  }) => NotificationPreferences(
+    muteReplies: muteReplies ?? this.muteReplies,
+    muteMentions: muteMentions ?? this.muteMentions,
+    muteLikes: muteLikes ?? this.muteLikes,
+    muteSystem: muteSystem ?? this.muteSystem,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is NotificationPreferences &&
+      other.muteReplies == muteReplies &&
+      other.muteMentions == muteMentions &&
+      other.muteLikes == muteLikes &&
+      other.muteSystem == muteSystem;
+
+  @override
+  int get hashCode =>
+      Object.hash(muteReplies, muteMentions, muteLikes, muteSystem);
+}
 
 enum NotificationTargetKind { none, article, topic, order, moderation }
 

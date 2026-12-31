@@ -202,21 +202,27 @@ class NextMessageRepository
         requireLogin: true,
       ),
     ]);
+    final noticeCounts = jsonObject(results[1]);
     return MessageUnreadCounts(
       privateMessages: number(jsonObject(results[0])['total']),
-      notifications: number(jsonObject(results[1])['total']),
+      notifications: number(noticeCounts['total']),
+      systemUnreadCount: number(noticeCounts['systemUnreadCount']),
+      interactionsUnreadCount: number(noticeCounts['interactionsUnreadCount']),
+      repliesUnreadCount: number(noticeCounts['repliesUnreadCount']),
+      mentionsUnreadCount: number(noticeCounts['mentionsUnreadCount']),
+      likesUnreadCount: number(noticeCounts['likesUnreadCount']),
     );
   }
 
   final _notices = NextCursorPager<MessageSummary>();
   @override
-  bool get canFilterNotifications => false;
+  bool get canFilterNotifications => true;
 
   @override
   Future<PageSlice<MessageSummary>> page(
     int page, {
     required bool private,
-    MessageFolder folder = MessageFolder.unread,
+    MessageFolder folder = MessageFolder.all,
   }) async {
     if (private) {
       final values = objects(
@@ -242,19 +248,23 @@ class NextMessageRepository
         values.length == 30,
       );
     }
-    return _notices.page('${client.session.generation}:notices', page, (
-      cursor,
-    ) async {
-      final value = jsonObject(
-        await client.request(
-          'GET',
-          '/api/v1/messages/notifications',
-          query: {'size': '30', 'cursor': ?cursor},
-          requireLogin: true,
-        ),
-      );
-      return {...value, 'items': value['list']};
-    }, _decodeNotification);
+    final category = folder.apiValue;
+    return _notices.page(
+      '${client.session.generation}:notices:$category',
+      page,
+      (cursor) async {
+        final value = jsonObject(
+          await client.request(
+            'GET',
+            '/api/v1/messages/notifications',
+            query: {'size': '30', 'category': category, 'cursor': ?cursor},
+            requireLogin: true,
+          ),
+        );
+        return {...value, 'items': value['list']};
+      },
+      _decodeNotification,
+    );
   }
 
   ChatMessage _message(JsonMap value) {
@@ -389,10 +399,50 @@ class NextMessageRepository
     _latestMessageIds.remove(otherUserId);
   }
 
+  NotificationPreferences _decodePreferences(JsonMap value) =>
+      NotificationPreferences(
+        muteReplies: value['muteReplies'] == true,
+        muteMentions: value['muteMentions'] == true,
+        muteLikes: value['muteLikes'] == true,
+        muteSystem: value['muteSystem'] == true,
+      );
+
+  @override
+  Future<NotificationPreferences> fetchNotificationPreferences() async {
+    final value = jsonObject(
+      await client.request(
+        'GET',
+        '/api/v1/messages/notifications/preferences',
+        requireLogin: true,
+      ),
+    );
+    return _decodePreferences(value);
+  }
+
+  @override
+  Future<NotificationPreferences> updateNotificationPreferences(
+    NotificationPreferences preferences,
+  ) async {
+    final value = jsonObject(
+      await client.request(
+        'PUT',
+        '/api/v1/messages/notifications/preferences',
+        body: {
+          'muteReplies': preferences.muteReplies,
+          'muteMentions': preferences.muteMentions,
+          'muteLikes': preferences.muteLikes,
+          'muteSystem': preferences.muteSystem,
+        },
+        requireLogin: true,
+      ),
+    );
+    return _decodePreferences(value);
+  }
+
   @override
   Future<void> markRead({
     String? id,
-    MessageFolder folder = MessageFolder.unread,
+    MessageFolder folder = MessageFolder.all,
   }) async {
     if (id != null) identifier(id);
     await client.request(
@@ -400,6 +450,7 @@ class NextMessageRepository
       id == null
           ? '/api/v1/messages/notifications/read'
           : '/api/v1/messages/notifications/$id/read',
+      query: id == null ? {'category': folder.apiValue} : null,
       requireLogin: true,
     );
     _notices.clear();

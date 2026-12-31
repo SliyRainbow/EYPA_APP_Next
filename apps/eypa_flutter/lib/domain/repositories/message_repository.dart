@@ -5,12 +5,75 @@ import '../models/message_content.dart';
 import '../models/user_center.dart';
 
 class MessageUnreadCounts {
-  const MessageUnreadCounts({this.privateMessages = 0, this.notifications = 0});
+  const MessageUnreadCounts({
+    this.privateMessages = 0,
+    this.notifications = 0,
+    this.systemUnreadCount = 0,
+    this.interactionsUnreadCount = 0,
+    this.repliesUnreadCount = 0,
+    this.mentionsUnreadCount = 0,
+    this.likesUnreadCount = 0,
+  });
 
   final int privateMessages;
   final int notifications;
+  final int systemUnreadCount;
+  final int interactionsUnreadCount;
+  final int repliesUnreadCount;
+  final int mentionsUnreadCount;
+  final int likesUnreadCount;
 
   int get total => privateMessages + notifications;
+
+  int countForFolder(MessageFolder folder) => switch (folder) {
+    MessageFolder.all => notifications,
+    MessageFolder.interactions => interactionsUnreadCount,
+    MessageFolder.replies => repliesUnreadCount,
+    MessageFolder.mentions => mentionsUnreadCount,
+    MessageFolder.likes => likesUnreadCount,
+    MessageFolder.system => systemUnreadCount,
+  };
+
+  MessageUnreadCounts copyWith({
+    int? privateMessages,
+    int? notifications,
+    int? systemUnreadCount,
+    int? interactionsUnreadCount,
+    int? repliesUnreadCount,
+    int? mentionsUnreadCount,
+    int? likesUnreadCount,
+  }) => MessageUnreadCounts(
+    privateMessages: privateMessages ?? this.privateMessages,
+    notifications: notifications ?? this.notifications,
+    systemUnreadCount: systemUnreadCount ?? this.systemUnreadCount,
+    interactionsUnreadCount:
+        interactionsUnreadCount ?? this.interactionsUnreadCount,
+    repliesUnreadCount: repliesUnreadCount ?? this.repliesUnreadCount,
+    mentionsUnreadCount: mentionsUnreadCount ?? this.mentionsUnreadCount,
+    likesUnreadCount: likesUnreadCount ?? this.likesUnreadCount,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is MessageUnreadCounts &&
+      other.privateMessages == privateMessages &&
+      other.notifications == notifications &&
+      other.systemUnreadCount == systemUnreadCount &&
+      other.interactionsUnreadCount == interactionsUnreadCount &&
+      other.repliesUnreadCount == repliesUnreadCount &&
+      other.mentionsUnreadCount == mentionsUnreadCount &&
+      other.likesUnreadCount == likesUnreadCount;
+
+  @override
+  int get hashCode => Object.hash(
+    privateMessages,
+    notifications,
+    systemUnreadCount,
+    interactionsUnreadCount,
+    repliesUnreadCount,
+    mentionsUnreadCount,
+    likesUnreadCount,
+  );
 }
 
 abstract interface class MessageCapabilities {
@@ -63,12 +126,13 @@ abstract interface class MessageRepository {
   Future<PageSlice<MessageSummary>> page(
     int page, {
     required bool private,
-    MessageFolder folder = MessageFolder.unread,
+    MessageFolder folder = MessageFolder.all,
   });
   Future<PageSlice<ChatMessage>> conversation(int userId, int page);
   Future<ChatMessage> send(int userId, String content);
-  Future<void> markRead({
-    String? id,
-    MessageFolder folder = MessageFolder.unread,
-  });
+  Future<void> markRead({String? id, MessageFolder folder = MessageFolder.all});
+  Future<NotificationPreferences> fetchNotificationPreferences();
+  Future<NotificationPreferences> updateNotificationPreferences(
+    NotificationPreferences preferences,
+  );
 }

@@ -29,7 +29,7 @@ class PreviewMessages extends DemoMessageRepository {
   Future<PageSlice<MessageSummary>> page(
     int page, {
     required bool private,
-    MessageFolder folder = MessageFolder.unread,
+    MessageFolder folder = MessageFolder.all,
   }) async => PageSlice(
     page > 1
         ? []
