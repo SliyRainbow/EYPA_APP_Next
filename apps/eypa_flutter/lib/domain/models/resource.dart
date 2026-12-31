@@ -113,6 +113,27 @@ class GameRelease {
   final List<GameExternalLink> links;
 }
 
+enum GameShowcaseMediaKind { image, video }
+
+class GameShowcaseMedia {
+  const GameShowcaseMedia({
+    required this.kind,
+    required this.source,
+    this.label = '',
+    this.mimeType = '',
+    this.durationMs,
+  });
+
+  final GameShowcaseMediaKind kind;
+  final String source;
+  final String label;
+  final String mimeType;
+  final int? durationMs;
+
+  bool get isVideo => kind == GameShowcaseMediaKind.video;
+  bool get isImage => kind == GameShowcaseMediaKind.image;
+}
+
 class GameInfo {
   GameInfo({
     this.developer = '',
@@ -120,9 +141,11 @@ class GameInfo {
     this.releaseDate = '',
     Iterable<GamePlatform> platforms = const [],
     Iterable<String> screenshots = const [],
+    Iterable<GameShowcaseMedia> media = const [],
     Iterable<GameRelease> releases = const [],
   }) : platforms = List.unmodifiable(platforms),
        screenshots = List.unmodifiable(screenshots),
+       media = List.unmodifiable(media),
        releases = List.unmodifiable(releases);
 
   final String developer;
@@ -130,7 +153,11 @@ class GameInfo {
   final String releaseDate;
   final List<GamePlatform> platforms;
   final List<String> screenshots;
+  final List<GameShowcaseMedia> media;
   final List<GameRelease> releases;
+
+  List<GameShowcaseMedia> get trailers =>
+      List.unmodifiable(media.where((item) => item.isVideo));
 }
 
 class VideoDanmakuItem {

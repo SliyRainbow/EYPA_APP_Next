@@ -352,6 +352,7 @@ Resource decodeResource(
       }
     }
     final screenshots = <String>[];
+    final showcaseMedia = <GameShowcaseMedia>[];
     if (content['media'] is List) {
       final mediaItems = objects(content['media'])
         ..sort(
@@ -360,16 +361,41 @@ Resource decodeResource(
         );
       for (final mediaItem in mediaItems) {
         final src = objectOrEmpty(mediaItem['source']);
-        final mime = '${src['mimeType'] ?? ''}'.toLowerCase();
-        if (mime.isEmpty || mime.startsWith('image/')) {
-          final reference = mediaSource(src);
-          if (reference.isNotEmpty) screenshots.add(reference);
+        final reference = mediaSource(src);
+        if (reference.isEmpty) continue;
+        final mime = '${src['mimeType'] ?? ''}'.trim().toLowerCase();
+        final label = plainText(mediaItem['label']).trim();
+        if (mime.startsWith('video/')) {
+          showcaseMedia.add(
+            GameShowcaseMedia(
+              kind: GameShowcaseMediaKind.video,
+              source: reference,
+              label: label,
+              mimeType: mime,
+              durationMs: _positiveOrNull(src['durationMs']),
+            ),
+          );
+        } else if (mime.isEmpty || mime.startsWith('image/')) {
+          screenshots.add(reference);
+          showcaseMedia.add(
+            GameShowcaseMedia(
+              kind: GameShowcaseMediaKind.image,
+              source: reference,
+              label: label,
+              mimeType: mime,
+            ),
+          );
         }
       }
     } else if (preview['screenshots'] is List) {
       for (final url in preview['screenshots'] as List) {
         final text = '$url'.trim();
-        if (text.isNotEmpty) screenshots.add(text);
+        if (text.isNotEmpty) {
+          screenshots.add(text);
+          showcaseMedia.add(
+            GameShowcaseMedia(kind: GameShowcaseMediaKind.image, source: text),
+          );
+        }
       }
     }
     if (gallery.isEmpty && screenshots.isNotEmpty) {
@@ -381,6 +407,7 @@ Resource decodeResource(
       releaseDate: '${content['releaseDate'] ?? ''}'.trim(),
       platforms: platformSet,
       screenshots: screenshots,
+      media: showcaseMedia,
       releases: releases,
     );
   }
