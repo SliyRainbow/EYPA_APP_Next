@@ -5,6 +5,7 @@ import '../../domain/models/comment.dart';
 import '../../domain/models/message_content.dart';
 import '../messaging/smiley_picker.dart';
 import 'comments_view_model.dart';
+import 'mention_picker.dart';
 
 Future<void> showCommentEditor(
   BuildContext context, {
@@ -67,6 +68,9 @@ class _CommentEditorState extends State<CommentEditor> {
   late final TextEditingController _text;
   final _focus = FocusNode();
   bool _expanded = false, _attempted = false, _showSmileys = false;
+  ActiveMentionQuery? _activeMention;
+
+  bool get _canMention => widget.editing == null && widget.model.canMention;
 
   bool get _identityValid =>
       !widget.model.disposed &&
@@ -85,11 +89,27 @@ class _CommentEditorState extends State<CommentEditor> {
         selection: TextSelection.collapsed(offset: draft.length),
       ),
     );
+    _text.addListener(_syncActiveMention);
     widget.model.addListener(_identityChanged);
+  }
+
+  void _syncActiveMention() {
+    final next = _canMention && _identityValid
+        ? detectActiveMentionQuery(_text.value)
+        : null;
+    if (next?.start == _activeMention?.start &&
+        next?.end == _activeMention?.end &&
+        next?.query == _activeMention?.query) {
+      return;
+    }
+    if (mounted) {
+      setState(() => _activeMention = next);
+    }
   }
 
   void _identityChanged() {
     if (_identityValid) return;
+    _activeMention = null;
     _text.clear();
     _focus.unfocus();
   }
@@ -114,6 +134,43 @@ class _CommentEditorState extends State<CommentEditor> {
           nextText.characters.length <= CommentsViewModel.maxContentLength,
     );
     if (inserted) _changed(_text.text);
+  }
+
+  void _insertMention(CommentMention mention, {ActiveMentionQuery? replacing}) {
+    final inserted = insertMentionIntoController(
+      _text,
+      mention,
+      replacing: replacing,
+      canInsert: (nextText) =>
+          nextText.characters.length <= CommentsViewModel.maxContentLength,
+    );
+    if (!inserted) return;
+    widget.model.addDraftMention(
+      mention,
+      identityGeneration: widget.identityGeneration,
+      editing: widget.editing,
+      replying: widget.replying,
+    );
+    setState(() => _activeMention = null);
+    _changed(_text.text);
+  }
+
+  Future<void> _openMentionPicker() async {
+    if (!_canMention || !_identityValid || widget.model.busy) return;
+    final replacing = _activeMention;
+    if (_showSmileys) {
+      setState(() => _showSmileys = false);
+    }
+    final picked = await showMentionPickerSheet(
+      context,
+      searchUsers: widget.model.searchMentionUsers,
+      initialQuery: replacing?.query ?? '',
+    );
+    if (!mounted || !_identityValid) return;
+    if (picked != null) {
+      _insertMention(picked, replacing: replacing);
+    }
+    _focus.requestFocus();
   }
 
   Future<void> _send() async {
@@ -148,6 +205,7 @@ class _CommentEditorState extends State<CommentEditor> {
   @override
   void dispose() {
     widget.model.removeListener(_identityChanged);
+    _text.removeListener(_syncActiveMention);
     _text.dispose();
     _focus.dispose();
     super.dispose();
@@ -429,6 +487,18 @@ class _CommentEditorState extends State<CommentEditor> {
               ),
               const SizedBox(width: 8),
             ],
+            if (_canMention) ...[
+              IconButton(
+                key: const ValueKey('comment-mention-button'),
+                tooltip: '提及用户',
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                padding: EdgeInsets.zero,
+                onPressed: widget.model.busy ? null : _openMentionPicker,
+                icon: const Icon(Icons.alternate_email_rounded, size: 21),
+              ),
+              const SizedBox(width: 8),
+            ],
             Expanded(
               child: Text(
                 '$count/$limit',
@@ -479,6 +549,9 @@ class _CommentEditorState extends State<CommentEditor> {
         ? 0.0
         : 76.0 + (hasAttachmentError ? scale.scale(12) * 1.4 + 4 : 0.0);
     final errorHeight = error == null ? 0.0 : scale.scale(14) * 1.5 * 2 + 8;
+    final mentionStripHeight = _canMention && _activeMention != null
+        ? 48.0
+        : 0.0;
     final smileyHeight =
         _showSmileys && widget.model.smileyCategories.isNotEmpty ? 196.0 : 0.0;
     final compactHeight =
@@ -486,6 +559,7 @@ class _CommentEditorState extends State<CommentEditor> {
         math.max(0, scale.scale(16) - 16) * 4 +
         replyHeight +
         attachmentHeight +
+        mentionStripHeight +
         errorHeight +
         smileyHeight;
     final height = math.min(
@@ -573,6 +647,14 @@ class _CommentEditorState extends State<CommentEditor> {
                 ),
                 if (attachments.isNotEmpty)
                   _attachmentStrip(theme, attachments),
+                if (_canMention && _activeMention != null)
+                  MentionSuggestionStrip(
+                    query: _activeMention!.query,
+                    searchUsers: widget.model.searchMentionUsers,
+                    onSelected: (mention) =>
+                        _insertMention(mention, replacing: _activeMention),
+                    onOpenPicker: _openMentionPicker,
+                  ),
                 if (error != null)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),

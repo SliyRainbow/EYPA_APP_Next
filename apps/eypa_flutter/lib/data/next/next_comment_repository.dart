@@ -24,6 +24,7 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
   final NextMediaUploader _uploader;
   final bool forum;
   static const int maxCommentImages = 6;
+  static const int maxMentionCount = 10;
   static final _imgTagPattern = RegExp(r'<img', caseSensitive: false);
   static final _brTagPattern = RegExp(r'<br', caseSensitive: false);
   final _cursor = NextCursorPager<Comment>();
@@ -296,12 +297,61 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
     return url;
   }
 
+  static String _escapeParagraphText(String text) => const HtmlEscape(
+    HtmlEscapeMode.element,
+  ).convert(text).replaceAll('\n', '<br>');
+
+  static String _serializeParagraphHtml(
+    String content,
+    List<CommentMentionClaim> claims,
+  ) {
+    if (claims.isEmpty) {
+      return '<p>${_escapeParagraphText(content)}</p>';
+    }
+    final buffer = StringBuffer('<p>');
+    var cursor = 0;
+    for (final claim in claims) {
+      if (claim.start < cursor) continue;
+      buffer.write(
+        _escapeParagraphText(content.substring(cursor, claim.start)),
+      );
+      buffer.write(
+        '<span data-mention="${claim.id}">@${_escapeParagraphText(claim.name)}</span>',
+      );
+      cursor = claim.end;
+    }
+    buffer.write(_escapeParagraphText(content.substring(cursor)));
+    buffer.write('</p>');
+    return buffer.toString();
+  }
+
+  static List<int> _normalizeMentionUserIds(
+    List<int> explicitIds,
+    List<CommentMentionClaim> claims,
+  ) {
+    final source = explicitIds.isNotEmpty
+        ? explicitIds
+        : [for (final claim in claims) claim.id];
+    if (source.isEmpty) return const [];
+    final seen = <int>{};
+    final result = <int>[];
+    for (final id in source) {
+      if (id > 0 && seen.add(id)) {
+        result.add(id);
+        if (result.length >= maxMentionCount) break;
+      }
+    }
+    return List.unmodifiable(result);
+  }
+
   @override
   Future<Comment> submit(
     int postId,
     String content, {
     int parentId = 0,
     List<String> images = const [],
+    List<int> mentionUserIds = const [],
+    List<CommentMention> mentions = const [],
   }) async {
     _checkGeneration();
     final owner = client.session.generation;
@@ -321,12 +371,16 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
     if (trimmed.isEmpty && validImages.isEmpty) {
       throw const ApiException('请填写评论内容');
     }
+    final claims = trimmed.isEmpty
+        ? const <CommentMentionClaim>[]
+        : claimCommentMentions(content, mentions);
+    final effectiveMentionIds = _normalizeMentionUserIds(
+      mentionUserIds,
+      claims,
+    );
     final htmlBuffer = StringBuffer();
     if (trimmed.isNotEmpty) {
-      final safeText = const HtmlEscape(
-        HtmlEscapeMode.element,
-      ).convert(content).replaceAll('\n', '<br>');
-      htmlBuffer.write('<p>$safeText</p>');
+      htmlBuffer.write(_serializeParagraphHtml(content, claims));
     }
     htmlBuffer.write(serializeNextHtmlImageTags(validImages));
     final target = parentId > 0 ? _comments[parentId]?.$2 : null;
@@ -347,6 +401,8 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
           (forum ? 'parentReplyId' : 'parentId'): '$rootParentId',
         if (rootParentId > 0 && replyToUserId != null)
           'replyToUserId': '$replyToUserId',
+        if (effectiveMentionIds.isNotEmpty)
+          'mentionUserIds': effectiveMentionIds,
       },
     );
     if (owner != client.session.generation) {

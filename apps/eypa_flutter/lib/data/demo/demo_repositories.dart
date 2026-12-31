@@ -1112,6 +1112,8 @@ class DemoCommentRepository implements CommentRepository, CommentCapabilities {
     String content, {
     int parentId = 0,
     List<String> images = const [],
+    List<int> mentionUserIds = const [],
+    List<CommentMention> mentions = const [],
   }) async => _offline();
   @override
   Future<String> uploadCommentImage(UploadableImage image) async => _offline();

@@ -18,6 +18,8 @@ abstract interface class CommentRepository {
     String content, {
     int parentId = 0,
     List<String> images = const [],
+    List<int> mentionUserIds = const [],
+    List<CommentMention> mentions = const [],
   });
   Future<String> uploadCommentImage(UploadableImage image);
   Future<Comment> edit(int commentId, String content);
