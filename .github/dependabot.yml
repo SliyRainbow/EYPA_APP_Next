@@ -1,4 +1,8 @@
 version: 2
+registries:
+  atomgit:
+    type: git
+    url: https://atomgit.com
 updates:
   - package-ecosystem: github-actions
     directory: /
@@ -15,6 +19,8 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    registries:
+      - atomgit
     ignore:
       # Pinned third-party Git plugin requires explicit HarmonyOS host validation (see AGENTS.md).
       - dependency-name: video_player_ohos
@@ -28,6 +34,17 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      # Major Android toolchain bumps require explicit tools/toolchains.json and host validation (see AGENTS.md).
+      - dependency-name: com.android.application
+        update-types:
+          - version-update:semver-major
+      - dependency-name: org.jetbrains.kotlin.android
+        update-types:
+          - version-update:semver-major
+      - dependency-name: gradle-wrapper
+        update-types:
+          - version-update:semver-major
     groups:
       gradle-dependencies:
         patterns:
