@@ -402,4 +402,185 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'selecting nightDark reader paper applies dark palette under light ThemeMode',
+    (tester) async {
+      final settings = AppSettings(store: MemoryPreferencesStore());
+      settings.setThemeMode(ThemeMode.light);
+      final source = LiteratureFixture();
+
+      await openBook(tester, literatureBook(), source, settings: settings);
+      await tester.tap(find.text('开始阅读'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('阅读设置'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('夜间深色'), findsOneWidget);
+      await tester.tap(find.text('夜间深色'));
+      await tester.pumpAndSettle();
+
+      expect(settings.readerPaper, ReaderPaperPreset.nightDark);
+
+      Navigator.of(tester.element(find.text('阅读排版设置'))).pop();
+      await tester.pumpAndSettle();
+
+      final scaffold = tester.widget<Scaffold>(
+        find.descendant(
+          of: find.byType(LiteratureReaderScreen),
+          matching: find.byType(Scaffold),
+        ),
+      );
+      expect(scaffold.backgroundColor, const Color(0xFF181A1F));
+
+      final appBar = tester.widget<AppBar>(
+        find.descendant(
+          of: find.byType(LiteratureReaderScreen),
+          matching: find.byType(AppBar),
+        ),
+      );
+      expect(appBar.backgroundColor, const Color(0xFF111318));
+      expect(appBar.foregroundColor, const Color(0xFFE4E6EB));
+
+      final chapterTitle = tester.widget<Text>(
+        find.byKey(const ValueKey('literature-chapter-title')),
+      );
+      expect(chapterTitle.style?.color, const Color(0xFFE4E6EB));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'TOC sort toggle reverses chapter order while preserving original chapter numbers',
+    (tester) async {
+      final source = LiteratureFixture();
+      await openBook(tester, literatureBook(), source);
+      await tester.tap(find.text('开始阅读'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('目录'));
+      await tester.pumpAndSettle();
+
+      List<LiteratureChapterTile> visibleTiles() => tester
+          .widgetList<LiteratureChapterTile>(find.byType(LiteratureChapterTile))
+          .toList();
+
+      final initialTiles = visibleTiles();
+      expect(initialTiles.map((t) => t.chapter.id), [11, 12]);
+      expect(initialTiles.map((t) => t.number), [1, 2]);
+
+      await tester.tap(
+        find.byKey(const ValueKey('literature-toc-sort-button')),
+      );
+      await tester.pumpAndSettle();
+
+      final reversedTiles = visibleTiles();
+      expect(reversedTiles.map((t) => t.chapter.id), [12, 11]);
+      expect(reversedTiles.map((t) => t.number), [2, 1]);
+
+      // Tapping again restores ascending order.
+      await tester.tap(
+        find.byKey(const ValueKey('literature-toc-sort-button')),
+      );
+      await tester.pumpAndSettle();
+
+      final restoredTiles = visibleTiles();
+      expect(restoredTiles.map((t) => t.chapter.id), [11, 12]);
+      expect(restoredTiles.map((t) => t.number), [1, 2]);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'opening TOC on a later chapter auto-scrolls to the active chapter and keeps it visible after reversing',
+    (tester) async {
+      const totalChapters = 30;
+      const activeChapterIndex = 23; // 1-based chapter 24
+      const activeChapterId = 100 + activeChapterIndex;
+      final chapters = List.generate(
+        totalChapters,
+        (i) => LiteratureChapterSummary(
+          id: 100 + i,
+          position: i,
+          title: '第 ${i + 1} 章标题',
+          wordCount: 1000,
+        ),
+      );
+      final longBook = Resource(
+        id: 9,
+        title: '长篇示例作品',
+        cover: '',
+        author: '本地作者',
+        authorId: 7,
+        avatar: '',
+        kind: ResourceKind.article,
+        body: '<p>简介</p>',
+        publicUrl: Uri.parse('https://next.example/literature/9'),
+        literature: Literature(
+          wordCount: totalChapters * 1000,
+          readingMinutes: 60,
+          chapters: chapters,
+        ),
+      );
+      final source = LiteratureFixture()
+        ..handler = (_, id) async {
+          final index = id - 100;
+          return LiteratureChapter(
+            id: id,
+            articleId: 9,
+            position: index,
+            title: '第 ${index + 1} 章标题',
+            body: '<p>第 ${index + 1} 章正文。</p>',
+            wordCount: 1000,
+            previousId: index > 0 ? id - 1 : null,
+            nextId: index < totalChapters - 1 ? id + 1 : null,
+          );
+        };
+      final settings = AppSettings(store: MemoryPreferencesStore());
+      settings.saveReadingProgress(
+        LiteratureReadingProgress(
+          articleId: 9,
+          chapterId: activeChapterId,
+          scrollRatio: 0.2,
+          updatedAt: DateTime.utc(2026, 10, 1),
+        ),
+      );
+
+      await openBook(tester, longBook, source, settings: settings);
+      await tester.tap(find.byKey(const ValueKey('literature-resume-button')));
+      await tester.pumpAndSettle();
+      expect(find.text('第 24 章标题'), findsOneWidget);
+
+      // Open TOC: active chapter 24 should be auto-scrolled into view.
+      await tester.tap(find.byTooltip('目录'));
+      await tester.pumpAndSettle();
+
+      final activeTileFinder = find.widgetWithText(
+        LiteratureChapterTile,
+        '第 24 章标题',
+      );
+      expect(activeTileFinder, findsOneWidget);
+      final activeTile = tester.widget<LiteratureChapterTile>(activeTileFinder);
+      expect(activeTile.selected, isTrue);
+      expect(activeTile.number, 24);
+
+      final tocListView = tester.widget<ListView>(find.byType(ListView).last);
+      expect(tocListView.controller?.offset ?? 0, greaterThan(0));
+
+      // Toggle reverse order: active chapter 24 should still be visible with number 24.
+      await tester.tap(
+        find.byKey(const ValueKey('literature-toc-sort-button')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(activeTileFinder, findsOneWidget);
+      final reversedActiveTile = tester.widget<LiteratureChapterTile>(
+        activeTileFinder,
+      );
+      expect(reversedActiveTile.selected, isTrue);
+      expect(reversedActiveTile.number, 24);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

@@ -15,7 +15,8 @@ import '../platform/preferences/preferences_store.dart';
 enum ReaderPaperPreset {
   followTheme('跟随主题'),
   warmPaper('羊皮暖纸'),
-  eyeGreen('豆沙护眼');
+  eyeGreen('豆沙护眼'),
+  nightDark('夜间深色');
 
   const ReaderPaperPreset(this.label);
   final String label;

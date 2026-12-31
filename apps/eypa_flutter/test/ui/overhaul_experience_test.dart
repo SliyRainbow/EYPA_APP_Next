@@ -114,6 +114,28 @@ void main() {
     },
   );
 
+  test(
+    'AppSettings persists and restores ReaderPaperPreset.nightDark across restarts',
+    () async {
+      final store = _MemoryPreferencesStore();
+      final first = AppSettings(store: store);
+      first.setThemeMode(ThemeMode.light);
+      first.setReaderPaper(ReaderPaperPreset.nightDark);
+      first.dispose();
+
+      final restored = AppSettings(store: store);
+      addTearDown(restored.dispose);
+      await restored.restore();
+      expect(restored.themeMode, ThemeMode.light);
+      expect(restored.readerPaper, ReaderPaperPreset.nightDark);
+      expect(ReaderPaperPreset.nightDark.label, '夜间深色');
+      expect(
+        ReaderPaperPreset.values.map((item) => item.label),
+        isNot(contains('OLED 纯黑')),
+      );
+    },
+  );
+
   test('LRC parser extracts sorted timestamped lyrics lines accurately', () {
     const sample =
         '[ti:House of Glass]\n'

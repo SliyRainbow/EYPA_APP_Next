@@ -183,6 +183,12 @@ class _LiteratureReaderScreenState extends State<LiteratureReaderScreen>
         ink: const Color(0xFF1C2C21),
         muted: const Color(0xFF4C6353),
       ),
+      ReaderPaperPreset.nightDark => (
+        paper: const Color(0xFF181A1F),
+        bar: const Color(0xFF111318),
+        ink: const Color(0xFFE4E6EB),
+        muted: const Color(0xFF9CA3AF),
+      ),
     };
   }
 
@@ -279,6 +285,9 @@ class _LiteratureReaderScreenState extends State<LiteratureReaderScreen>
                             ReaderPaperPreset.eyeGreen => const Color(
                               0xFFE3EFE6,
                             ),
+                            ReaderPaperPreset.nightDark => const Color(
+                              0xFF181A1F,
+                            ),
                           },
                         ),
                         label: Text(preset.label),
@@ -306,45 +315,7 @@ class _LiteratureReaderScreenState extends State<LiteratureReaderScreen>
       showDragHandle: true,
       builder: (context) => SizedBox(
         height: MediaQuery.sizeOf(context).height * .7,
-        child: ListenableBuilder(
-          listenable: model,
-          builder: (context, _) => Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '目录',
-                        style: Theme.of(context).textTheme.titleLarge,
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: '关闭',
-                      onPressed: () => Navigator.pop(context),
-                      icon: const Icon(Icons.close),
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: model.identityInvalid
-                    ? const StatePanel(message: '登录状态已改变，请返回作品后重新打开章节')
-                    : ListView.builder(
-                        itemCount: chapters.length,
-                        itemBuilder: (context, index) => LiteratureChapterTile(
-                          chapter: chapters[index],
-                          number: index + 1,
-                          selected: chapters[index].id == model.chapterId,
-                          onTap: () =>
-                              Navigator.pop(context, chapters[index].id),
-                        ),
-                      ),
-              ),
-            ],
-          ),
-        ),
+        child: _LiteratureContentsSheet(model: model, chapters: chapters),
       ),
     );
     if (mounted && selected != null && !model.identityInvalid) _open(selected);
@@ -575,4 +546,120 @@ class _LiteratureReaderScreenState extends State<LiteratureReaderScreen>
       );
     },
   );
+}
+
+class _LiteratureContentsSheet extends StatefulWidget {
+  const _LiteratureContentsSheet({required this.model, required this.chapters});
+
+  final LiteratureReaderViewModel model;
+  final List<LiteratureChapterSummary> chapters;
+
+  @override
+  State<_LiteratureContentsSheet> createState() =>
+      _LiteratureContentsSheetState();
+}
+
+class _LiteratureContentsSheetState extends State<_LiteratureContentsSheet> {
+  final _scrollController = ScrollController();
+  bool _reversed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleScrollToActive();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _toggleOrder() {
+    setState(() => _reversed = !_reversed);
+    _scheduleScrollToActive();
+  }
+
+  void _scheduleScrollToActive() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      final chapters = widget.chapters;
+      if (chapters.isEmpty) return;
+      final originalIndex = chapters.indexWhere(
+        (chapter) => chapter.id == widget.model.chapterId,
+      );
+      if (originalIndex < 0) return;
+      final displayIndex = _reversed
+          ? chapters.length - 1 - originalIndex
+          : originalIndex;
+      final position = _scrollController.position;
+      final maxExtent = position.maxScrollExtent;
+      if (maxExtent <= 0) return;
+      final viewport = position.viewportDimension;
+      final itemExtent = (maxExtent + viewport) / chapters.length;
+      final targetOffset =
+          (displayIndex * itemExtent) - ((viewport - itemExtent) / 2);
+      _scrollController.jumpTo(targetOffset.clamp(0.0, maxExtent));
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final model = widget.model;
+    final chapters = widget.chapters;
+    return ListenableBuilder(
+      listenable: model,
+      builder: (context, _) => Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '目录',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                ),
+                Tooltip(
+                  message: _reversed ? '切换为正序' : '切换为倒序',
+                  child: TextButton.icon(
+                    key: const ValueKey('literature-toc-sort-button'),
+                    onPressed: model.identityInvalid ? null : _toggleOrder,
+                    icon: const Icon(Icons.swap_vert, size: 18),
+                    label: Text(_reversed ? '倒序' : '正序'),
+                  ),
+                ),
+                IconButton(
+                  tooltip: '关闭',
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.close),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: model.identityInvalid
+                ? const StatePanel(message: '登录状态已改变，请返回作品后重新打开章节')
+                : ListView.builder(
+                    controller: _scrollController,
+                    itemCount: chapters.length,
+                    itemBuilder: (context, index) {
+                      final originalIndex = _reversed
+                          ? chapters.length - 1 - index
+                          : index;
+                      final chapter = chapters[originalIndex];
+                      return LiteratureChapterTile(
+                        chapter: chapter,
+                        number: originalIndex + 1,
+                        selected: chapter.id == model.chapterId,
+                        onTap: () => Navigator.pop(context, chapter.id),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
 }
