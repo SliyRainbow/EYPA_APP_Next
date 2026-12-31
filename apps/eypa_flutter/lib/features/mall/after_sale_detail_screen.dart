@@ -13,6 +13,7 @@ import '../../domain/models/commerce.dart';
 import '../../domain/repositories/commerce_repository.dart';
 import '../../platform/images/image_picker_service.dart';
 import 'after_sale_evidence_picker.dart';
+import 'storefront_seller_helpers.dart';
 
 class AfterSaleDetailViewModel extends SessionViewModel {
   AfterSaleDetailViewModel(
@@ -237,40 +238,18 @@ class _AfterSaleDetailScreenState extends State<AfterSaleDetailScreen> {
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<void> _contactShop(AfterSaleClaim claim) async {
-    final callback = widget.onContactShop;
-    if (callback == null || _contactingShop || claim.merchantId <= 0) return;
-    if (widget.demo) {
-      _showSnack('离线演示不执行账号操作');
-      return;
-    }
-    if (!widget.session.isLoggedIn) {
-      _showSnack('请先登录');
-      return;
-    }
-    final generation = widget.session.generation;
-    setState(() => _contactingShop = true);
-    try {
-      final target = await widget.repository.shopContact(
-        claim.merchantId,
-        orderId: claim.orderId > 0 ? claim.orderId : null,
-      );
-      if (!mounted || generation != widget.session.generation) return;
-      if (target == null) {
-        _showSnack('暂无法联系该店铺');
-        return;
-      }
-      if (widget.session.profile?.id == target.userId) {
-        _showSnack('不能联系自己的店铺');
-        return;
-      }
-      await callback(target);
-    } catch (exception) {
-      if (!mounted || generation != widget.session.generation) return;
-      _showSnack(formatUserError(exception, fallback: '联系店铺失败，请稍后重试'));
-    } finally {
-      if (mounted) setState(() => _contactingShop = false);
-    }
+  Future<void> _contactShop(AfterSaleClaim claim) {
+    return contactOrderShop(
+      context: context,
+      repository: widget.repository,
+      session: widget.session,
+      merchantId: claim.merchantId,
+      orderId: claim.orderId > 0 ? claim.orderId : null,
+      demo: widget.demo,
+      contacting: _contactingShop,
+      onContactingChanged: (value) => setState(() => _contactingShop = value),
+      onContactShop: widget.onContactShop,
+    );
   }
 
   Future<void> _confirmWithdraw() async {
