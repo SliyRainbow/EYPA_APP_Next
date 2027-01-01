@@ -339,22 +339,6 @@ class NextUserCenterRepository implements UserCenterRepository {
     );
   }
 
-  static String? _nullableAmount(dynamic value) {
-    if (value == null) return null;
-    final text = '$value'.trim();
-    if (text.isEmpty || text == 'null') return null;
-    final parsed = double.tryParse(text);
-    if (parsed != null && parsed.isFinite) {
-      return parsed.toStringAsFixed(2);
-    }
-    return text;
-  }
-
-  static int? _nullablePoints(dynamic value) {
-    if (value == null) return null;
-    return int.tryParse('$value');
-  }
-
   static String _unavailablePassLabel(String? reason) =>
       switch ((reason ?? '').toUpperCase()) {
         'ALREADY_PERMANENT' => '当前已持有永久通行证',
@@ -396,9 +380,9 @@ class NextUserCenterRepository implements UserCenterRepository {
           name: plainText(item['name']).trim(),
           description: plainText(item['description']).trim(),
           rating: decodePassRating('${item['rating'] ?? 'TEEN'}'),
-          durationDays: _nullablePoints(item['durationDays']),
-          pricePoints: _nullablePoints(item['pricePoints']),
-          priceAmount: _nullableAmount(item['priceAmount']),
+          durationDays: nullableInt(item['durationDays']),
+          pricePoints: nullableInt(item['pricePoints']),
+          priceAmount: nullableMoney(item['priceAmount']),
           ageAttestationRequired: item['ageAttestationRequired'] == true,
           change: decodePassChangeKind(
             item['change'] == null ? null : '${item['change']}',
@@ -435,8 +419,8 @@ class NextUserCenterRepository implements UserCenterRepository {
       purchaseNo: purchaseNo,
       itemOrPlanId: expectedId,
       paymentMethod: method,
-      paidPoints: _nullablePoints(raw['paidPoints']),
-      paidAmount: _nullableAmount(raw['paidAmount']),
+      paidPoints: nullableInt(raw['paidPoints']),
+      paidAmount: nullableMoney(raw['paidAmount']),
       expiresAt: raw['expiresAt'] == null
           ? null
           : nextTimestamp(raw['expiresAt']),
@@ -475,9 +459,9 @@ class NextUserCenterRepository implements UserCenterRepository {
       imageUrl: '${item['imageUrl'] ?? ''}'.trim(),
       titleText: plainText(item['titleText']).trim(),
       colorHex: RegExp(r'^#[0-9a-f]{6}$').hasMatch(rawColor) ? rawColor : '',
-      pricePoints: _nullablePoints(item['pricePoints']),
-      priceAmount: _nullableAmount(item['priceAmount']),
-      durationDays: _nullablePoints(item['durationDays']),
+      pricePoints: nullableInt(item['pricePoints']),
+      priceAmount: nullableMoney(item['priceAmount']),
+      durationDays: nullableInt(item['durationDays']),
     );
   }
 

@@ -34,6 +34,22 @@ int identifier(dynamic value) {
   return result;
 }
 
+String? nullableMoney(dynamic value) {
+  if (value == null) return null;
+  final text = '$value'.trim();
+  if (text.isEmpty || text == 'null') return null;
+  final parsed = double.tryParse(text);
+  return parsed != null && parsed.isFinite ? parsed.toStringAsFixed(2) : text;
+}
+
+int? nullableInt(dynamic value) =>
+    value == null ? null : int.tryParse('$value');
+
+int? positiveIntOrNull(dynamic value) {
+  final parsed = nullableInt(value);
+  return parsed != null && parsed > 0 ? parsed : null;
+}
+
 JsonMap objectOrEmpty(dynamic value) => value is Map ? jsonObject(value) : {};
 List<JsonMap> objects(dynamic value) {
   if (value is! List) throw const ApiException('列表数据格式异常，请稍后重试');

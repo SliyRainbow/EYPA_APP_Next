@@ -88,12 +88,6 @@ class NextMessageRepository
     'ORDER_REFUNDED',
   };
 
-  static int? _positiveInt(dynamic value) {
-    if (value == null) return null;
-    final parsed = int.tryParse('$value'.trim());
-    return parsed != null && parsed > 0 ? parsed : null;
-  }
-
   static String _payloadText(JsonMap payload, String key) =>
       plainText(payload[key]).trim();
 
@@ -306,8 +300,8 @@ class NextMessageRepository
     final isMerchant =
         rawType.startsWith('MERCHANT_') || rawTargetType == 'WITHDRAWAL';
     final isContentDeleted = rawType == 'CONTENT_DELETED';
-    final parsedTargetId = _positiveInt(value['targetId']);
-    final parsedAfterSaleId = _positiveInt(payload['afterSaleId']);
+    final parsedTargetId = positiveIntOrNull(value['targetId']);
+    final parsedAfterSaleId = positiveIntOrNull(payload['afterSaleId']);
     final useAfterSaleTarget =
         !isMerchant &&
         rawTargetType == 'ORDER' &&
@@ -334,7 +328,7 @@ class NextMessageRepository
     final targetCommentId =
         targetKind == NotificationTargetKind.article &&
             rawType != 'COMMENT_DELETED'
-        ? _positiveInt(payload['commentId'])
+        ? positiveIntOrNull(payload['commentId'])
         : null;
     var targetSection = '${payload['section'] ?? ''}'.trim().toLowerCase();
     if (isModeration && targetSection.isEmpty) {

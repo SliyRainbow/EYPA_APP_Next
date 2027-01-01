@@ -47,12 +47,6 @@ String? formatRecommendationReason(JsonMap? reason) {
   };
 }
 
-int? _positiveOrNull(dynamic value) {
-  if (value == null) return null;
-  final parsed = int.tryParse('$value');
-  return parsed != null && parsed > 0 ? parsed : null;
-}
-
 Resource decodeResource(
   JsonMap data,
   Uri origin, {
@@ -102,7 +96,7 @@ Resource decodeResource(
     );
   }
 
-  int? totalDurationMs = _positiveOrNull(preview['durationMs']);
+  int? totalDurationMs = positiveIntOrNull(preview['durationMs']);
 
   final tracks = kind == ResourceKind.music
       ? content['tracks']
@@ -119,7 +113,7 @@ Resource decodeResource(
           reference = mediaSource(source);
       if (reference.isEmpty) continue;
       final title = plainText(item['title']);
-      final itemDuration = _positiveOrNull(source['durationMs']);
+      final itemDuration = positiveIntOrNull(source['durationMs']);
       if (itemDuration != null) accumulatedDuration += itemDuration;
       final parsedLyrics = <MusicLyrics>[];
       if (kind == ResourceKind.music && item['lyrics'] is List) {
@@ -381,7 +375,7 @@ Resource decodeResource(
               source: reference,
               label: label,
               mimeType: mime,
-              durationMs: _positiveOrNull(src['durationMs']),
+              durationMs: positiveIntOrNull(src['durationMs']),
             ),
           );
         } else if (mime.isEmpty || mime.startsWith('image/')) {
@@ -529,9 +523,10 @@ Resource decodeResource(
   }
 
   final wordCount =
-      literature?.wordCount ?? _positiveOrNull(preview['wordCount']);
+      literature?.wordCount ?? positiveIntOrNull(preview['wordCount']);
   final readingMinutes =
-      literature?.readingMinutes ?? _positiveOrNull(preview['readingMinutes']);
+      literature?.readingMinutes ??
+      positiveIntOrNull(preview['readingMinutes']);
 
   final editorRec = plainText(data['editorRecommendation']).trim();
   final summaryText = plainText(data['summary']).trim();
@@ -547,10 +542,10 @@ Resource decodeResource(
 
   double? coverAspectRatio;
   final coverMap = objectOrEmpty(data['cover']);
-  final rawCoverWidth = _positiveOrNull(
+  final rawCoverWidth = positiveIntOrNull(
     coverMap['width'] ?? data['coverWidth'],
   );
-  final rawCoverHeight = _positiveOrNull(
+  final rawCoverHeight = positiveIntOrNull(
     coverMap['height'] ?? data['coverHeight'],
   );
   if (rawCoverWidth != null && rawCoverHeight != null) {

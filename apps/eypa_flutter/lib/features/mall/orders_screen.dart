@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+
 import '../../core/auth/session.dart';
 import '../../core/auth/session_generation_listener_mixin.dart';
 import '../../core/media/media_image_cache.dart';
@@ -8,6 +10,7 @@ import '../../core/paging/paged_list_view_model.dart';
 import '../../core/utils/clipboard_utils.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/discard_changes_dialog.dart';
 import '../../design_system/components/media_image.dart';
@@ -221,9 +224,7 @@ class _OrdersScreenState extends State<OrdersScreen>
   Future<void> _buyAgain(ShopOrder order) async {
     if (_reorderingOrderIds.contains(order.id)) return;
     if (widget.demo) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text('离线演示不执行账号操作')));
+      showAppSnackBar(context, '离线演示不执行账号操作', replaceCurrent: true);
       return;
     }
     if (!widget.session.isLoggedIn) {
@@ -565,13 +566,6 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     }
   }
 
-  void _showSnack(String? message) {
-    if (!mounted || message == null || message.isEmpty) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
-  }
-
   Future<void> _contactShop(ShopOrder order) {
     return contactOrderShop(
       context: context,
@@ -587,7 +581,10 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   }
 
   Future<void> _perform(OrderAction action) async {
-    _showSnack(await model.perform(action));
+    final message = await model.perform(action);
+    if (mounted && message != null) {
+      showAppSnackBar(context, message);
+    }
   }
 
   Future<void> _confirmAndPerform(OrderAction action) async {
@@ -767,11 +764,17 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   }
 
   Future<void> _payOnline() async {
-    _showSnack(await model.payOnline());
+    final message = await model.payOnline();
+    if (mounted && message != null) {
+      showAppSnackBar(context, message);
+    }
   }
 
   Future<void> _syncPayment({bool automatic = false}) async {
-    _showSnack(await model.syncPayment(automatic: automatic));
+    final message = await model.syncPayment(automatic: automatic);
+    if (mounted && message != null) {
+      showAppSnackBar(context, message);
+    }
   }
 
   Future<void> _copyTrackingNo(String rawTrackingNo) async {
@@ -793,13 +796,18 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
     });
     final launchUri = OAuthLauncher.parseValidHttpsLaunchUrl(target.toString());
     if (launchUri == null) {
-      _showSnack('物流查询链接无效');
+      showAppSnackBar(context, '物流查询链接无效');
       return;
     }
     try {
       await launcher.openBrowser(launchUri);
     } catch (e) {
-      _showSnack(formatUserError(e, fallback: '无法打开物流查询页面，请稍后重试'));
+      if (mounted) {
+        showAppSnackBar(
+          context,
+          formatUserError(e, fallback: '无法打开物流查询页面，请稍后重试'),
+        );
+      }
     }
   }
 
@@ -823,11 +831,11 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
   Future<void> _buyAgain(ShopOrder order) async {
     if (_reordering || model.busy || model.syncingPayment) return;
     if (widget.demo) {
-      _showSnack('离线演示不执行账号操作');
+      showAppSnackBar(context, '离线演示不执行账号操作');
       return;
     }
     if (!widget.session.isLoggedIn) {
-      _showSnack('请先登录账号');
+      showAppSnackBar(context, '请先登录账号');
       return;
     }
     final owner = widget.session.generation;
@@ -861,8 +869,8 @@ class _OrderDetailScreenState extends State<OrderDetailScreen> {
         images: widget.images,
       ),
     );
-    if (submitted == true) {
-      _showSnack('评价已提交');
+    if (submitted == true && mounted) {
+      showAppSnackBar(context, '评价已提交');
     }
   }
 
@@ -1524,17 +1532,10 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen> {
     }
   }
 
-  void _showSnack(String? message) {
-    if (!mounted || message == null || message.isEmpty) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
-  }
-
   Future<void> _payBatchOnline() async {
     if (!_sessionValid || _busy) return;
     if (widget.demo) {
-      _showSnack('离线演示不支持在线支付');
+      showAppSnackBar(context, '离线演示不支持在线支付');
       return;
     }
     final repo = widget.repository;
@@ -1543,7 +1544,7 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen> {
     final pending = _pendingCashReceipts;
     if (repo == null || channel == null || pending.length < 2) return;
     if (launcher == null) {
-      _showSnack('当前平台暂不支持打开系统浏览器完成在线支付');
+      showAppSnackBar(context, '当前平台暂不支持打开系统浏览器完成在线支付');
       return;
     }
     final orderIds = pending.map((row) => row.id).toList(growable: false);
@@ -1587,14 +1588,14 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen> {
             isValid: () => _sessionValid,
           ),
         );
-        _showSnack('订单支付状态已更新');
+        showAppSnackBar(context, '订单支付状态已更新');
         return;
       }
       final launchUri = OAuthLauncher.parseValidHttpsLaunchUrl(
         initiation.launchUrl,
       );
       if (launchUri == null) {
-        _showSnack('在线支付链接无效，请稍后重试');
+        showAppSnackBar(context, '在线支付链接无效，请稍后重试');
         return;
       }
       await launcher.openBrowser(launchUri);
@@ -1604,9 +1605,14 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen> {
         _awaitingGroupOrderIds = trackedIds;
         _awaitingOrderId = null;
       });
-      _showSnack('已在系统浏览器中打开${channel.label}合并支付，完成支付后返回应用将自动同步');
+      showAppSnackBar(context, '已在系统浏览器中打开${channel.label}合并支付，完成支付后返回应用将自动同步');
     } catch (e) {
-      _showSnack(formatUserError(e, fallback: '发起合并支付失败，请稍后重试'));
+      if (mounted) {
+        showAppSnackBar(
+          context,
+          formatUserError(e, fallback: '发起合并支付失败，请稍后重试'),
+        );
+      }
     } finally {
       if (mounted) {
         setState(() => _busyBatch = false);
@@ -1623,7 +1629,7 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen> {
       return;
     }
     if (widget.demo) {
-      if (!automatic) _showSnack('离线演示不支持同步支付状态');
+      if (!automatic) showAppSnackBar(context, '离线演示不支持同步支付状态');
       return;
     }
     setState(() => _busyBatch = true);
@@ -1651,11 +1657,12 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen> {
             isValid: () => _sessionValid,
           ),
         );
-        _showSnack(
+        showAppSnackBar(
+          context,
           updatedCount > 0 ? '合并支付成功，$updatedCount 笔订单状态已更新' : '合并支付成功，订单状态已更新',
         );
       } else if (synced.status == PaymentGroupStatus.cancelled) {
-        _showSnack('该合并支付单已失效，请重新发起支付');
+        showAppSnackBar(context, '该合并支付单已失效，请重新发起支付');
       } else if (synced.status == PaymentGroupStatus.unapplied) {
         unawaited(
           refreshSessionProfile(
@@ -1664,13 +1671,16 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen> {
             isValid: () => _sessionValid,
           ),
         );
-        _showSnack('合并支付状态异常，款项将进入退款处理，请查看订单详情');
+        showAppSnackBar(context, '合并支付状态异常，款项将进入退款处理，请查看订单详情');
       } else if (!automatic) {
-        _showSnack('暂未查询到支付完成记录，请稍后再试');
+        showAppSnackBar(context, '暂未查询到支付完成记录，请稍后再试');
       }
     } catch (e) {
-      if (!automatic) {
-        _showSnack(formatUserError(e, fallback: '同步支付状态失败，请稍后重试'));
+      if (!automatic && mounted) {
+        showAppSnackBar(
+          context,
+          formatUserError(e, fallback: '同步支付状态失败，请稍后重试'),
+        );
       }
     } finally {
       if (mounted) {
@@ -1682,7 +1692,7 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen> {
   Future<void> _payOnline(CheckoutReceipt receipt) async {
     if (!_sessionValid || _busy) return;
     if (widget.demo) {
-      _showSnack('离线演示不支持在线支付');
+      showAppSnackBar(context, '离线演示不支持在线支付');
       return;
     }
     final repo = widget.repository;
@@ -1690,7 +1700,7 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen> {
     final launcher = widget.oauth;
     if (repo == null || channel == null) return;
     if (launcher == null) {
-      _showSnack('当前平台暂不支持打开系统浏览器完成在线支付');
+      showAppSnackBar(context, '当前平台暂不支持打开系统浏览器完成在线支付');
       return;
     }
     setState(() => _busyOrderId = receipt.id);
@@ -1718,22 +1728,27 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen> {
             isValid: () => _sessionValid,
           ),
         );
-        _showSnack('订单支付状态已更新');
+        showAppSnackBar(context, '订单支付状态已更新');
         return;
       }
       final launchUri = OAuthLauncher.parseValidHttpsLaunchUrl(
         initiation.launchUrl,
       );
       if (launchUri == null) {
-        _showSnack('在线支付链接无效，请稍后重试');
+        showAppSnackBar(context, '在线支付链接无效，请稍后重试');
         return;
       }
       await launcher.openBrowser(launchUri);
       if (!mounted || !_sessionValid) return;
       setState(() => _awaitingOrderId = receipt.id);
-      _showSnack('已在系统浏览器中打开${channel.label}，完成支付后返回应用将自动同步');
+      showAppSnackBar(context, '已在系统浏览器中打开${channel.label}，完成支付后返回应用将自动同步');
     } catch (e) {
-      _showSnack(formatUserError(e, fallback: '发起在线支付失败，请稍后重试'));
+      if (mounted) {
+        showAppSnackBar(
+          context,
+          formatUserError(e, fallback: '发起在线支付失败，请稍后重试'),
+        );
+      }
     } finally {
       if (mounted) {
         setState(() => _busyOrderId = null);
@@ -1746,7 +1761,7 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen> {
     if (repo == null || !_sessionValid || _busy) return;
     if (_statuses[orderId] != OrderStatus.pendingPayment) return;
     if (widget.demo) {
-      if (!automatic) _showSnack('离线演示不支持同步支付状态');
+      if (!automatic) showAppSnackBar(context, '离线演示不支持同步支付状态');
       return;
     }
     setState(() => _busyOrderId = orderId);
@@ -1767,17 +1782,21 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen> {
             isValid: () => _sessionValid,
           ),
         );
-        _showSnack(
+        showAppSnackBar(
+          context,
           updated.status == OrderStatus.paid
               ? '支付成功，订单状态已更新'
               : '订单状态已更新为${updated.status.label}',
         );
       } else if (!automatic) {
-        _showSnack('暂未查询到支付完成记录，请稍后再试');
+        showAppSnackBar(context, '暂未查询到支付完成记录，请稍后再试');
       }
     } catch (e) {
-      if (!automatic) {
-        _showSnack(formatUserError(e, fallback: '同步支付状态失败，请稍后重试'));
+      if (!automatic && mounted) {
+        showAppSnackBar(
+          context,
+          formatUserError(e, fallback: '同步支付状态失败，请稍后重试'),
+        );
       }
     } finally {
       if (mounted) {

@@ -1,7 +1,10 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
+
 import '../../core/auth/session.dart';
 import '../../core/utils/error_formatter.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../domain/models/commerce.dart';
 import '../../domain/repositories/commerce_repository.dart';
 
@@ -83,9 +86,7 @@ Future<void> contactStorefrontSeller({
 }) async {
   if (onContactSeller == null || contacting) return;
   if (demo) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('离线演示不执行账号操作')));
+    showAppSnackBar(context, '离线演示不执行账号操作');
     return;
   }
   if (!isLoggedIn) {
@@ -101,10 +102,9 @@ Future<void> contactStorefrontSeller({
     onContactSeller(target.userId, label, target.avatarUrl);
   } catch (exception) {
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(formatUserError(exception, fallback: '联系客服失败，请稍后重试')),
-      ),
+    showAppSnackBar(
+      context,
+      formatUserError(exception, fallback: '联系客服失败，请稍后重试'),
     );
   }
 }
@@ -124,19 +124,13 @@ Future<void> contactOrderShop({
   OrderContactShopCallback? onContactShop,
 }) async {
   if (onContactShop == null || contacting || merchantId <= 0) return;
-  void showSnack(String message) {
-    if (!context.mounted || message.isEmpty) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
-  }
 
   if (demo) {
-    showSnack('离线演示不执行账号操作');
+    showAppSnackBar(context, '离线演示不执行账号操作');
     return;
   }
   if (!session.isLoggedIn) {
-    showSnack('请先登录');
+    showAppSnackBar(context, '请先登录');
     return;
   }
   final generation = session.generation;
@@ -145,17 +139,20 @@ Future<void> contactOrderShop({
     final target = await repository.shopContact(merchantId, orderId: orderId);
     if (!context.mounted || generation != session.generation) return;
     if (target == null) {
-      showSnack('暂无法联系该店铺');
+      showAppSnackBar(context, '暂无法联系该店铺');
       return;
     }
     if (session.profile?.id == target.userId) {
-      showSnack('不能联系自己的店铺');
+      showAppSnackBar(context, '不能联系自己的店铺');
       return;
     }
     await onContactShop(target);
   } catch (exception) {
     if (!context.mounted || generation != session.generation) return;
-    showSnack(formatUserError(exception, fallback: '联系店铺失败，请稍后重试'));
+    showAppSnackBar(
+      context,
+      formatUserError(exception, fallback: '联系店铺失败，请稍后重试'),
+    );
   } finally {
     if (context.mounted) onContactingChanged(false);
   }

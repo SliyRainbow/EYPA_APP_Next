@@ -1,5 +1,5 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../core/utils/debouncer.dart';
 import '../../domain/models/comment.dart';
 import '../../domain/models/user_profile.dart';
 
@@ -218,7 +218,7 @@ class MentionPickerSheet extends StatefulWidget {
 
 class _MentionPickerSheetState extends State<MentionPickerSheet> {
   late final TextEditingController _query;
-  Timer? _debounceTimer;
+  late Debouncer _debouncer = Debouncer(delay: widget.debounce);
   int _sequence = 0;
   bool _loading = false;
   String? _error;
@@ -233,11 +233,24 @@ class _MentionPickerSheetState extends State<MentionPickerSheet> {
     }
   }
 
+  @override
+  void didUpdateWidget(covariant MentionPickerSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.debounce != widget.debounce) {
+      final hadPending = _debouncer.isActive;
+      _debouncer.dispose();
+      _debouncer = Debouncer(delay: widget.debounce);
+      if (hadPending) {
+        _scheduleSearch(_query.text);
+      }
+    }
+  }
+
   void _scheduleSearch(String raw) {
-    _debounceTimer?.cancel();
     final trimmed = raw.trim();
     final seq = ++_sequence;
     if (trimmed.isEmpty) {
+      _debouncer.cancel();
       setState(() {
         _loading = false;
         _error = null;
@@ -249,7 +262,7 @@ class _MentionPickerSheetState extends State<MentionPickerSheet> {
       _loading = true;
       _error = null;
     });
-    _debounceTimer = Timer(widget.debounce, () => _runSearch(trimmed, seq));
+    _debouncer.run(() => _runSearch(trimmed, seq));
   }
 
   Future<void> _runSearch(String query, int seq) async {
@@ -279,7 +292,7 @@ class _MentionPickerSheetState extends State<MentionPickerSheet> {
 
   @override
   void dispose() {
-    _debounceTimer?.cancel();
+    _debouncer.dispose();
     _query.dispose();
     super.dispose();
   }
@@ -450,7 +463,7 @@ class MentionSuggestionStrip extends StatefulWidget {
 }
 
 class _MentionSuggestionStripState extends State<MentionSuggestionStrip> {
-  Timer? _debounceTimer;
+  late Debouncer _debouncer = Debouncer(delay: widget.debounce);
   int _sequence = 0;
   bool _loading = false;
   List<UserProfile> _results = const [];
@@ -464,16 +477,25 @@ class _MentionSuggestionStripState extends State<MentionSuggestionStrip> {
   @override
   void didUpdateWidget(covariant MentionSuggestionStrip oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.debounce != widget.debounce) {
+      final hadPending = _debouncer.isActive;
+      _debouncer.dispose();
+      _debouncer = Debouncer(delay: widget.debounce);
+      if (hadPending && oldWidget.query == widget.query) {
+        _schedule(widget.query);
+        return;
+      }
+    }
     if (oldWidget.query != widget.query) {
       _schedule(widget.query);
     }
   }
 
   void _schedule(String raw) {
-    _debounceTimer?.cancel();
     final trimmed = raw.trim();
     final seq = ++_sequence;
     if (trimmed.isEmpty) {
+      _debouncer.cancel();
       setState(() {
         _loading = false;
         _results = const [];
@@ -481,7 +503,7 @@ class _MentionSuggestionStripState extends State<MentionSuggestionStrip> {
       return;
     }
     setState(() => _loading = true);
-    _debounceTimer = Timer(widget.debounce, () => _run(trimmed, seq));
+    _debouncer.run(() => _run(trimmed, seq));
   }
 
   Future<void> _run(String query, int seq) async {
@@ -503,7 +525,7 @@ class _MentionSuggestionStripState extends State<MentionSuggestionStrip> {
 
   @override
   void dispose() {
-    _debounceTimer?.cancel();
+    _debouncer.dispose();
     super.dispose();
   }
 
