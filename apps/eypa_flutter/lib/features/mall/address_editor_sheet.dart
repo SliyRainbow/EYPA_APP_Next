@@ -36,9 +36,6 @@ class _AddressEditorSheetState extends State<AddressEditorSheet> {
   late final bool _initialMakeDefault;
   late bool _makeDefault;
   bool _saving = false;
-  bool _dirty = false;
-  bool _allowPop = false;
-  bool _confirmingDiscard = false;
   String? _error;
 
   bool get _isEditing => widget.initial != null;
@@ -52,27 +49,6 @@ class _AddressEditorSheetState extends State<AddressEditorSheet> {
       _detail.text != _initialDetail ||
       _makeDefault != _initialMakeDefault;
 
-  void _syncDirty() {
-    final next = _isDirty;
-    if (next != _dirty && mounted) {
-      setState(() => _dirty = next);
-    }
-  }
-
-  Future<void> _confirmDiscard() async {
-    if (_confirmingDiscard || !mounted) return;
-    _confirmingDiscard = true;
-    try {
-      final discard = await showDiscardChangesDialog(context);
-      if (discard && mounted) {
-        setState(() => _allowPop = true);
-        Navigator.of(context).pop();
-      }
-    } finally {
-      _confirmingDiscard = false;
-    }
-  }
-
   @override
   void initState() {
     super.initState();
@@ -84,27 +60,17 @@ class _AddressEditorSheetState extends State<AddressEditorSheet> {
     _initialDistrict = initial?.district ?? '';
     _initialDetail = initial?.detail ?? '';
     _initialMakeDefault = initial?.defaultAddress ?? widget.defaultMakeDefault;
-    _name = TextEditingController(text: _initialName)..addListener(_syncDirty);
-    _phone = TextEditingController(text: _initialPhone)
-      ..addListener(_syncDirty);
-    _province = TextEditingController(text: _initialProvince)
-      ..addListener(_syncDirty);
-    _city = TextEditingController(text: _initialCity)..addListener(_syncDirty);
-    _district = TextEditingController(text: _initialDistrict)
-      ..addListener(_syncDirty);
-    _detail = TextEditingController(text: _initialDetail)
-      ..addListener(_syncDirty);
+    _name = TextEditingController(text: _initialName);
+    _phone = TextEditingController(text: _initialPhone);
+    _province = TextEditingController(text: _initialProvince);
+    _city = TextEditingController(text: _initialCity);
+    _district = TextEditingController(text: _initialDistrict);
+    _detail = TextEditingController(text: _initialDetail);
     _makeDefault = _initialMakeDefault;
   }
 
   @override
   void dispose() {
-    _name.removeListener(_syncDirty);
-    _phone.removeListener(_syncDirty);
-    _province.removeListener(_syncDirty);
-    _city.removeListener(_syncDirty);
-    _district.removeListener(_syncDirty);
-    _detail.removeListener(_syncDirty);
     _name.dispose();
     _phone.dispose();
     _province.dispose();
@@ -160,14 +126,10 @@ class _AddressEditorSheetState extends State<AddressEditorSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return PopScope(
-      canPop: _allowPop || (!_isDirty && !_saving),
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop || _saving) return;
-        if (_isDirty) {
-          _confirmDiscard();
-        }
-      },
+    return DiscardChangesGuard(
+      isDirty: () => _isDirty,
+      listenables: [_name, _phone, _province, _city, _district, _detail],
+      blockPop: _saving,
       child: Padding(
         padding: EdgeInsets.fromLTRB(
           20,
@@ -239,10 +201,7 @@ class _AddressEditorSheetState extends State<AddressEditorSheet> {
                 value: _makeDefault,
                 onChanged: _saving
                     ? null
-                    : (v) => setState(() {
-                        _makeDefault = v;
-                        _dirty = _isDirty;
-                      }),
+                    : (v) => setState(() => _makeDefault = v),
               ),
               if (_error != null)
                 Padding(

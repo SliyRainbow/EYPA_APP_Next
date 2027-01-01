@@ -47,9 +47,6 @@ class _CollectionPickerSheetState extends State<CollectionPickerSheet> {
 
   bool _creating = false;
   bool _submittingCreate = false;
-  bool _dirty = false;
-  bool _allowPop = false;
-  bool _confirmingDiscard = false;
   final _nameController = TextEditingController();
   final _descController = TextEditingController();
   CollectionVisibility _newVisibility = CollectionVisibility.publicCollection;
@@ -60,39 +57,14 @@ class _CollectionPickerSheetState extends State<CollectionPickerSheet> {
           _descController.text.trim().isNotEmpty ||
           _newVisibility != CollectionVisibility.publicCollection);
 
-  void _syncDirty() {
-    final next = _isDirty;
-    if (next != _dirty && mounted) {
-      setState(() => _dirty = next);
-    }
-  }
-
-  Future<void> _confirmDiscard() async {
-    if (_confirmingDiscard || !mounted) return;
-    _confirmingDiscard = true;
-    try {
-      final discard = await showDiscardChangesDialog(context);
-      if (discard && mounted) {
-        setState(() => _allowPop = true);
-        Navigator.of(context).pop();
-      }
-    } finally {
-      _confirmingDiscard = false;
-    }
-  }
-
   @override
   void initState() {
     super.initState();
-    _nameController.addListener(_syncDirty);
-    _descController.addListener(_syncDirty);
     _load();
   }
 
   @override
   void dispose() {
-    _nameController.removeListener(_syncDirty);
-    _descController.removeListener(_syncDirty);
     _nameController.dispose();
     _descController.dispose();
     super.dispose();
@@ -243,14 +215,10 @@ class _CollectionPickerSheetState extends State<CollectionPickerSheet> {
     final scheme = theme.colorScheme;
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
 
-    return PopScope(
-      canPop: _allowPop || (!_isDirty && !_submittingCreate),
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop || _submittingCreate) return;
-        if (_isDirty) {
-          _confirmDiscard();
-        }
-      },
+    return DiscardChangesGuard(
+      isDirty: () => _isDirty,
+      listenables: [_nameController, _descController],
+      blockPop: _submittingCreate,
       child: Padding(
         padding: EdgeInsets.only(bottom: bottomInset),
         child: ConstrainedBox(

@@ -21,6 +21,7 @@ import '../../platform/images/image_picker_service.dart';
 import '../../platform/oauth/oauth_launcher.dart';
 import '../commerce/online_payment_support.dart';
 import '../commerce/payment_channel_selector.dart';
+import 'after_sale_status_color.dart';
 import 'order_detail_view_model.dart';
 import 'storefront_seller_helpers.dart';
 
@@ -1984,14 +1985,7 @@ class _OrderAfterSaleCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final statusColor = switch (claim.status) {
-      AfterSaleStatus.rejected => scheme.error,
-      AfterSaleStatus.escalated => scheme.tertiary,
-      AfterSaleStatus.refunded => Colors.green.shade700,
-      AfterSaleStatus.withdrawn ||
-      AfterSaleStatus.closed => scheme.onSurfaceVariant,
-      _ => scheme.primary,
-    };
+    final statusColor = afterSaleStatusColor(claim.status, scheme);
 
     return Card(
       shape: AppTheme.cardShapeOf(scheme, radius: 18),
@@ -2234,9 +2228,6 @@ class _OrderEvaluationSheetState extends State<_OrderEvaluationSheet> {
   bool _anonymous = false;
   bool _uploading = false;
   bool _submitting = false;
-  bool _dirty = false;
-  bool _allowPop = false;
-  bool _confirmingDiscard = false;
   String? _error;
 
   bool get _canSubmit => _score >= 1 && !_submitting && !_uploading;
@@ -2247,36 +2238,8 @@ class _OrderEvaluationSheetState extends State<_OrderEvaluationSheet> {
       _photos.isNotEmpty ||
       _anonymous;
 
-  void _syncDirty() {
-    final next = _isDirty;
-    if (next != _dirty && mounted) {
-      setState(() => _dirty = next);
-    }
-  }
-
-  Future<void> _confirmDiscard() async {
-    if (_confirmingDiscard || !mounted) return;
-    _confirmingDiscard = true;
-    try {
-      final discard = await showDiscardChangesDialog(context);
-      if (discard && mounted) {
-        setState(() => _allowPop = true);
-        Navigator.of(context).pop();
-      }
-    } finally {
-      _confirmingDiscard = false;
-    }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _contentController.addListener(_syncDirty);
-  }
-
   @override
   void dispose() {
-    _contentController.removeListener(_syncDirty);
     _contentController.dispose();
     super.dispose();
   }
@@ -2349,14 +2312,10 @@ class _OrderEvaluationSheetState extends State<_OrderEvaluationSheet> {
         .ceil()
         .clamp(152, 320);
     final busy = _uploading || _submitting;
-    return PopScope(
-      canPop: _allowPop || (!_isDirty && !busy),
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop || busy) return;
-        if (_isDirty) {
-          _confirmDiscard();
-        }
-      },
+    return DiscardChangesGuard(
+      isDirty: () => _isDirty,
+      listenables: [_contentController],
+      blockPop: busy,
       child: Padding(
         padding: EdgeInsets.only(bottom: viewInsets.bottom),
         child: SingleChildScrollView(
@@ -2599,10 +2558,7 @@ class _OrderEvaluationSheetState extends State<_OrderEvaluationSheet> {
                 value: _anonymous,
                 onChanged: _submitting
                     ? null
-                    : (v) => setState(() {
-                        _anonymous = v;
-                        _dirty = _isDirty;
-                      }),
+                    : (v) => setState(() => _anonymous = v),
               ),
               if (_error != null) ...[
                 const SizedBox(height: 6),

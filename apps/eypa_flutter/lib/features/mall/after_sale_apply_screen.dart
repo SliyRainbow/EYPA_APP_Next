@@ -173,40 +173,11 @@ class _AfterSaleApplyScreenState extends State<AfterSaleApplyScreen> {
   late final AfterSaleApplyViewModel _model;
   late final AfterSaleType _initialType;
   final _reasonController = TextEditingController();
-  bool _dirty = false;
-  bool _allowPop = false;
-  bool _confirmingDiscard = false;
 
   bool get _hasUnsavedChanges =>
       _reasonController.text.trim().isNotEmpty ||
       _model.evidences.isNotEmpty ||
       _model.type != _initialType;
-
-  void _syncDirty() {
-    final next = _hasUnsavedChanges;
-    if (next != _dirty && mounted) {
-      setState(() => _dirty = next);
-    }
-  }
-
-  Future<void> _confirmDiscard() async {
-    if (_confirmingDiscard || !mounted) return;
-    _confirmingDiscard = true;
-    try {
-      final discard = await showDiscardChangesDialog(
-        context,
-        title: '放弃售后申请？',
-        content: '已填写的售后原因或上传的凭证尚未提交，离开后将丢失当前内容。',
-        keepLabel: '继续填写',
-      );
-      if (discard && mounted) {
-        setState(() => _allowPop = true);
-        Navigator.of(context).pop();
-      }
-    } finally {
-      _confirmingDiscard = false;
-    }
-  }
 
   @override
   void initState() {
@@ -219,16 +190,12 @@ class _AfterSaleApplyScreenState extends State<AfterSaleApplyScreen> {
       demo: widget.demo,
     )..addListener(_onChanged);
     _initialType = _model.type;
-    _reasonController.addListener(_syncDirty);
   }
 
-  void _onChanged() => setState(() {
-    _dirty = _hasUnsavedChanges;
-  });
+  void _onChanged() => setState(() {});
 
   @override
   void dispose() {
-    _reasonController.removeListener(_syncDirty);
     _model.dispose();
     _reasonController.dispose();
     super.dispose();
@@ -261,16 +228,15 @@ class _AfterSaleApplyScreenState extends State<AfterSaleApplyScreen> {
     final scheme = theme.colorScheme;
     final order = widget.order;
     final busy = _model.uploading || _model.submitting;
-    final dirty = _hasUnsavedChanges;
 
-    return PopScope(
-      canPop: _allowPop || _model.invalid || (!busy && !dirty),
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop || busy || _model.invalid) return;
-        if (_hasUnsavedChanges) {
-          _confirmDiscard();
-        }
-      },
+    return DiscardChangesGuard(
+      isDirty: () => _hasUnsavedChanges,
+      listenables: [_reasonController],
+      blockPop: busy,
+      forceAllowPop: _model.invalid,
+      title: '放弃售后申请？',
+      content: '已填写的售后原因或上传的凭证尚未提交，离开后将丢失当前内容。',
+      keepLabel: '继续填写',
       child: Scaffold(
         appBar: AppBar(title: const Text('申请售后')),
         body: _model.invalid
