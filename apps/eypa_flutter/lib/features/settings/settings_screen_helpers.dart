@@ -5,10 +5,16 @@ import '../../design_system/app_theme.dart';
 
 /// Shared rounded section card used across settings screens.
 class SettingsSectionCard extends StatelessWidget {
-  const SettingsSectionCard({super.key, required this.child, this.radius = 20});
+  const SettingsSectionCard({
+    super.key,
+    required this.child,
+    this.radius = 20,
+    this.clipBehavior,
+  });
 
   final Widget child;
   final double radius;
+  final Clip? clipBehavior;
 
   @override
   Widget build(BuildContext context) {
@@ -19,6 +25,7 @@ class SettingsSectionCard extends StatelessWidget {
         boxShadow: AppTheme.cardShadowOf(scheme),
       ),
       child: Card(
+        clipBehavior: clipBehavior,
         shape: AppTheme.cardShapeOf(scheme, radius: radius),
         child: child,
       ),

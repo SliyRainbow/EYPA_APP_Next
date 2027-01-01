@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import '../../app/app_settings.dart';
 import '../../core/auth/session.dart';
-import '../../design_system/app_theme.dart';
 import '../../design_system/components/brand_emblem_badge.dart';
 import 'open_source_licenses_screen.dart';
+import 'settings_screen_helpers.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -170,8 +170,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         _sectionHeader(scheme, '外观与主题'),
-                        _buildCard(
-                          scheme,
+                        SettingsSectionCard(
+                          radius: 18,
+                          clipBehavior: Clip.antiAlias,
                           child: Padding(
                             padding: const EdgeInsets.all(14),
                             child: _ThemePreviewSelector(
@@ -184,8 +185,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         if (appSettings != null) ...[
                           const SizedBox(height: 16),
                           _sectionHeader(scheme, '播放与互动'),
-                          _buildCard(
-                            scheme,
+                          SettingsSectionCard(
+                            radius: 18,
+                            clipBehavior: Clip.antiAlias,
                             child: Column(
                               children: [
                                 _SettingsSwitchRow(
@@ -215,8 +217,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                           const SizedBox(height: 16),
                           _sectionHeader(scheme, '文学阅读排版'),
-                          _buildCard(
-                            scheme,
+                          SettingsSectionCard(
+                            radius: 18,
+                            clipBehavior: Clip.antiAlias,
                             child: Padding(
                               padding: const EdgeInsets.all(15),
                               child: _ReaderTypographyPanel(
@@ -229,8 +232,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         if (accountRows.isNotEmpty) ...[
                           const SizedBox(height: 16),
                           _sectionHeader(scheme, '存储与服务'),
-                          _buildCard(
-                            scheme,
+                          SettingsSectionCard(
+                            radius: 18,
+                            clipBehavior: Clip.antiAlias,
                             child: Column(
                               children: [
                                 for (
@@ -247,8 +251,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ],
                         const SizedBox(height: 16),
                         _sectionHeader(scheme, '关于应用'),
-                        _buildCard(
-                          scheme,
+                        SettingsSectionCard(
+                          radius: 18,
+                          clipBehavior: Clip.antiAlias,
                           child: Column(
                             children: [
                               InkWell(
@@ -348,8 +353,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         if (activeSession != null &&
                             activeSession.isLoggedIn) ...[
                           const SizedBox(height: 16),
-                          _buildCard(
-                            scheme,
+                          SettingsSectionCard(
+                            radius: 18,
+                            clipBehavior: Clip.antiAlias,
                             child: InkWell(
                               key: const ValueKey('settings-logout-tile'),
                               onTap: () =>
@@ -431,19 +437,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     endIndent: 15,
     color: scheme.outlineVariant.withValues(alpha: 0.35),
   );
-
-  Widget _buildCard(ColorScheme scheme, {required Widget child}) =>
-      DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
-          boxShadow: AppTheme.cardShadowOf(scheme),
-        ),
-        child: Card(
-          clipBehavior: Clip.antiAlias,
-          shape: AppTheme.cardShapeOf(scheme, radius: 18),
-          child: child,
-        ),
-      );
 }
 
 class _ThemePreviewSelector extends StatelessWidget {
