@@ -507,28 +507,30 @@ class _ResourceMasonryTab extends StatelessWidget {
   );
 }
 
-class PublicProfileForumPostsTab extends StatefulWidget {
-  const PublicProfileForumPostsTab({
-    super.key,
+class _PagedSliverListTab<T> extends StatefulWidget {
+  const _PagedSliverListTab({
     required this.model,
-    required this.images,
-    required this.onRefresh,
-    this.onOpenTopic,
     required this.storageKey,
+    required this.onRefresh,
+    required this.emptyMessage,
+    required this.emptyIcon,
+    required this.skeletonBuilder,
+    required this.itemBuilder,
   });
 
-  final PagedListViewModel<CommunityPost> model;
-  final MediaImageCache images;
-  final Future<void> Function() onRefresh;
-  final ValueChanged<CommunityPost>? onOpenTopic;
+  final PagedListViewModel<T> model;
   final String storageKey;
+  final Future<void> Function() onRefresh;
+  final String emptyMessage;
+  final IconData emptyIcon;
+  final WidgetBuilder skeletonBuilder;
+  final Widget Function(BuildContext context, T item) itemBuilder;
 
   @override
-  State<PublicProfileForumPostsTab> createState() =>
-      _PublicProfileForumPostsTabState();
+  State<_PagedSliverListTab<T>> createState() => _PagedSliverListTabState<T>();
 }
 
-class _PublicProfileForumPostsTabState extends State<PublicProfileForumPostsTab>
+class _PagedSliverListTabState<T> extends State<_PagedSliverListTab<T>>
     with AutomaticKeepAliveClientMixin {
   @override
   bool get wantKeepAlive => true;
@@ -566,16 +568,16 @@ class _PublicProfileForumPostsTabState extends State<PublicProfileForumPostsTab>
                 sliver: SliverList.separated(
                   itemCount: 4,
                   separatorBuilder: (_, _) => const SizedBox(height: 10),
-                  itemBuilder: (_, _) => const ForumPostSkeleton(),
+                  itemBuilder: (context, _) => widget.skeletonBuilder(context),
                 ),
               )
             else if (model.items.isEmpty)
               SliverFillRemaining(
                 hasScrollBody: false,
                 child: StatePanel(
-                  message: model.error ?? '暂无公开帖子',
+                  message: model.error ?? widget.emptyMessage,
                   icon: model.error == null
-                      ? Icons.forum_outlined
+                      ? widget.emptyIcon
                       : Icons.cloud_off_outlined,
                   action: model.error != null ? model.refresh : null,
                   actionLabel: '重试',
@@ -587,15 +589,8 @@ class _PublicProfileForumPostsTabState extends State<PublicProfileForumPostsTab>
                 sliver: SliverList.separated(
                   itemCount: model.items.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 10),
-                  itemBuilder: (context, index) {
-                    final post = model.items[index];
-                    return _ProfileTopicCard(
-                      key: ValueKey('profile-topic-${post.id}'),
-                      post: post,
-                      images: widget.images,
-                      onTap: () => widget.onOpenTopic?.call(post),
-                    );
-                  },
+                  itemBuilder: (context, index) =>
+                      widget.itemBuilder(context, model.items[index]),
                 ),
               ),
               SliverToBoxAdapter(child: _PagedFooter(model: model)),
@@ -613,6 +608,39 @@ class _PublicProfileForumPostsTabState extends State<PublicProfileForumPostsTab>
       },
     );
   }
+}
+
+class PublicProfileForumPostsTab extends StatelessWidget {
+  const PublicProfileForumPostsTab({
+    super.key,
+    required this.model,
+    required this.images,
+    required this.onRefresh,
+    this.onOpenTopic,
+    required this.storageKey,
+  });
+
+  final PagedListViewModel<CommunityPost> model;
+  final MediaImageCache images;
+  final Future<void> Function() onRefresh;
+  final ValueChanged<CommunityPost>? onOpenTopic;
+  final String storageKey;
+
+  @override
+  Widget build(BuildContext context) => _PagedSliverListTab<CommunityPost>(
+    model: model,
+    storageKey: storageKey,
+    onRefresh: onRefresh,
+    emptyMessage: '暂无公开帖子',
+    emptyIcon: Icons.forum_outlined,
+    skeletonBuilder: (_) => const ForumPostSkeleton(),
+    itemBuilder: (context, post) => _ProfileTopicCard(
+      key: ValueKey('profile-topic-${post.id}'),
+      post: post,
+      images: images,
+      onTap: () => onOpenTopic?.call(post),
+    ),
+  );
 }
 
 class _ProfileTopicCard extends StatelessWidget {
@@ -768,7 +796,7 @@ class _ProfileTopicCard extends StatelessWidget {
   }
 }
 
-class PublicProfileCommentsTab extends StatefulWidget {
+class PublicProfileCommentsTab extends StatelessWidget {
   const PublicProfileCommentsTab({
     super.key,
     required this.model,
@@ -789,99 +817,22 @@ class PublicProfileCommentsTab extends StatefulWidget {
   final String storageKey;
 
   @override
-  State<PublicProfileCommentsTab> createState() =>
-      _PublicProfileCommentsTabState();
-}
-
-class _PublicProfileCommentsTabState extends State<PublicProfileCommentsTab>
-    with AutomaticKeepAliveClientMixin {
-  @override
-  bool get wantKeepAlive => true;
-
-  bool _onScrollNotification(ScrollNotification notification) {
-    if (notification.metrics.axis == Axis.vertical &&
-        notification.metrics.extentAfter < 500 &&
-        widget.model.canLoadNextAutomatically) {
-      widget.model.loadNext();
-    }
-    return false;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-    final model = widget.model;
-    return ListenableBuilder(
-      listenable: model,
-      builder: (context, _) {
-        final showSkeleton =
-            model.loading && model.items.isEmpty && model.error == null;
-        final side = MediaQuery.sizeOf(context).width > 640 ? 20.0 : 10.0;
-        final scrollView = CustomScrollView(
-          key: PageStorageKey<String>(widget.storageKey),
-          physics: const AlwaysScrollableScrollPhysics(),
-          slivers: [
-            if (model.refreshing && model.items.isNotEmpty)
-              const SliverToBoxAdapter(
-                child: LinearProgressIndicator(minHeight: 2),
-              ),
-            if (showSkeleton)
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(side, 12, side, 20),
-                sliver: SliverList.separated(
-                  itemCount: 4,
-                  separatorBuilder: (_, _) => const SizedBox(height: 10),
-                  itemBuilder: (_, _) => const AvatarRowSkeleton(),
-                ),
-              )
-            else if (model.items.isEmpty)
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child: StatePanel(
-                  message: model.error ?? '暂无公开评论',
-                  icon: model.error == null
-                      ? Icons.mode_comment_outlined
-                      : Icons.cloud_off_outlined,
-                  action: model.error != null ? model.refresh : null,
-                  actionLabel: '重试',
-                ),
-              )
-            else ...[
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(side, 12, side, 16),
-                sliver: SliverList.separated(
-                  itemCount: model.items.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 10),
-                  itemBuilder: (context, index) {
-                    final comment = model.items[index];
-                    return _ProfileCommentCard(
-                      key: ValueKey('profile-comment-${comment.id}'),
-                      comment: comment,
-                      authorName: widget.authorName,
-                      authorAvatar: widget.authorAvatar,
-                      images: widget.images,
-                      onTap: () => widget.onOpenResource?.call(
-                        comment.toResourceSummary(),
-                      ),
-                    );
-                  },
-                ),
-              ),
-              SliverToBoxAdapter(child: _PagedFooter(model: model)),
-            ],
-          ],
-        );
-
-        return NotificationListener<ScrollNotification>(
-          onNotification: _onScrollNotification,
-          child: RefreshIndicator(
-            onRefresh: widget.onRefresh,
-            child: showSkeleton ? ShimmerSweep(child: scrollView) : scrollView,
-          ),
-        );
-      },
-    );
-  }
+  Widget build(BuildContext context) => _PagedSliverListTab<UserProfileComment>(
+    model: model,
+    storageKey: storageKey,
+    onRefresh: onRefresh,
+    emptyMessage: '暂无公开评论',
+    emptyIcon: Icons.mode_comment_outlined,
+    skeletonBuilder: (_) => const AvatarRowSkeleton(),
+    itemBuilder: (context, comment) => _ProfileCommentCard(
+      key: ValueKey('profile-comment-${comment.id}'),
+      comment: comment,
+      authorName: authorName,
+      authorAvatar: authorAvatar,
+      images: images,
+      onTap: () => onOpenResource?.call(comment.toResourceSummary()),
+    ),
+  );
 }
 
 class _ProfileCommentCard extends StatelessWidget {
