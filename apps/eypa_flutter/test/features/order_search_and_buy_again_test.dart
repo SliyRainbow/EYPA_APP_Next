@@ -20,6 +20,13 @@ class _SearchReorderCommerce extends DemoCommerceRepository {
   final addedCartCalls = <({int skuId, int quantity})>[];
   final failingSkuIds = <int>{};
   Completer<CartItem>? addToCartGate;
+  Duration? addToCartDelay;
+  bool usePerCallGates = false;
+  final perCallGates = <({int skuId, int quantity, Completer<void> gate})>[];
+  int inFlightAddToCart = 0;
+  int peakInFlightAddToCart = 0;
+  final inFlightBySku = <int, int>{};
+  final peakInFlightBySku = <int, int>{};
 
   @override
   Future<PageSlice<ShopOrder>> orders(
@@ -56,24 +63,47 @@ class _SearchReorderCommerce extends DemoCommerceRepository {
     required int quantity,
   }) async {
     addedCartCalls.add((skuId: skuId, quantity: quantity));
-    if (addToCartGate != null) {
-      return addToCartGate!.future;
+    inFlightAddToCart++;
+    if (inFlightAddToCart > peakInFlightAddToCart) {
+      peakInFlightAddToCart = inFlightAddToCart;
     }
-    if (failingSkuIds.contains(skuId)) {
-      throw const ApiException('商品已下架或暂不可购买');
+    final skuInFlight = (inFlightBySku[skuId] ?? 0) + 1;
+    inFlightBySku[skuId] = skuInFlight;
+    final prevPeakSku = peakInFlightBySku[skuId] ?? 0;
+    if (skuInFlight > prevPeakSku) {
+      peakInFlightBySku[skuId] = skuInFlight;
     }
-    return CartItem(
-      itemId: 900 + skuId,
-      skuId: skuId,
-      productId: 10,
-      productTitle: '商品 $skuId',
-      skuName: '默认规格',
-      priceAmount: '28.00',
-      pricePoints: 280,
-      quantity: quantity,
-      maxQuantity: 10,
-      available: true,
-    );
+    try {
+      if (addToCartGate != null) {
+        return await addToCartGate!.future;
+      }
+      if (usePerCallGates) {
+        final gate = Completer<void>();
+        perCallGates.add((skuId: skuId, quantity: quantity, gate: gate));
+        await gate.future;
+      }
+      if (addToCartDelay != null) {
+        await Future<void>.delayed(addToCartDelay!);
+      }
+      if (failingSkuIds.contains(skuId)) {
+        throw const ApiException('商品已下架或暂不可购买');
+      }
+      return CartItem(
+        itemId: 900 + skuId,
+        skuId: skuId,
+        productId: 10,
+        productTitle: '商品 $skuId',
+        skuName: '默认规格',
+        priceAmount: '28.00',
+        pricePoints: 280,
+        quantity: quantity,
+        maxQuantity: 10,
+        available: true,
+      );
+    } finally {
+      inFlightAddToCart--;
+      inFlightBySku[skuId] = (inFlightBySku[skuId] ?? 1) - 1;
+    }
   }
 }
 
@@ -340,6 +370,280 @@ void main() {
       await tester.tap(find.text('去购物车'));
       await tester.pumpAndSettle();
       expect(cartOpened, 1);
+    },
+  );
+
+  testWidgets(
+    'OrdersScreen Buy Again runs up to 4 concurrent addToCart calls for 6 valid SKUs',
+    (tester) async {
+      final sixSkuOrder = ShopOrder(
+        id: 301,
+        orderNo: 'EYPA202612300301',
+        merchantId: 1,
+        merchantName: 'EYPA 周边工坊',
+        status: OrderStatus.fulfilled,
+        totalAmount: '168.00',
+        createdAt: '2026-12-30 12:00',
+        lines: List<ShopOrderLine>.generate(
+          6,
+          (index) => ShopOrderLine(
+            id: 100 + index,
+            productId: 10 + index,
+            skuId: 101 + index,
+            productTitle: '并发测试商品 ${index + 1}',
+            skuName: '标准版',
+            quantity: index + 1,
+            lineTotalAmount: '28.00',
+          ),
+        ),
+      );
+      final commerce = _SearchReorderCommerce([sixSkuOrder])
+        ..usePerCallGates = true;
+      final deps = testDependencies(commerce: commerce);
+      addTearDown(deps.dispose);
+      await deps.session.authorize();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: OrdersScreen(
+            repository: commerce,
+            session: deps.session,
+            images: deps.images,
+            onLogin: () {},
+            onOpenOrder: (_) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final buyAgainBtn = find.byKey(const ValueKey('order-buy-again-301'));
+      await tester.tap(buyAgainBtn);
+      await tester.pump();
+
+      // Bounded worker pool starts exactly 4 calls immediately (not 1, not 6).
+      expect(commerce.inFlightAddToCart, 4);
+      expect(commerce.peakInFlightAddToCart, 4);
+      expect(commerce.perCallGates.map((entry) => entry.skuId).toList(), [
+        101,
+        102,
+        103,
+        104,
+      ]);
+      expect(tester.widget<OutlinedButton>(buyAgainBtn).onPressed, isNull);
+
+      // Complete the first 4 calls; remaining 2 SKUs should dispatch immediately.
+      for (var i = 0; i < 4; i++) {
+        commerce.perCallGates[i].gate.complete();
+      }
+      await tester.pump();
+
+      expect(commerce.inFlightAddToCart, 2);
+      expect(commerce.peakInFlightAddToCart, 4);
+      expect(commerce.perCallGates.map((entry) => entry.skuId).toList(), [
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+      ]);
+
+      // Complete the remaining 2 calls.
+      commerce.perCallGates[4].gate.complete();
+      commerce.perCallGates[5].gate.complete();
+      await tester.pumpAndSettle();
+
+      expect(commerce.inFlightAddToCart, 0);
+      expect(commerce.peakInFlightAddToCart, 4);
+      expect(find.text('已将 6 件商品加入购物车'), findsOneWidget);
+      expect(tester.widget<OutlinedButton>(buyAgainBtn).onPressed, isNotNull);
+    },
+  );
+
+  testWidgets(
+    'OrdersScreen Buy Again serializes duplicate SKUs, clamps quantities, and counts partial failures accurately',
+    (tester) async {
+      final mixedOrder = ShopOrder(
+        id: 302,
+        orderNo: 'EYPA202612300302',
+        merchantId: 1,
+        merchantName: 'EYPA 周边工坊',
+        status: OrderStatus.fulfilled,
+        totalAmount: '120.00',
+        createdAt: '2026-12-30 13:00',
+        lines: const [
+          ShopOrderLine(
+            id: 201,
+            productId: 21,
+            skuId: 51,
+            productTitle: '重复 SKU 商品',
+            skuName: 'A款',
+            quantity: 2,
+            lineTotalAmount: '40.00',
+          ),
+          ShopOrderLine(
+            id: 202,
+            productId: 22,
+            skuId: 52,
+            productTitle: '下架失败商品',
+            skuName: 'B款',
+            quantity: 1,
+            lineTotalAmount: '20.00',
+          ),
+          ShopOrderLine(
+            id: 203,
+            productId: 23,
+            skuId: null,
+            productTitle: '无 SKU 赠品',
+            skuName: '赠品',
+            quantity: 1,
+            lineTotalAmount: '0.00',
+          ),
+          ShopOrderLine(
+            id: 204,
+            productId: 21,
+            skuId: 51,
+            productTitle: '重复 SKU 商品',
+            skuName: 'A款',
+            quantity: 0,
+            lineTotalAmount: '20.00',
+          ),
+          ShopOrderLine(
+            id: 205,
+            productId: 24,
+            skuId: 53,
+            productTitle: '并发正常商品',
+            skuName: 'C款',
+            quantity: 3,
+            lineTotalAmount: '40.00',
+          ),
+        ],
+      );
+      final commerce = _SearchReorderCommerce([mixedOrder])
+        ..failingSkuIds.add(52)
+        ..usePerCallGates = true;
+      final deps = testDependencies(commerce: commerce);
+      addTearDown(deps.dispose);
+      await deps.session.authorize();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: OrdersScreen(
+            repository: commerce,
+            session: deps.session,
+            images: deps.images,
+            onLogin: () {},
+            onOpenOrder: (_) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('order-buy-again-302')));
+      await tester.pump();
+
+      // 3 distinct valid SKUs (51, 52, 53) run concurrently, while the second
+      // line for skuId 51 waits until the first skuId 51 call completes.
+      expect(commerce.inFlightAddToCart, 3);
+      expect(commerce.inFlightBySku[51], 1);
+      expect(commerce.peakInFlightBySku[51], 1);
+      expect(
+        commerce.perCallGates
+            .map((entry) => (skuId: entry.skuId, quantity: entry.quantity))
+            .toList(),
+        [
+          (skuId: 51, quantity: 2),
+          (skuId: 52, quantity: 1),
+          (skuId: 53, quantity: 3),
+        ],
+      );
+
+      // Complete failing sku 52 and normal sku 53 first; second sku 51 must still wait.
+      commerce.perCallGates[1].gate.complete();
+      commerce.perCallGates[2].gate.complete();
+      await tester.pump();
+
+      expect(commerce.perCallGates, hasLength(3));
+      expect(commerce.inFlightBySku[51], 1);
+
+      // Complete first sku 51 call -> second sku 51 call dispatches with clamped quantity 1.
+      commerce.perCallGates[0].gate.complete();
+      await tester.pump();
+
+      expect(commerce.perCallGates, hasLength(4));
+      expect(commerce.perCallGates[3].skuId, 51);
+      expect(commerce.perCallGates[3].quantity, 1);
+      expect(commerce.peakInFlightBySku[51], 1);
+
+      commerce.perCallGates[3].gate.complete();
+      await tester.pumpAndSettle();
+
+      expect(commerce.peakInFlightBySku[51], 1);
+      expect(find.text('已将 3 件商品加入购物车，2 件商品暂不可购买已跳过'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'OrdersScreen Buy Again completes 6 SKUs with 50ms latency in 2 round trips (100ms)',
+    (tester) async {
+      final sixSkuOrder = ShopOrder(
+        id: 303,
+        orderNo: 'EYPA202612300303',
+        merchantId: 1,
+        merchantName: 'EYPA 周边工坊',
+        status: OrderStatus.fulfilled,
+        totalAmount: '168.00',
+        createdAt: '2026-12-30 14:00',
+        lines: List<ShopOrderLine>.generate(
+          6,
+          (index) => ShopOrderLine(
+            id: 300 + index,
+            productId: 30 + index,
+            skuId: 201 + index,
+            productTitle: '耗时测试商品 ${index + 1}',
+            skuName: '标准版',
+            quantity: 1,
+            lineTotalAmount: '28.00',
+          ),
+        ),
+      );
+      final commerce = _SearchReorderCommerce([sixSkuOrder])
+        ..addToCartDelay = const Duration(milliseconds: 50);
+      final deps = testDependencies(commerce: commerce);
+      addTearDown(deps.dispose);
+      await deps.session.authorize();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: OrdersScreen(
+            repository: commerce,
+            session: deps.session,
+            images: deps.images,
+            onLogin: () {},
+            onOpenOrder: (_) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final buyAgainBtn = find.byKey(const ValueKey('order-buy-again-303'));
+      await tester.tap(buyAgainBtn);
+      await tester.pump();
+
+      // After 1 round trip (50ms), wave 1 (4 SKUs) finishes and wave 2 (2 SKUs) is in flight.
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('已将 6 件商品加入购物车'), findsNothing);
+      expect(tester.widget<OutlinedButton>(buyAgainBtn).onPressed, isNull);
+
+      // After 2 round trips (100ms total), all 6 SKUs finish (vs 300ms serially).
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump();
+      expect(commerce.peakInFlightAddToCart, 4);
+      expect(find.text('已将 6 件商品加入购物车'), findsOneWidget);
+      expect(tester.widget<OutlinedButton>(buyAgainBtn).onPressed, isNotNull);
     },
   );
 }
