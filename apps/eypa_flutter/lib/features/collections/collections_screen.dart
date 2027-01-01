@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
+import '../../core/utils/debouncer.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/paged_list.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
@@ -43,7 +44,7 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
   static const _searchDebounce = Duration(milliseconds: 300);
 
   final _search = TextEditingController();
-  Timer? _debounce;
+  final _debounce = Debouncer(delay: _searchDebounce);
   late int _lastModelRevision;
 
   @override
@@ -56,14 +57,14 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
   void _onModelChanged() {
     if (widget.model.revision != _lastModelRevision) {
       _lastModelRevision = widget.model.revision;
-      _debounce?.cancel();
+      _debounce.cancel();
       _search.clear();
     }
   }
 
   @override
   void dispose() {
-    _debounce?.cancel();
+    _debounce.dispose();
     _search.dispose();
     widget.model.removeListener(_onModelChanged);
     widget.model.dispose();
@@ -72,32 +73,31 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
 
   void _onSearchChanged(String raw) {
     setState(() {});
-    _debounce?.cancel();
-    _debounce = Timer(_searchDebounce, () {
+    _debounce.run(() {
       if (!mounted) return;
       unawaited(widget.model.setKeyword(raw));
     });
   }
 
   void _onSearchSubmitted(String raw) {
-    _debounce?.cancel();
+    _debounce.cancel();
     unawaited(widget.model.setKeyword(raw));
   }
 
   void _clearSearch() {
-    _debounce?.cancel();
+    _debounce.cancel();
     _search.clear();
     setState(() {});
     unawaited(widget.model.setKeyword(null));
   }
 
   void _selectType(ResourceKind? type) {
-    _debounce?.cancel();
+    _debounce.cancel();
     unawaited(widget.model.applyFilters(type: type, keyword: _search.text));
   }
 
   void _resetFilters() {
-    _debounce?.cancel();
+    _debounce.cancel();
     _search.clear();
     setState(() {});
     unawaited(widget.model.resetFilters());

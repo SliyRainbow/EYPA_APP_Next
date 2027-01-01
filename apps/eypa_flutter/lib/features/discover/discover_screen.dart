@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
+import '../../core/utils/debouncer.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../design_system/components/paged_list.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
@@ -57,7 +58,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   bool _onboardingSheetOpen = false;
   int? _browseCategory;
   int _searchScope = _scopeAllWorks;
-  Timer? _debounce;
+  final _debounce = Debouncer(delay: const Duration(milliseconds: 400));
 
   @override
   void initState() {
@@ -326,15 +327,15 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   }
 
   void _searchChanged(String value) {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 400), () {
+    _debounce.run(() {
+      if (!mounted) return;
       _applyQuery(value);
       unawaited(widget.model.updateSearchMeta(value));
     });
   }
 
   void _submit(String value) {
-    _debounce?.cancel();
+    _debounce.cancel();
     widget.model.recordSearchQuery(value);
     _applyQuery(value);
     unawaited(widget.model.updateSearchMeta(value));
@@ -443,7 +444,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
 
   void _closeSearch() {
     if (!_searching) return;
-    _debounce?.cancel();
+    _debounce.cancel();
     _searchFocus.unfocus();
     _search.clear();
     widget.model.setSearchMode(false);
@@ -468,7 +469,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   @override
   void dispose() {
     widget.model.removeListener(_onModelChanged);
-    _debounce?.cancel();
+    _debounce.dispose();
     _spinController.dispose();
     _searchCurve.dispose();
     _searchTransition.dispose();
@@ -502,7 +503,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
         initialValue: _searchScope,
         onSelected: (value) {
           setState(() => _searchScope = value);
-          _debounce?.cancel();
+          _debounce.cancel();
           _applyQuery(_search.text);
         },
         itemBuilder: (_) => [
@@ -524,7 +525,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                 tooltip: '清除搜索',
                 onPressed: () {
                   _search.clear();
-                  _debounce?.cancel();
+                  _debounce.cancel();
                   widget.model.clearSearchMeta();
                   _applyQuery('');
                   _searchFocus.requestFocus();
@@ -669,7 +670,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                         onSelected: (_) {
                           if (_searchScope == scope) return;
                           setState(() => _searchScope = scope);
-                          _debounce?.cancel();
+                          _debounce.cancel();
                           _applyQuery(_search.text);
                         },
                       ),
