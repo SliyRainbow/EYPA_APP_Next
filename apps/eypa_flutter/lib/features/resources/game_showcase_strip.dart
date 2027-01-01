@@ -1,13 +1,12 @@
-import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../design_system/components/media_image.dart';
 import '../../domain/models/resource.dart';
-import 'pager_index_helper.dart';
+import 'retained_media_stage_pager.dart';
 
 /// Displays mixed game showcase media (screenshots and trailer videos) in
 /// position order with a main stage and horizontal thumbnail strip.
-class GameShowcaseStrip extends StatefulWidget {
+class GameShowcaseStrip extends StatelessWidget {
   const GameShowcaseStrip({
     super.key,
     required this.items,
@@ -25,90 +24,23 @@ class GameShowcaseStrip extends StatefulWidget {
   final String fallbackPoster;
   final double aspectRatio;
 
-  @override
-  State<GameShowcaseStrip> createState() => _GameShowcaseStripState();
-}
-
-class _GameShowcaseStripState extends State<GameShowcaseStrip> {
-  int _index = 0;
-  PageController? _pages;
-  int _revision = 0;
-
-  Object get _storageId =>
-      'game-showcase-position-${Object.hashAll(widget.items.map((e) => e.source))}';
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_pages != null) return;
-    final restored = restoreStoredPagerController(
-      context,
-      storageId: _storageId,
-      itemCount: widget.items.length,
-    );
-    _index = restored.index;
-    _pages = restored.controller;
-  }
-
-  @override
-  void didUpdateWidget(GameShowcaseStrip oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final oldSources = oldWidget.items.map((e) => e.source).toList();
-    final newSources = widget.items.map((e) => e.source).toList();
-    if (listEquals(oldSources, newSources)) return;
-    _index = resolveRetainedPageIndex(oldSources, newSources, _index);
-    final target = _index;
-    final request = ++_revision;
-    scheduleRetainedPageJump(
-      targetPage: target,
-      isActive: () => mounted && request == _revision,
-      controller: () => _pages,
-    );
-  }
-
-  @override
-  void dispose() {
-    _pages?.dispose();
-    super.dispose();
-  }
-
-  void _onPageChanged(int index) {
-    if (_index == index) return;
-    setState(() => _index = index);
-    PageStorage.maybeOf(
-      context,
-    )?.writeState(context, index, identifier: _storageId);
-  }
-
-  void _selectPage(int index) {
-    if (index < 0 || index >= widget.items.length) return;
-    _onPageChanged(index);
-    if (_pages?.hasClients ?? false) {
-      _pages!.animateToPage(
-        index,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-      );
-    }
-  }
-
   int _imageIndexFor(int showcaseIndex) {
     var count = 0;
-    for (var i = 0; i < showcaseIndex && i < widget.items.length; i++) {
-      if (widget.items[i].isImage) count++;
+    for (var i = 0; i < showcaseIndex && i < items.length; i++) {
+      if (items[i].isImage) count++;
     }
     return count;
   }
 
   int _trailerIndexFor(int showcaseIndex) {
     var count = 0;
-    for (var i = 0; i < showcaseIndex && i < widget.items.length; i++) {
-      if (widget.items[i].isVideo) count++;
+    for (var i = 0; i < showcaseIndex && i < items.length; i++) {
+      if (items[i].isVideo) count++;
     }
     return count;
   }
 
-  int get _totalTrailers => widget.items.where((item) => item.isVideo).length;
+  int get _totalTrailers => items.where((item) => item.isVideo).length;
 
   String _trailerLabel(GameShowcaseMedia item, int trailerIndex) {
     if (item.label.isNotEmpty) return item.label;
@@ -127,10 +59,10 @@ class _GameShowcaseStripState extends State<GameShowcaseStrip> {
     ColorScheme scheme, {
     ImageLoadPriority priority = ImageLoadPriority.background,
   }) {
-    if (widget.fallbackPoster.isNotEmpty) {
+    if (fallbackPoster.isNotEmpty) {
       return MediaImage(
-        source: widget.fallbackPoster,
-        cache: widget.images,
+        source: fallbackPoster,
+        cache: images,
         fit: BoxFit.cover,
         priority: priority,
       );
@@ -149,24 +81,25 @@ class _GameShowcaseStripState extends State<GameShowcaseStrip> {
   Widget _buildStageSlide(
     BuildContext context,
     int index,
-    GameShowcaseMedia item,
-  ) {
+    GameShowcaseMedia item, {
+    required bool isActive,
+  }) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     if (item.isImage) {
       final imageIndex = _imageIndexFor(index);
       return InkWell(
         key: ValueKey('game-showcase-stage-$index'),
-        onTap: () => widget.onOpenImage(imageIndex),
+        onTap: () => onOpenImage(imageIndex),
         child: MediaImage(
           key: ValueKey(item.source),
           source: item.source,
-          cache: widget.images,
+          cache: images,
           fit: BoxFit.contain,
           semanticLabel: item.label.isNotEmpty
               ? item.label
               : '截图 ${imageIndex + 1}',
-          priority: index == _index
+          priority: isActive
               ? ImageLoadPriority.foreground
               : ImageLoadPriority.background,
         ),
@@ -178,7 +111,7 @@ class _GameShowcaseStripState extends State<GameShowcaseStrip> {
     final duration = _formatDuration(item.durationMs);
     return InkWell(
       key: ValueKey('game-showcase-stage-$index'),
-      onTap: () => widget.onOpenTrailer(trailerIndex),
+      onTap: () => onOpenTrailer(trailerIndex),
       child: Semantics(
         button: true,
         label: '播放$label',
@@ -187,7 +120,7 @@ class _GameShowcaseStripState extends State<GameShowcaseStrip> {
           children: [
             _buildPosterBackground(
               scheme,
-              priority: index == _index
+              priority: isActive
                   ? ImageLoadPriority.foreground
                   : ImageLoadPriority.background,
             ),
@@ -277,11 +210,13 @@ class _GameShowcaseStripState extends State<GameShowcaseStrip> {
   Widget _buildThumbnailTile(
     BuildContext context,
     int index,
-    GameShowcaseMedia item,
-  ) {
+    GameShowcaseMedia item, {
+    required int currentIndex,
+    required ValueChanged<int> onSelectPage,
+  }) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final selected = index == _index;
+    final selected = index == currentIndex;
     final borderColor = selected
         ? scheme.primary
         : scheme.outlineVariant.withValues(alpha: 0.45);
@@ -294,9 +229,9 @@ class _GameShowcaseStripState extends State<GameShowcaseStrip> {
         key: ValueKey('game-showcase-thumb-$index'),
         borderRadius: BorderRadius.circular(10),
         onTap: () {
-          _selectPage(index);
+          onSelectPage(index);
           if (item.isVideo) {
-            widget.onOpenTrailer(trailerIndex);
+            onOpenTrailer(trailerIndex);
           }
         },
         child: Container(
@@ -309,7 +244,7 @@ class _GameShowcaseStripState extends State<GameShowcaseStrip> {
           child: item.isImage
               ? MediaImage(
                   source: item.source,
-                  cache: widget.images,
+                  cache: images,
                   fit: BoxFit.cover,
                   semanticLabel: item.label.isNotEmpty
                       ? item.label
@@ -370,71 +305,32 @@ class _GameShowcaseStripState extends State<GameShowcaseStrip> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.items.isEmpty) return const SizedBox.shrink();
-    final theme = Theme.of(context);
-    return LayoutBuilder(
-      builder: (context, constraints) => Column(
-        children: [
-          SizedBox(
-            height: (constraints.maxWidth / widget.aspectRatio).clamp(
-              160.0,
-              500.0,
-            ),
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: ColoredBox(
-                    color: theme.colorScheme.surfaceContainerLowest,
-                    child: PageView.builder(
-                      controller: _pages,
-                      itemCount: widget.items.length,
-                      onPageChanged: _onPageChanged,
-                      itemBuilder: (context, index) =>
-                          _buildStageSlide(context, index, widget.items[index]),
-                    ),
-                  ),
-                ),
-                if (widget.items.length > 1)
-                  Positioned(
-                    right: 16,
-                    top: 12,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Colors.black54,
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        child: Text(
-                          '${_index + 1}/${widget.items.length}',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          if (widget.items.length > 1)
-            SizedBox(
+    if (items.isEmpty) return const SizedBox.shrink();
+    return RetainedMediaStagePager(
+      storageKeyPrefix: 'game-showcase-position-',
+      sources: items.map((e) => e.source).toList(growable: false),
+      aspectRatio: aspectRatio,
+      itemBuilder: (context, index, isActive) =>
+          _buildStageSlide(context, index, items[index], isActive: isActive),
+      footerBuilder: items.length > 1
+          ? (context, currentIndex, onSelectPage) => SizedBox(
               height: 70,
               child: ListView.separated(
                 key: const ValueKey('game-showcase-thumbnail-strip'),
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-                itemCount: widget.items.length,
+                itemCount: items.length,
                 separatorBuilder: (_, _) => const SizedBox(width: 8),
-                itemBuilder: (context, index) =>
-                    _buildThumbnailTile(context, index, widget.items[index]),
+                itemBuilder: (context, index) => _buildThumbnailTile(
+                  context,
+                  index,
+                  items[index],
+                  currentIndex: currentIndex,
+                  onSelectPage: onSelectPage,
+                ),
               ),
-            ),
-        ],
-      ),
+            )
+          : null,
     );
   }
 }
