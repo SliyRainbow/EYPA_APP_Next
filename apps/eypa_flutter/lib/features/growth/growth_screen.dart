@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
 import '../../core/auth/session_generation_listener_mixin.dart';
+import '../../core/auth/session_profile_refresh.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
@@ -97,18 +98,6 @@ class _GrowthScreenState extends State<GrowthScreen>
     }
   }
 
-  Future<void> _refreshProfile(int owner) async {
-    if (widget.demo || !widget.session.isLoggedIn) return;
-    try {
-      final refreshed = await widget.profiles.getMyProfile();
-      if (mounted && owner == widget.session.generation) {
-        widget.session.syncProfile(refreshed);
-      }
-    } catch (_) {
-      /* Profile balance refresh is best-effort. */
-    }
-  }
-
   Future<void> _signIn() async {
     if (_signingIn || !widget.session.isLoggedIn) return;
     final owner = widget.session.generation;
@@ -125,7 +114,13 @@ class _GrowthScreenState extends State<GrowthScreen>
       );
       await _load();
       if (!mounted || owner != widget.session.generation) return;
-      await _refreshProfile(owner);
+      if (!widget.demo && widget.session.isLoggedIn) {
+        await refreshSessionProfile(
+          profiles: widget.profiles,
+          session: widget.session,
+          isValid: () => mounted && owner == widget.session.generation,
+        );
+      }
     } catch (exception) {
       if (mounted && owner == widget.session.generation) {
         ScaffoldMessenger.of(context).showSnackBar(
