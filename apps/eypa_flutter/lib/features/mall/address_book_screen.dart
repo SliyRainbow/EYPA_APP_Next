@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
 import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/app_theme.dart';
+import '../../design_system/components/confirm_dialog.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../domain/models/commerce.dart';
@@ -85,33 +86,15 @@ class _AddressBookScreenState extends State<AddressBookScreen> {
 
   Future<void> _confirmDelete(ShippingAddress address) async {
     if (model.busy) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        final scheme = Theme.of(dialogContext).colorScheme;
-        return AlertDialog(
-          title: const Text('删除收货地址'),
-          content: Text(
-            '确定要删除「${address.receiverName} · ${address.receiverPhone}」的收货地址吗？',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: scheme.error,
-                foregroundColor: scheme.onError,
-              ),
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('删除'),
-            ),
-          ],
-        );
-      },
+    final confirmed = await showConfirmDialog(
+      context,
+      title: '删除收货地址',
+      content:
+          '确定要删除「${address.receiverName} · ${address.receiverPhone}」的收货地址吗？',
+      confirmLabel: '删除',
+      destructive: true,
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
     final message = await model.delete(address.id);
     if (!mounted) return;
     if (message != null) {

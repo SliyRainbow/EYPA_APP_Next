@@ -6,6 +6,7 @@ import '../../core/media/media_image_cache.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/app_theme.dart';
+import '../../design_system/components/confirm_dialog.dart';
 import '../../design_system/components/discard_changes_dialog.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
@@ -248,24 +249,13 @@ class _AfterSaleDetailScreenState extends State<AfterSaleDetailScreen> {
   }
 
   Future<void> _confirmWithdraw() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('撤回售后申请'),
-        content: const Text('确定要撤回当前的售后申请吗？撤回后若仍在售后期限内可重新发起。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('确认撤回'),
-          ),
-        ],
-      ),
+    final confirmed = await showConfirmDialog(
+      context,
+      title: '撤回售后申请',
+      content: '确定要撤回当前的售后申请吗？撤回后若仍在售后期限内可重新发起。',
+      confirmLabel: '确认撤回',
     );
-    if (confirmed != true) return;
+    if (!confirmed) return;
     final msg = await _model.withdraw();
     if (!mounted || msg == null) return;
     showAppSnackBar(context, msg);
