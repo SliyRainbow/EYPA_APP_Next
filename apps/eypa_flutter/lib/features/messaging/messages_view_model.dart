@@ -31,7 +31,6 @@ class MessagesViewModel extends SessionViewModel {
 
   MessageUnreadCounts unreadCounts = const MessageUnreadCounts();
   int get unreadPrivateCount => unreadCounts.privateMessages;
-  int get unreadNoticeCount => unreadCounts.notifications;
   int get totalUnread => unreadCounts.total;
   int unreadCountForFolder(MessageFolder value) =>
       unreadCounts.countForFolder(value);
