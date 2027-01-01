@@ -1,3 +1,9 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'subtitle_isolate_web.dart'
+    if (dart.library.io) 'subtitle_isolate_io.dart';
+
 /// Pure-Dart subtitle cue model and parsers for VTT, SRT, ASS, and SSA tracks.
 class SubtitleCue {
   const SubtitleCue({
@@ -148,8 +154,13 @@ class SubtitleCueIndex {
 }
 
 abstract final class SubtitleParser {
+  /// Default payload size (16 KiB) at or above which subtitle decoding and
+  /// parsing are offloaded to a background isolate on IO targets.
+  static const int defaultIsolateThreshold = 16 * 1024;
+
   static final RegExp _bomPattern = RegExp(r'^\uFEFF');
   static final RegExp _blankLineSplit = RegExp(r'\n[ \t]*\n+');
+  static final RegExp _whitespacePattern = RegExp(r'\s+');
   static final RegExp _htmlTagPattern = RegExp(r'<[^>]*>');
   static final RegExp _assOverridePattern = RegExp(r'\{[^}]*\}');
   static final RegExp _assDrawingBlockPattern = RegExp(
@@ -167,6 +178,50 @@ abstract final class SubtitleParser {
     r'&#x([0-9a-fA-F]+);',
     caseSensitive: false,
   );
+
+  /// Decodes UTF-8 [bytes] (tolerating malformed byte sequences) and parses
+  /// them into chronologically sorted [SubtitleCue]s.
+  static List<SubtitleCue> parseBytes(
+    Uint8List bytes, {
+    required String format,
+  }) => parse(utf8.decode(bytes, allowMalformed: true), format: format);
+
+  /// Parses raw subtitle text into chronologically sorted [SubtitleCue]s.
+  ///
+  /// Payloads smaller than [isolateThreshold] UTF-16 code units run inline on
+  /// the current isolate to avoid isolate spawn overhead; larger payloads are
+  /// offloaded to a background isolate on IO targets.
+  static Future<List<SubtitleCue>> parseAsync(
+    String raw, {
+    required String format,
+    int isolateThreshold = defaultIsolateThreshold,
+  }) async {
+    if (raw.isEmpty) return const [];
+    if (raw.length < isolateThreshold) {
+      return parse(raw, format: format);
+    }
+    return runSubtitleIsolate(() => SubtitleParser.parse(raw, format: format));
+  }
+
+  /// Decodes UTF-8 [bytes] (tolerating malformed sequences) and parses them
+  /// into chronologically sorted [SubtitleCue]s.
+  ///
+  /// Payloads smaller than [isolateThreshold] bytes run inline on the current
+  /// isolate; payloads at or above [isolateThreshold] bytes are offloaded to a
+  /// background isolate on IO targets.
+  static Future<List<SubtitleCue>> parseBytesAsync(
+    Uint8List bytes, {
+    required String format,
+    int isolateThreshold = defaultIsolateThreshold,
+  }) async {
+    if (bytes.isEmpty) return const [];
+    if (bytes.length < isolateThreshold) {
+      return parseBytes(bytes, format: format);
+    }
+    return runSubtitleIsolate(
+      () => SubtitleParser.parseBytes(bytes, format: format),
+    );
+  }
 
   /// Parses raw UTF-8 subtitle text into chronologically sorted [SubtitleCue]s.
   static List<SubtitleCue> parse(String raw, {required String format}) {
@@ -356,7 +411,7 @@ abstract final class SubtitleParser {
     final rightPart = line.substring(arrowIndex + 3).trim();
     if (left.isEmpty || rightPart.isEmpty) return null;
     // Strip optional VTT cue settings after the end timestamp.
-    final rightToken = rightPart.split(RegExp(r'\s+')).first;
+    final rightToken = rightPart.split(_whitespacePattern).first;
     final start = _parseVttSrtTimestamp(left);
     final end = _parseVttSrtTimestamp(rightToken);
     if (start == null || end == null || end <= start) return null;

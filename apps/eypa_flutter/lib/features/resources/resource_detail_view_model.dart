@@ -32,6 +32,9 @@ class LrcLine {
   final bool isInterlude;
 }
 
+typedef SubtitleCueParser =
+    Future<List<SubtitleCue>> Function(String raw, {required String format});
+
 class ResourceDetailViewModel extends SessionViewModel {
   ResourceDetailViewModel(
     this.repository,
@@ -42,9 +45,11 @@ class ResourceDetailViewModel extends SessionViewModel {
     this.settings,
     this.userCenter,
     this.videoRoomGateway,
+    SubtitleCueParser? parseSubtitle,
     bool initialDanmakuEnabled = true,
     int initialEpisode = 0,
   }) : _summary = resource,
+       _parseSubtitle = parseSubtitle ?? SubtitleParser.parseAsync,
        _danmakuEnabledNotifier = ValueNotifier<bool>(initialDanmakuEnabled),
        episode = initialEpisode < 0 ? 0 : initialEpisode,
        _pendingInitialEpisode = initialEpisode > 0 ? initialEpisode : null,
@@ -56,6 +61,7 @@ class ResourceDetailViewModel extends SessionViewModel {
   final AppSettings? settings;
   final UserCenterRepository? userCenter;
   final VideoEpisodeRoomGateway? videoRoomGateway;
+  final SubtitleCueParser _parseSubtitle;
 
   LiteratureChapter? inlineChapter;
   LiteratureReadingProgress? readingProgress;
@@ -850,7 +856,8 @@ class ResourceDetailViewModel extends SessionViewModel {
     try {
       final raw = await repository.fetchSubtitleText(track.source);
       if (disposed || token != _subtitleRevision) return;
-      final parsed = SubtitleParser.parse(raw, format: track.format);
+      final parsed = await _parseSubtitle(raw, format: track.format);
+      if (disposed || token != _subtitleRevision) return;
       subtitleCues = parsed;
       if (parsed.isEmpty) {
         subtitleNotice = '字幕内容为空或格式不受支持';

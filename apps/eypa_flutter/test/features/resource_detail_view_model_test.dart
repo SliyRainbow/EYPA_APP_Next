@@ -7,6 +7,7 @@ import 'package:eypa/domain/models/resource.dart';
 import 'package:eypa/domain/models/user_profile.dart';
 import 'package:eypa/domain/models/page_slice.dart';
 import 'package:eypa/domain/repositories/resource_repository.dart';
+import 'package:eypa/features/playback/subtitle_parser.dart';
 import 'package:eypa/features/resources/resource_detail_view_model.dart';
 import '../support/account_fixture.dart';
 
@@ -498,6 +499,110 @@ Stale episode 2 caption
       expect(model.subtitleCues, isEmpty);
       model.selectEpisode(1);
       expect(model.activeSubtitleTrackId, isNull);
+    },
+  );
+
+  test(
+    'video subtitles offload large (>16 KiB) tracks and discard stale parses when switching tracks mid-parse',
+    () async {
+      final repo = _SubtitleTestRepo();
+      final session = Session(AccountFixture(), MemoryTokenStore());
+      final summary = Resource(
+        id: 89,
+        title: '大字幕异步解析测试',
+        cover: '',
+        author: '字幕组',
+        authorId: 2,
+        avatar: '',
+        kind: ResourceKind.video,
+      );
+      final parseGates = <String, Completer<List<SubtitleCue>>>{};
+      final model = ResourceDetailViewModel(
+        repo,
+        summary,
+        session,
+        profiles: DemoProfileRepository(),
+        parseSubtitle: (raw, {required format}) {
+          final gate = parseGates[format];
+          if (gate != null) return gate.future;
+          return SubtitleParser.parseAsync(raw, format: format);
+        },
+      );
+      addTearDown(() {
+        model.dispose();
+        session.dispose();
+      });
+
+      // Hold the initial VTT parse mid-flight so we can switch tracks before it finishes.
+      final staleVttParse = Completer<List<SubtitleCue>>();
+      parseGates['VTT'] = staleVttParse;
+
+      await model.load();
+      expect(model.activeSubtitleTrackId, 102);
+      expect(model.subtitleLoading, isTrue);
+
+      repo.subtitleGates['eypa-asset:102']!.complete(
+        'WEBVTT\n\n00:01.000 --> 00:03.000\nStale Chinese cue\n',
+      );
+      await Future<void>.delayed(Duration.zero);
+      // Fetch finished, still awaiting background parse.
+      expect(model.subtitleLoading, isTrue);
+      expect(model.subtitleCues, isEmpty);
+
+      // Build a >16 KiB SRT subtitle track and switch to it mid-parse.
+      final largeSrtBuffer = StringBuffer();
+      for (var i = 0; i < 400; i++) {
+        final startSec = i * 2;
+        final endSec = startSec + 1;
+        final sh = (startSec ~/ 3600).toString().padLeft(2, '0');
+        final sm = ((startSec % 3600) ~/ 60).toString().padLeft(2, '0');
+        final ss = (startSec % 60).toString().padLeft(2, '0');
+        final eh = (endSec ~/ 3600).toString().padLeft(2, '0');
+        final em = ((endSec % 3600) ~/ 60).toString().padLeft(2, '0');
+        final es = (endSec % 60).toString().padLeft(2, '0');
+        largeSrtBuffer.writeln('${i + 1}');
+        largeSrtBuffer.writeln('$sh:$sm:$ss,000 --> $eh:$em:$es,500');
+        largeSrtBuffer.writeln('English large cue #$i payload text');
+        largeSrtBuffer.writeln();
+      }
+      final largeSrt = largeSrtBuffer.toString();
+      expect(
+        largeSrt.length,
+        greaterThan(SubtitleParser.defaultIsolateThreshold),
+      );
+
+      final switchFuture = model.selectSubtitleTrack(101);
+      repo.subtitleGates['eypa-asset:101']!.complete(largeSrt);
+      await switchFuture;
+
+      expect(model.activeSubtitleTrackId, 101);
+      expect(model.subtitleLoading, isFalse);
+      expect(model.subtitleCues, hasLength(400));
+      expect(
+        model.subtitleCues.first.text,
+        'English large cue #0 payload text',
+      );
+      expect(
+        model.subtitleCues.last.text,
+        'English large cue #399 payload text',
+      );
+
+      // Now complete the stale VTT parse -> must be discarded via _subtitleRevision.
+      staleVttParse.complete(const [
+        SubtitleCue(
+          start: Duration(seconds: 1),
+          end: Duration(seconds: 3),
+          text: 'Stale Chinese cue',
+        ),
+      ]);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(model.activeSubtitleTrackId, 101);
+      expect(model.subtitleCues, hasLength(400));
+      expect(
+        model.subtitleCues.where((c) => c.text.contains('Stale')),
+        isEmpty,
+      );
     },
   );
 
