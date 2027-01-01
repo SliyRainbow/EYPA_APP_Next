@@ -990,30 +990,36 @@ class _StepperSettingRow extends StatelessWidget {
   }
 }
 
-class _SettingsSwitchRow extends StatelessWidget {
-  const _SettingsSwitchRow({
-    super.key,
+class _SettingsRowTile extends StatelessWidget {
+  const _SettingsRowTile({
     required this.icon,
     required this.title,
     required this.subtitle,
-    required this.value,
-    required this.onChanged,
+    required this.onTap,
+    required this.trailing,
+    this.verticalPadding = 12,
+    this.trailingGap = 6,
   });
 
   final IconData icon;
   final String title;
   final String subtitle;
-  final bool value;
-  final ValueChanged<bool> onChanged;
+  final VoidCallback onTap;
+  final Widget trailing;
+  final double verticalPadding;
+  final double trailingGap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final isDark = scheme.brightness == Brightness.dark;
     return InkWell(
-      onTap: () => onChanged(!value),
+      onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
+        padding: EdgeInsets.symmetric(
+          horizontal: 15,
+          vertical: verticalPadding,
+        ),
         child: Row(
           children: [
             Container(
@@ -1050,11 +1056,41 @@ class _SettingsSwitchRow extends StatelessWidget {
                 ],
               ),
             ),
-            const SizedBox(width: 8),
-            Switch(value: value, onChanged: onChanged),
+            SizedBox(width: trailingGap),
+            trailing,
           ],
         ),
       ),
+    );
+  }
+}
+
+class _SettingsSwitchRow extends StatelessWidget {
+  const _SettingsSwitchRow({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return _SettingsRowTile(
+      icon: icon,
+      title: title,
+      subtitle: subtitle,
+      onTap: () => onChanged(!value),
+      verticalPadding: 11,
+      trailingGap: 8,
+      trailing: Switch(value: value, onChanged: onChanged),
     );
   }
 }
@@ -1076,55 +1112,15 @@ class _SettingsActionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final isDark = scheme.brightness == Brightness.dark;
-    return InkWell(
+    return _SettingsRowTile(
+      icon: icon,
+      title: title,
+      subtitle: subtitle,
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
-        child: Row(
-          children: [
-            Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                color: scheme.secondaryContainer.withValues(
-                  alpha: isDark ? 0.48 : 0.62,
-                ),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Icon(icon, size: 19, color: scheme.onSecondaryContainer),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 6),
-            Icon(
-              Icons.chevron_right_rounded,
-              size: 20,
-              color: scheme.onSurfaceVariant,
-            ),
-          ],
-        ),
+      trailing: Icon(
+        Icons.chevron_right_rounded,
+        size: 20,
+        color: scheme.onSurfaceVariant,
       ),
     );
   }
