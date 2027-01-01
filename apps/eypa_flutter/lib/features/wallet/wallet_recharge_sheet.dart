@@ -27,12 +27,14 @@ class WalletRechargeSheetOutcome {
   final PendingWalletRecharge? pendingRecharge;
 }
 
+final RegExp _rechargeAmountPattern = RegExp(r'^\d+(?:\.\d{1,2})?$');
+
 /// Validates and normalizes a user-entered recharge amount to 2 decimal places.
 /// Returns `null` when invalid (non-positive, > 2 decimal places, or > 100000).
 String? normalizeRechargeAmount(String raw) {
   final trimmed = raw.trim();
   if (trimmed.isEmpty) return null;
-  if (!RegExp(r'^\d+(?:\.\d{1,2})?$').hasMatch(trimmed)) return null;
+  if (!_rechargeAmountPattern.hasMatch(trimmed)) return null;
   final parsed = double.tryParse(trimmed);
   if (parsed == null || parsed <= 0 || parsed > 100000) return null;
   return parsed.toStringAsFixed(2);
@@ -68,6 +70,8 @@ class _WalletRechargeSheetState extends State<WalletRechargeSheet> {
     '100.00',
     '200.00',
   ];
+  static final TextInputFormatter _amountInputFormatter =
+      FilteringTextInputFormatter.allow(RegExp(r'[\d.]'));
 
   late final TextEditingController _amountController = TextEditingController(
     text: widget.initialPending?.amount ?? '30.00',
@@ -160,9 +164,11 @@ class _WalletRechargeSheetState extends State<WalletRechargeSheet> {
 
   void _selectPreset(String amount) {
     _amountController.text = amount;
-    setState(() {
-      _errorMessage = null;
-    });
+    if (_errorMessage != null) {
+      setState(() {
+        _errorMessage = null;
+      });
+    }
   }
 
   Future<void> _initiateRecharge() async {
@@ -342,19 +348,25 @@ class _WalletRechargeSheetState extends State<WalletRechargeSheet> {
                 ),
               ),
               const SizedBox(height: 14),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final preset in _presetAmounts)
-                    ChoiceChip(
-                      label: Text('¥${preset.replaceFirst('.00', '')}'),
-                      selected:
-                          normalizeRechargeAmount(_amountController.text) ==
-                          preset,
-                      onSelected: busy ? null : (_) => _selectPreset(preset),
-                    ),
-                ],
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _amountController,
+                builder: (context, value, _) {
+                  final normalizedAmount = normalizeRechargeAmount(value.text);
+                  return Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final preset in _presetAmounts)
+                        ChoiceChip(
+                          label: Text('¥${preset.replaceFirst('.00', '')}'),
+                          selected: normalizedAmount == preset,
+                          onSelected: busy
+                              ? null
+                              : (_) => _selectPreset(preset),
+                        ),
+                    ],
+                  );
+                },
               ),
               const SizedBox(height: 12),
               TextField(
@@ -363,16 +375,18 @@ class _WalletRechargeSheetState extends State<WalletRechargeSheet> {
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
-                inputFormatters: [
-                  FilteringTextInputFormatter.allow(RegExp(r'[\d.]')),
-                ],
+                inputFormatters: [_amountInputFormatter],
                 decoration: const InputDecoration(
                   labelText: '自定义充值金额',
                   prefixText: '¥ ',
                   hintText: '例如 25.00',
                   border: OutlineInputBorder(),
                 ),
-                onChanged: (_) => setState(() => _errorMessage = null),
+                onChanged: (_) {
+                  if (_errorMessage != null) {
+                    setState(() => _errorMessage = null);
+                  }
+                },
               ),
               const SizedBox(height: 16),
               Text(
