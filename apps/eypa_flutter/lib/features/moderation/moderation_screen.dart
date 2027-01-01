@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../app/moderation_target_link.dart';
 import '../../core/auth/session.dart';
 import '../../core/auth/session_generation_listener_mixin.dart';
 import '../../design_system/app_theme.dart';
@@ -308,20 +309,6 @@ class _ModerationScreenState extends State<ModerationScreen>
   }
 }
 
-bool _isValidInternalTargetLink(String raw) {
-  final trimmed = raw.trim();
-  if (trimmed.isEmpty || !trimmed.startsWith('/') || trimmed.startsWith('//')) {
-    return false;
-  }
-  if (trimmed.contains('\\') ||
-      trimmed.contains('\r') ||
-      trimmed.contains('\n')) {
-    return false;
-  }
-  final uri = Uri.tryParse(trimmed);
-  return uri != null && !uri.hasScheme && !uri.hasAuthority && uri.host.isEmpty;
-}
-
 class _ReportCard extends StatelessWidget {
   const _ReportCard({required this.report, this.onOpenTarget});
 
@@ -359,7 +346,7 @@ class _ReportCard extends StatelessWidget {
     final canOpenTarget =
         onOpenTarget != null &&
         !report.targetMissing &&
-        _isValidInternalTargetLink(report.targetLink);
+        isValidModerationTargetLink(report.targetLink);
 
     final body = Padding(
       padding: const EdgeInsets.all(15),
