@@ -5,6 +5,7 @@ import '../../core/auth/session_generation_listener_mixin.dart';
 import '../../core/paging/paged_list_view_model.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/components/paged_list.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
@@ -112,21 +113,14 @@ class _WalletScreenState extends State<WalletScreen>
     }
   }
 
-  void _showSnack(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
-  }
-
   Future<void> _openRechargeSheet() async {
     if (widget.demo) {
-      _showSnack('离线演示不支持在线充值');
+      showAppSnackBar(context, '离线演示不支持在线充值');
       return;
     }
     final commerce = widget.commerce;
     if (commerce == null) {
-      _showSnack('当前暂不支持在线充值');
+      showAppSnackBar(context, '当前暂不支持在线充值');
       return;
     }
     final owner = widget.session.generation;
@@ -151,7 +145,7 @@ class _WalletScreenState extends State<WalletScreen>
       final result = outcome!.completedResult!;
       setState(() => _pendingRecharge = null);
       unawaited(_balanceList.refresh());
-      _showSnack('充值成功，¥${result.amount} 已到账');
+      showAppSnackBar(context, '充值成功，¥${result.amount} 已到账');
     } else if (outcome != null) {
       setState(() => _pendingRecharge = outcome.pendingRecharge);
     }
@@ -167,7 +161,7 @@ class _WalletScreenState extends State<WalletScreen>
       return;
     }
     if (widget.demo) {
-      if (!automatic) _showSnack('离线演示不支持同步充值状态');
+      if (!automatic) showAppSnackBar(context, '离线演示不支持同步充值状态');
       return;
     }
     final owner = widget.session.generation;
@@ -186,16 +180,19 @@ class _WalletScreenState extends State<WalletScreen>
         ]);
         if (!mounted || owner != widget.session.generation) return;
         setState(() => _pendingRecharge = null);
-        _showSnack('充值成功，¥${result.amount} 已到账');
+        showAppSnackBar(context, '充值成功，¥${result.amount} 已到账');
       } else if (result.status.isTerminal) {
         setState(() => _pendingRecharge = null);
-        _showSnack('充值单状态已更新为${result.status.label}');
+        showAppSnackBar(context, '充值单状态已更新为${result.status.label}');
       } else if (!automatic) {
-        _showSnack('暂未查询到充值到账记录，请稍后再试');
+        showAppSnackBar(context, '暂未查询到充值到账记录，请稍后再试');
       }
     } catch (e) {
-      if (!automatic) {
-        _showSnack('同步充值状态失败：${formatUserError(e, fallback: '请稍后重试')}');
+      if (!automatic && mounted) {
+        showAppSnackBar(
+          context,
+          '同步充值状态失败：${formatUserError(e, fallback: '请稍后重试')}',
+        );
       }
     } finally {
       if (mounted) {
