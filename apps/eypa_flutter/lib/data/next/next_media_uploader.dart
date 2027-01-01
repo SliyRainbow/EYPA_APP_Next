@@ -5,6 +5,9 @@ import '../../domain/models/user_center.dart';
 import 'next_client.dart';
 import 'next_response.dart';
 
+typedef MediaUploadProgressCallback =
+    void Function(int completedBytes, int totalBytes);
+
 /// Executes the `/api/v1/media/uploads` session protocol for public profile
 /// images (`PUBLIC_IMAGE`) and private after-sales evidence (`PRIVATE_IMAGE`).
 class NextMediaUploader {
@@ -12,6 +15,10 @@ class NextMediaUploader {
 
   final NextClient client;
   static const int _maxBytes = 15 * 1024 * 1024;
+  static const int _minClientConcurrency = 1;
+  static const int _maxClientConcurrency = 4;
+  static const int _defaultDirectConcurrency = 3;
+  static const int _defaultProxyConcurrency = 2;
   static const Set<String> _evidenceMimeTypes = {
     'image/jpeg',
     'image/png',
@@ -19,31 +26,73 @@ class NextMediaUploader {
   };
   static final RegExp _assetIdPattern = RegExp(r'^[1-9][0-9]{0,18}$');
 
-  Future<String> uploadPublicImage(UploadableImage image) async {
-    final uploaded = await _uploadImage(image, purpose: 'PUBLIC_IMAGE');
+  Future<String> uploadPublicImage(
+    UploadableImage image, {
+    MediaUploadProgressCallback? onProgress,
+    bool Function()? isCancelled,
+  }) async {
+    final uploaded = await _uploadImage(
+      image,
+      purpose: 'PUBLIC_IMAGE',
+      onProgress: onProgress,
+      isCancelled: isCancelled,
+    );
     return uploaded.url;
   }
 
   /// Uploads a private image strictly as `PRIVATE_IMAGE` (never `PUBLIC_IMAGE`),
   /// enforcing <= 15 MB and JPEG/PNG/WebP MIME types.
   Future<({int assetId, String url, String mimeType, int byteSize})>
-  uploadPrivateImage(UploadableImage image) => _uploadImage(
+  uploadPrivateImage(
+    UploadableImage image, {
+    MediaUploadProgressCallback? onProgress,
+    bool Function()? isCancelled,
+  }) => _uploadImage(
     image,
     purpose: 'PRIVATE_IMAGE',
     allowedMimeTypes: _evidenceMimeTypes,
+    onProgress: onProgress,
+    isCancelled: isCancelled,
   );
 
   /// Uploads an after-sales evidence image strictly as `PRIVATE_IMAGE`
   /// (never `PUBLIC_IMAGE`), enforcing <= 15 MB and JPEG/PNG/WebP MIME types.
   Future<({int assetId, String url, String mimeType, int byteSize})>
-  uploadPrivateEvidenceImage(UploadableImage image) =>
-      uploadPrivateImage(image);
+  uploadPrivateEvidenceImage(
+    UploadableImage image, {
+    MediaUploadProgressCallback? onProgress,
+    bool Function()? isCancelled,
+  }) => uploadPrivateImage(
+    image,
+    onProgress: onProgress,
+    isCancelled: isCancelled,
+  );
+
+  int _resolveConcurrency(dynamic rawMaxConcurrency, String strategy) {
+    final parsed = number(rawMaxConcurrency);
+    if (parsed > 0) {
+      return parsed.clamp(_minClientConcurrency, _maxClientConcurrency);
+    }
+    return strategy == 'DIRECT_MULTIPART'
+        ? _defaultDirectConcurrency
+        : _defaultProxyConcurrency;
+  }
+
+  String? _extractETag(dynamic response) {
+    if (response is! Map) return null;
+    final raw = response['etag'] ?? response['eTag'] ?? response['ETag'];
+    if (raw == null) return null;
+    final trimmed = '$raw'.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
 
   Future<({int assetId, String url, String mimeType, int byteSize})>
   _uploadImage(
     UploadableImage image, {
     required String purpose,
     Set<String>? allowedMimeTypes,
+    MediaUploadProgressCallback? onProgress,
+    bool Function()? isCancelled,
   }) async {
     final size = image.bytes.length;
     if (size <= 0) {
@@ -61,7 +110,11 @@ class NextMediaUploader {
     if (allowedMimeTypes != null && !allowedMimeTypes.contains(safeMime)) {
       throw const ApiException('仅支持 JPEG、PNG 或 WebP 格式的凭证图片', statusCode: 400);
     }
+    if (isCancelled?.call() == true) {
+      throw const ApiException('上传已取消');
+    }
 
+    final ownerGeneration = client.session.generation;
     final session = jsonObject(
       await client.request(
         'POST',
@@ -79,6 +132,7 @@ class NextMediaUploader {
     );
 
     if ('${session['status'] ?? ''}' == 'COMPLETED') {
+      onProgress?.call(size, size);
       return _uploadedAsset(session['assetId'], safeMime, size);
     }
 
@@ -94,51 +148,151 @@ class NextMediaUploader {
       throw const ApiException('服务器返回了无效的分片配置');
     }
 
-    for (var part = 1; part <= totalParts; part++) {
-      final start = (part - 1) * partSize;
-      if (start >= size) break;
-      final end = min(start + partSize, size);
-      final chunk = Uint8List.sublistView(image.bytes, start, end);
+    final effectiveConcurrency = _resolveConcurrency(
+      session['maxConcurrency'],
+      strategy,
+    );
+    final partCount = min(totalParts, (size + partSize - 1) ~/ partSize);
+    final workerCount = min(effectiveConcurrency, partCount);
+    final completedParts =
+        List<({int partNumber, int byteSize, String? eTag})?>.filled(
+          partCount,
+          null,
+        );
 
-      if (strategy == 'DIRECT_MULTIPART') {
-        final auth = jsonObject(
-          await client.request(
-            'POST',
-            '/api/v1/media/uploads/$encodedSession/parts/$part/authorization',
-            requireLogin: true,
-          ),
-        );
-        final target = Uri.tryParse('${auth['url'] ?? ''}');
-        if (target == null) {
-          throw const ApiException('分片直传授权地址无效');
+    var nextPart = 1;
+    var completedBytes = 0;
+    var lastReportedBytes = 0;
+    var aborted = false;
+    Object? firstError;
+    StackTrace? firstStackTrace;
+
+    void recordFailure(Object error, StackTrace stackTrace) {
+      if (firstError == null) {
+        firstError = error;
+        firstStackTrace = stackTrace;
+      }
+      aborted = true;
+    }
+
+    bool checkAbortState() {
+      if (aborted) return true;
+      if (isCancelled?.call() == true) {
+        recordFailure(const ApiException('上传已取消'), StackTrace.current);
+        return true;
+      }
+      if (client.session.generation != ownerGeneration) {
+        recordFailure(const ApiException('登录状态已改变'), StackTrace.current);
+        return true;
+      }
+      return false;
+    }
+
+    Future<void> runWorker() async {
+      while (!checkAbortState()) {
+        final part = nextPart;
+        if (part > partCount) break;
+        nextPart++;
+
+        final start = (part - 1) * partSize;
+        if (start >= size) break;
+        final end = min(start + partSize, size);
+        final chunk = Uint8List.sublistView(image.bytes, start, end);
+
+        try {
+          String? eTag;
+          if (strategy == 'DIRECT_MULTIPART') {
+            final auth = jsonObject(
+              await client.request(
+                'POST',
+                '/api/v1/media/uploads/$encodedSession/parts/$part/authorization',
+                requireLogin: true,
+              ),
+            );
+            if (checkAbortState()) break;
+            final target = Uri.tryParse('${auth['url'] ?? ''}');
+            if (target == null) {
+              throw const ApiException('分片直传授权地址无效');
+            }
+            final method = '${auth['method'] ?? 'PUT'}'.trim().toUpperCase();
+            final rawHeaders = objectOrEmpty(auth['headers']);
+            eTag = await client.api.putAuthorizedBytes(
+              target,
+              chunk,
+              method: method.isEmpty ? 'PUT' : method,
+              headers: {
+                for (final entry in rawHeaders.entries)
+                  if (entry.value != null) entry.key: '${entry.value}',
+              },
+            );
+          } else {
+            final partResponse = await client.request(
+              'PUT',
+              '/api/v1/media/uploads/$encodedSession/parts/$part',
+              requireLogin: true,
+              rawBytes: chunk,
+              contentType: 'application/octet-stream',
+            );
+            eTag = _extractETag(partResponse);
+          }
+
+          if (checkAbortState()) break;
+          completedParts[part - 1] = (
+            partNumber: part,
+            byteSize: chunk.length,
+            eTag: eTag,
+          );
+          completedBytes = min(size, completedBytes + chunk.length);
+          if (completedBytes >= lastReportedBytes) {
+            lastReportedBytes = completedBytes;
+            onProgress?.call(completedBytes, size);
+          }
+        } catch (error, stackTrace) {
+          recordFailure(error, stackTrace);
+          break;
         }
-        final method = '${auth['method'] ?? 'PUT'}'.trim().toUpperCase();
-        final rawHeaders = objectOrEmpty(auth['headers']);
-        await client.api.putAuthorizedBytes(
-          target,
-          chunk,
-          method: method.isEmpty ? 'PUT' : method,
-          headers: {
-            for (final entry in rawHeaders.entries)
-              if (entry.value != null) entry.key: '${entry.value}',
-          },
-        );
-      } else {
-        await client.request(
-          'PUT',
-          '/api/v1/media/uploads/$encodedSession/parts/$part',
-          requireLogin: true,
-          rawBytes: chunk,
-          contentType: 'application/octet-stream',
-        );
       }
     }
+
+    try {
+      await Future.wait(
+        List<Future<void>>.generate(workerCount, (_) => runWorker()),
+      );
+    } finally {
+      aborted = true;
+    }
+
+    if (firstError != null) {
+      Error.throwWithStackTrace(firstError!, firstStackTrace!);
+    }
+    if (isCancelled?.call() == true) {
+      throw const ApiException('上传已取消');
+    }
+    if (client.session.generation != ownerGeneration) {
+      throw const ApiException('登录状态已改变');
+    }
+
+    final hasETags = completedParts.any((part) => part?.eTag != null);
+    final JsonMap? completeBody = hasETags
+        ? {
+            'parts': [
+              for (final part in completedParts)
+                if (part != null)
+                  {
+                    'partNumber': part.partNumber,
+                    'byteSize': part.byteSize,
+                    'etag': ?part.eTag,
+                  },
+            ],
+          }
+        : null;
 
     final completion = jsonObject(
       await client.request(
         'POST',
         '/api/v1/media/uploads/$encodedSession/complete',
         requireLogin: true,
+        body: completeBody,
       ),
     );
     if ('${completion['status'] ?? ''}' == 'COMPLETED') {
@@ -151,6 +305,12 @@ class NextMediaUploader {
 
     for (var attempt = 0; attempt < 25; attempt++) {
       await Future<void>.delayed(const Duration(milliseconds: 800));
+      if (isCancelled?.call() == true) {
+        throw const ApiException('上传已取消');
+      }
+      if (client.session.generation != ownerGeneration) {
+        throw const ApiException('登录状态已改变');
+      }
       final current = jsonObject(
         await client.request(
           'GET',

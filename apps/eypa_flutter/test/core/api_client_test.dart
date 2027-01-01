@@ -421,4 +421,83 @@ void main() {
       },
     );
   });
+
+  group('putAuthorizedBytes direct upload', () {
+    test(
+      'returns ETag header case-insensitively and strips forbidden headers',
+      () async {
+        Map<String, String>? sentHeaders;
+        final api = ApiClient(
+          client: MockClient((request) async {
+            expect(request.method, 'PUT');
+            expect(request.followRedirects, isFalse);
+            sentHeaders = Map<String, String>.from(request.headers);
+            return http.Response('', 200, headers: {'ETag': ' "abc-123" '});
+          }),
+        );
+        addTearDown(api.close);
+
+        final eTag = await api.putAuthorizedBytes(
+          Uri.parse('https://storage.example/object/part-1'),
+          Uint8List.fromList(const [1, 2, 3, 4]),
+          headers: const {
+            'Authorization': 'Bearer secret',
+            'Cookie': 'sid=secret',
+            'Content-Length': '999',
+            'Host': 'evil.example',
+            'X-EUFrame-CSRF': '1',
+            'x-amz-meta-part': '1',
+          },
+        );
+
+        expect(eTag, '"abc-123"');
+        expect(sentHeaders, isNotNull);
+        final lowerKeys = sentHeaders!.keys.map((k) => k.toLowerCase()).toSet();
+        expect(lowerKeys, isNot(contains('authorization')));
+        expect(lowerKeys, isNot(contains('cookie')));
+        expect(lowerKeys, isNot(contains('content-length')));
+        expect(lowerKeys, isNot(contains('host')));
+        expect(lowerKeys, isNot(contains('x-euframe-csrf')));
+        expect(sentHeaders!['x-amz-meta-part'], '1');
+      },
+    );
+
+    test(
+      'returns null when ETag is absent and rejects non-HTTPS or unsafe URIs',
+      () async {
+        final api = ApiClient(
+          client: MockClient((_) async => http.Response('', 200)),
+        );
+        addTearDown(api.close);
+
+        final eTag = await api.putAuthorizedBytes(
+          Uri.parse('https://storage.example/object/part-2'),
+          Uint8List.fromList(const [5, 6]),
+        );
+        expect(eTag, isNull);
+
+        await expectLater(
+          api.putAuthorizedBytes(
+            Uri.parse('http://storage.example/insecure'),
+            Uint8List.fromList(const [1]),
+          ),
+          throwsA(isA<ApiException>()),
+        );
+        await expectLater(
+          api.putAuthorizedBytes(
+            Uri.parse('https://user:pass@storage.example/object'),
+            Uint8List.fromList(const [1]),
+          ),
+          throwsA(isA<ApiException>()),
+        );
+        await expectLater(
+          api.putAuthorizedBytes(
+            Uri.parse('https://storage.example/object#frag'),
+            Uint8List.fromList(const [1]),
+          ),
+          throwsA(isA<ApiException>()),
+        );
+      },
+    );
+  });
 }
