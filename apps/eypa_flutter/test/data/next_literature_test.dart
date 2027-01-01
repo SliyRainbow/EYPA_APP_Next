@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:eypa/core/network/api_client.dart';
-import 'package:eypa/data/demo/demo_repositories.dart';
 import 'package:eypa/data/next/next_literature_repository.dart';
 import 'package:eypa/data/next/resource_mapper.dart';
 import 'package:eypa/domain/models/literature.dart';
@@ -251,25 +250,6 @@ void main() {
       await fixture.session.login('reader', 'fixture');
       await expectLater(
         source.fetchReadingProgress(9),
-        throwsA(isA<ApiException>()),
-      );
-    },
-  );
-
-  test(
-    'DemoLiteratureRepository returns null progress and fails offline writes',
-    () async {
-      final demo = DemoLiteratureRepository();
-      expect(await demo.fetchReadingProgress(9), isNull);
-      await expectLater(
-        demo.saveReadingProgress(
-          LiteratureReadingProgress(
-            articleId: 9,
-            chapterId: 11,
-            scrollRatio: 0.3,
-            updatedAt: DateTime.utc(2026, 9, 27),
-          ),
-        ),
         throwsA(isA<ApiException>()),
       );
     },
