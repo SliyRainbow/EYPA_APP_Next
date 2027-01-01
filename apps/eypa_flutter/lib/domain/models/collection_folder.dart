@@ -55,6 +55,4 @@ class ArticleCollectionMembership {
 
   final bool collected;
   final List<int> collectionIds;
-
-  bool containsFolder(int collectionId) => collectionIds.contains(collectionId);
 }

@@ -39,8 +39,6 @@ class MusicLyrics {
   final String source;
   final int offsetMs;
   final bool isDefault;
-
-  bool get isLrc => format.toUpperCase() == 'LRC';
 }
 
 class MusicInfo {
