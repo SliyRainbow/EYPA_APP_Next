@@ -64,9 +64,6 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
   int? _pollDurationDays = 7;
   bool _showSmileys = false;
   bool _submitting = false;
-  bool _dirty = false;
-  bool _allowPop = false;
-  bool _confirmingDiscard = false;
   String? _error;
   late final List<String> _tags;
   late final ImageAttachmentListController _attachments;
@@ -114,32 +111,7 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
 
   void _onAttachmentsChanged() {
     if (!mounted) return;
-    setState(() => _dirty = _hasUnsavedChanges);
-  }
-
-  void _syncDirty() {
-    final next = _hasUnsavedChanges;
-    if (next != _dirty && mounted) {
-      setState(() => _dirty = next);
-    }
-  }
-
-  Future<void> _confirmDiscard() async {
-    if (_confirmingDiscard || !mounted) return;
-    _confirmingDiscard = true;
-    try {
-      final discard = await showDiscardChangesDialog(
-        context,
-        title: '放弃当前编辑？',
-        content: '当前帖子内容尚未保存，离开后将丢失已填写的草稿。',
-      );
-      if (discard && mounted) {
-        setState(() => _allowPop = true);
-        Navigator.of(context).pop();
-      }
-    } finally {
-      _confirmingDiscard = false;
-    }
+    setState(() {});
   }
 
   @override
@@ -155,14 +127,10 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
     );
     _initialIsQuestion = editing?.isQuestion ?? false;
 
-    _title = TextEditingController(text: _initialTitle)
-      ..addListener(_syncDirty);
+    _title = TextEditingController(text: _initialTitle);
     _body = TextEditingController(text: _initialBody)
-      ..addListener(_syncDirty)
       ..addListener(_syncActiveMention);
-    _subjectInput = TextEditingController(text: _initialSubject)
-      ..addListener(_syncDirty);
-    _tagInput.addListener(_syncDirty);
+    _subjectInput = TextEditingController(text: _initialSubject);
     _tags = [..._initialTags];
     _mentions = [...?editing?.editableMentions];
     _attachments = ImageAttachmentListController(
@@ -195,18 +163,14 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
     }
     _initialBoardSlug = _boardSlug;
     _pollOptionControllers.addAll([
-      TextEditingController()..addListener(_syncDirty),
-      TextEditingController()..addListener(_syncDirty),
+      TextEditingController(),
+      TextEditingController(),
     ]);
   }
 
   @override
   void dispose() {
-    _title.removeListener(_syncDirty);
-    _body.removeListener(_syncDirty);
     _body.removeListener(_syncActiveMention);
-    _subjectInput.removeListener(_syncDirty);
-    _tagInput.removeListener(_syncDirty);
     _attachments.removeListener(_onAttachmentsChanged);
     _attachments.dispose();
     _title.dispose();
@@ -215,7 +179,6 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
     _tagInput.dispose();
     _bodyFocus.dispose();
     for (final ctrl in _pollOptionControllers) {
-      ctrl.removeListener(_syncDirty);
       ctrl.dispose();
     }
     super.dispose();
@@ -297,21 +260,16 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
 
   void _addPollOption() {
     if (_pollOptionControllers.length >= 8) return;
-    setState(
-      () => _pollOptionControllers.add(
-        TextEditingController()..addListener(_syncDirty),
-      ),
-    );
+    setState(() => _pollOptionControllers.add(TextEditingController()));
   }
 
   void _removePollOption(int index) {
     if (_pollOptionControllers.length <= 2) return;
+    late final TextEditingController removed;
     setState(() {
-      final removed = _pollOptionControllers.removeAt(index);
-      removed.removeListener(_syncDirty);
-      removed.dispose();
+      removed = _pollOptionControllers.removeAt(index);
     });
-    _syncDirty();
+    WidgetsBinding.instance.addPostFrameCallback((_) => removed.dispose());
   }
 
   Future<void> _publish() async {
@@ -423,19 +381,24 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
     final scheme = theme.colorScheme;
     final boards = _postableBoards;
     final editing = widget.isEditing;
-    final dirty = _hasUnsavedChanges;
-    return PopScope(
-      canPop: _allowPop || (!_submitting && !_showSmileys && !dirty),
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop || _submitting) return;
-        if (_showSmileys) {
-          setState(() => _showSmileys = false);
-          return;
-        }
-        if (_hasUnsavedChanges) {
-          _confirmDiscard();
-        }
-      },
+    return DiscardChangesGuard(
+      isDirty: () => _hasUnsavedChanges,
+      listenables: [
+        _title,
+        _body,
+        _subjectInput,
+        _tagInput,
+        ..._pollOptionControllers,
+      ],
+      blockPop: _submitting,
+      onBeforeDiscard: _showSmileys
+          ? () {
+              setState(() => _showSmileys = false);
+              return true;
+            }
+          : null,
+      title: '放弃当前编辑？',
+      content: '当前帖子内容尚未保存，离开后将丢失已填写的草稿。',
       child: Scaffold(
         appBar: AppBar(
           title: Text(editing ? '编辑帖子' : '发布帖子'),
@@ -780,9 +743,15 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
                           _pollKind = kind;
                           if (kind == ForumPollKind.pk &&
                               _pollOptionControllers.length > 2) {
+                            final removed = <TextEditingController>[];
                             while (_pollOptionControllers.length > 2) {
-                              _pollOptionControllers.removeLast().dispose();
+                              removed.add(_pollOptionControllers.removeLast());
                             }
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              for (final ctrl in removed) {
+                                ctrl.dispose();
+                              }
+                            });
                           }
                         }),
                 ),

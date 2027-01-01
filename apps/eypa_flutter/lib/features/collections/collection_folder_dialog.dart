@@ -33,36 +33,12 @@ class _CollectionFolderDialogState extends State<_CollectionFolderDialog> {
   late final String _initialDesc;
   late final CollectionVisibility _initialVisibility;
   late CollectionVisibility _visibility;
-  bool _dirty = false;
-  bool _allowPop = false;
-  bool _confirmingDiscard = false;
   String? _nameError;
 
   bool get _isDirty =>
       _nameController.text != _initialName ||
       _descController.text != _initialDesc ||
       _visibility != _initialVisibility;
-
-  void _syncDirty() {
-    final next = _isDirty;
-    if (next != _dirty && mounted) {
-      setState(() => _dirty = next);
-    }
-  }
-
-  Future<void> _confirmDiscard() async {
-    if (_confirmingDiscard || !mounted) return;
-    _confirmingDiscard = true;
-    try {
-      final discard = await showDiscardChangesDialog(context);
-      if (discard && mounted) {
-        setState(() => _allowPop = true);
-        Navigator.of(context).pop();
-      }
-    } finally {
-      _confirmingDiscard = false;
-    }
-  }
 
   @override
   void initState() {
@@ -71,17 +47,13 @@ class _CollectionFolderDialogState extends State<_CollectionFolderDialog> {
     _initialDesc = widget.existing?.description ?? '';
     _initialVisibility =
         widget.existing?.visibility ?? CollectionVisibility.publicCollection;
-    _nameController = TextEditingController(text: _initialName)
-      ..addListener(_syncDirty);
-    _descController = TextEditingController(text: _initialDesc)
-      ..addListener(_syncDirty);
+    _nameController = TextEditingController(text: _initialName);
+    _descController = TextEditingController(text: _initialDesc);
     _visibility = _initialVisibility;
   }
 
   @override
   void dispose() {
-    _nameController.removeListener(_syncDirty);
-    _descController.removeListener(_syncDirty);
     _nameController.dispose();
     _descController.dispose();
     super.dispose();
@@ -103,14 +75,9 @@ class _CollectionFolderDialogState extends State<_CollectionFolderDialog> {
   @override
   Widget build(BuildContext context) {
     final isEdit = widget.existing != null;
-    return PopScope(
-      canPop: _allowPop || !_isDirty,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
-        if (_isDirty) {
-          _confirmDiscard();
-        }
-      },
+    return DiscardChangesGuard(
+      isDirty: () => _isDirty,
+      listenables: [_nameController, _descController],
       child: AlertDialog(
         title: Text(isEdit ? '编辑收藏夹' : '新建收藏夹'),
         content: SingleChildScrollView(
@@ -162,7 +129,6 @@ class _CollectionFolderDialogState extends State<_CollectionFolderDialog> {
                   _visibility = isPublic
                       ? CollectionVisibility.publicCollection
                       : CollectionVisibility.privateCollection;
-                  _dirty = _isDirty;
                 }),
               ),
             ],

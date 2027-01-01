@@ -13,6 +13,7 @@ import '../../domain/models/commerce.dart';
 import '../../domain/repositories/commerce_repository.dart';
 import '../../platform/images/image_picker_service.dart';
 import 'after_sale_evidence_picker.dart';
+import 'after_sale_status_color.dart';
 import 'storefront_seller_helpers.dart';
 
 class AfterSaleDetailViewModel extends SessionViewModel {
@@ -315,16 +316,6 @@ class _AfterSaleDetailScreenState extends State<AfterSaleDetailScreen> {
     if (msg != null) _showSnack(msg);
   }
 
-  Color _statusColor(AfterSaleStatus status, ColorScheme scheme) =>
-      switch (status) {
-        AfterSaleStatus.rejected => scheme.error,
-        AfterSaleStatus.escalated => scheme.tertiary,
-        AfterSaleStatus.refunded => Colors.green.shade700,
-        AfterSaleStatus.withdrawn ||
-        AfterSaleStatus.closed => scheme.onSurfaceVariant,
-        _ => scheme.primary,
-      };
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -368,7 +359,7 @@ class _AfterSaleDetailScreenState extends State<AfterSaleDetailScreen> {
                     children: [
                       _StatusHeaderCard(
                         claim: claim,
-                        statusColor: _statusColor(claim.status, scheme),
+                        statusColor: afterSaleStatusColor(claim.status, scheme),
                       ),
                       const SizedBox(height: 14),
                       _SummaryCard(claim: claim, refunds: detail.refunds),
@@ -811,47 +802,14 @@ class _ReturnShipmentSheet extends StatefulWidget {
 class _ReturnShipmentSheetState extends State<_ReturnShipmentSheet> {
   final _carrierController = TextEditingController();
   final _trackingController = TextEditingController();
-  bool _dirty = false;
-  bool _allowPop = false;
-  bool _confirmingDiscard = false;
   String? _validationError;
 
   bool get _isDirty =>
       _carrierController.text.trim().isNotEmpty ||
       _trackingController.text.trim().isNotEmpty;
 
-  void _syncDirty() {
-    final next = _isDirty;
-    if (next != _dirty && mounted) {
-      setState(() => _dirty = next);
-    }
-  }
-
-  Future<void> _confirmDiscard() async {
-    if (_confirmingDiscard || !mounted) return;
-    _confirmingDiscard = true;
-    try {
-      final discard = await showDiscardChangesDialog(context);
-      if (discard && mounted) {
-        setState(() => _allowPop = true);
-        Navigator.of(context).pop();
-      }
-    } finally {
-      _confirmingDiscard = false;
-    }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _carrierController.addListener(_syncDirty);
-    _trackingController.addListener(_syncDirty);
-  }
-
   @override
   void dispose() {
-    _carrierController.removeListener(_syncDirty);
-    _trackingController.removeListener(_syncDirty);
     _carrierController.dispose();
     _trackingController.dispose();
     super.dispose();
@@ -871,14 +829,9 @@ class _ReturnShipmentSheetState extends State<_ReturnShipmentSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
-    return PopScope(
-      canPop: _allowPop || !_isDirty,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
-        if (_isDirty) {
-          _confirmDiscard();
-        }
-      },
+    return DiscardChangesGuard(
+      isDirty: () => _isDirty,
+      listenables: [_carrierController, _trackingController],
       child: Padding(
         padding: EdgeInsets.fromLTRB(20, 8, 20, 20 + bottomInset),
         child: Column(
@@ -941,44 +894,13 @@ class _EscalateRebuttalSheetState extends State<_EscalateRebuttalSheet> {
   final _noteController = TextEditingController();
   final List<UploadedEvidenceDraft> _evidences = [];
   bool _uploading = false;
-  bool _dirty = false;
-  bool _allowPop = false;
-  bool _confirmingDiscard = false;
   String? _error;
 
   bool get _isDirty =>
       _noteController.text.trim().isNotEmpty || _evidences.isNotEmpty;
 
-  void _syncDirty() {
-    final next = _isDirty;
-    if (next != _dirty && mounted) {
-      setState(() => _dirty = next);
-    }
-  }
-
-  Future<void> _confirmDiscard() async {
-    if (_confirmingDiscard || !mounted) return;
-    _confirmingDiscard = true;
-    try {
-      final discard = await showDiscardChangesDialog(context);
-      if (discard && mounted) {
-        setState(() => _allowPop = true);
-        Navigator.of(context).pop();
-      }
-    } finally {
-      _confirmingDiscard = false;
-    }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _noteController.addListener(_syncDirty);
-  }
-
   @override
   void dispose() {
-    _noteController.removeListener(_syncDirty);
     _noteController.dispose();
     super.dispose();
   }
@@ -1025,14 +947,10 @@ class _EscalateRebuttalSheetState extends State<_EscalateRebuttalSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
-    return PopScope(
-      canPop: _allowPop || (!_isDirty && !_uploading),
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop || _uploading) return;
-        if (_isDirty) {
-          _confirmDiscard();
-        }
-      },
+    return DiscardChangesGuard(
+      isDirty: () => _isDirty,
+      listenables: [_noteController],
+      blockPop: _uploading,
       child: SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(20, 8, 20, 20 + bottomInset),
         child: Column(

@@ -8,6 +8,7 @@ import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../domain/models/commerce.dart';
 import '../../domain/repositories/commerce_repository.dart';
+import 'after_sale_status_color.dart';
 
 class AfterSalesScreen extends StatefulWidget {
   const AfterSalesScreen({
@@ -62,16 +63,6 @@ class _AfterSalesScreenState extends State<AfterSalesScreen>
     super.dispose();
   }
 
-  Color _statusColor(AfterSaleStatus status, ColorScheme scheme) =>
-      switch (status) {
-        AfterSaleStatus.rejected => scheme.error,
-        AfterSaleStatus.escalated => scheme.tertiary,
-        AfterSaleStatus.refunded => Colors.green.shade700,
-        AfterSaleStatus.withdrawn ||
-        AfterSaleStatus.closed => scheme.onSurfaceVariant,
-        _ => scheme.primary,
-      };
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -98,7 +89,7 @@ class _AfterSalesScreenState extends State<AfterSalesScreen>
             emptyMessage: '暂时没有售后记录',
             skeletonBuilder: (_) => const OrderCardSkeleton(showChipRow: true),
             itemBuilder: (_, claim) {
-              final statusColor = _statusColor(claim.status, scheme);
+              final statusColor = afterSaleStatusColor(claim.status, scheme);
               return Card(
                 shape: AppTheme.cardShapeOf(scheme, radius: 16),
                 child: InkWell(

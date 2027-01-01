@@ -6,6 +6,7 @@ import 'package:eypa/domain/models/commerce.dart';
 import 'package:eypa/domain/models/user_center.dart';
 import 'package:eypa/features/mall/after_sale_apply_screen.dart';
 import 'package:eypa/features/mall/after_sale_detail_screen.dart';
+import 'package:eypa/features/mall/after_sale_status_color.dart';
 import 'package:eypa/features/mall/after_sales_screen.dart';
 import 'package:eypa/features/mall/orders_screen.dart';
 import 'package:eypa/platform/images/image_picker_service.dart';
@@ -438,6 +439,38 @@ void main() {
         tester.element(failureReasonFinder),
       ).colorScheme.error;
       expect(failureText.style?.color, expectedErrorColor);
+    },
+  );
+
+  test(
+    'afterSaleStatusColor maps every AfterSaleStatus value consistently',
+    () {
+      for (final brightness in Brightness.values) {
+        final scheme = ColorScheme.fromSeed(
+          seedColor: const Color(0xFF6750A4),
+          brightness: brightness,
+        );
+        final expected = <AfterSaleStatus, Color>{
+          AfterSaleStatus.rejected: scheme.error,
+          AfterSaleStatus.escalated: scheme.tertiary,
+          AfterSaleStatus.refunded: Colors.green.shade700,
+          AfterSaleStatus.withdrawn: scheme.onSurfaceVariant,
+          AfterSaleStatus.closed: scheme.onSurfaceVariant,
+          AfterSaleStatus.requested: scheme.primary,
+          AfterSaleStatus.awaitingReturn: scheme.primary,
+          AfterSaleStatus.returnShipped: scheme.primary,
+          AfterSaleStatus.refunding: scheme.primary,
+          AfterSaleStatus.unknown: scheme.primary,
+        };
+        expect(expected.keys, containsAll(AfterSaleStatus.values));
+        for (final status in AfterSaleStatus.values) {
+          expect(
+            afterSaleStatusColor(status, scheme),
+            expected[status],
+            reason: '$brightness / $status',
+          );
+        }
+      }
     },
   );
 }

@@ -50,9 +50,6 @@ class _EditProfileSheetState extends State<EditProfileSheet> {
   late final String _initialBirthday;
   late final String _initialGender;
   late String _gender;
-  bool _dirty = false;
-  bool _allowPop = false;
-  bool _confirmingDiscard = false;
 
   static const _genderOptions = [
     (code: 'UNKNOWN', label: '保密'),
@@ -71,27 +68,6 @@ class _EditProfileSheetState extends State<EditProfileSheet> {
       _birthday.text != _initialBirthday ||
       _gender != _initialGender;
 
-  void _syncDirty() {
-    final next = _isDirty;
-    if (next != _dirty && mounted) {
-      setState(() => _dirty = next);
-    }
-  }
-
-  Future<void> _confirmDiscard() async {
-    if (_confirmingDiscard || !mounted) return;
-    _confirmingDiscard = true;
-    try {
-      final discard = await showDiscardChangesDialog(context);
-      if (discard && mounted) {
-        setState(() => _allowPop = true);
-        Navigator.of(context).pop();
-      }
-    } finally {
-      _confirmingDiscard = false;
-    }
-  }
-
   @override
   void initState() {
     super.initState();
@@ -101,14 +77,11 @@ class _EditProfileSheetState extends State<EditProfileSheet> {
     _initialRace = p.race;
     _initialLocation = p.location;
     _initialBirthday = p.birthday;
-    _nickname = TextEditingController(text: _initialNickname)
-      ..addListener(_syncDirty);
-    _bio = TextEditingController(text: _initialBio)..addListener(_syncDirty);
-    _race = TextEditingController(text: _initialRace)..addListener(_syncDirty);
-    _location = TextEditingController(text: _initialLocation)
-      ..addListener(_syncDirty);
-    _birthday = TextEditingController(text: _initialBirthday)
-      ..addListener(_syncDirty);
+    _nickname = TextEditingController(text: _initialNickname);
+    _bio = TextEditingController(text: _initialBio);
+    _race = TextEditingController(text: _initialRace);
+    _location = TextEditingController(text: _initialLocation);
+    _birthday = TextEditingController(text: _initialBirthday);
     final rawGender = p.gender.toUpperCase();
     _initialGender = rawGender == 'SECRET'
         ? 'UNKNOWN'
@@ -120,11 +93,6 @@ class _EditProfileSheetState extends State<EditProfileSheet> {
 
   @override
   void dispose() {
-    _nickname.removeListener(_syncDirty);
-    _bio.removeListener(_syncDirty);
-    _race.removeListener(_syncDirty);
-    _location.removeListener(_syncDirty);
-    _birthday.removeListener(_syncDirty);
     _nickname.dispose();
     _bio.dispose();
     _race.dispose();
@@ -175,14 +143,10 @@ class _EditProfileSheetState extends State<EditProfileSheet> {
     final scheme = theme.colorScheme;
     return ListenableBuilder(
       listenable: widget.model,
-      builder: (context, _) => PopScope(
-        canPop: _allowPop || (!_isDirty && !widget.model.busy),
-        onPopInvokedWithResult: (didPop, _) {
-          if (didPop || widget.model.busy) return;
-          if (_isDirty) {
-            _confirmDiscard();
-          }
-        },
+      builder: (context, _) => DiscardChangesGuard(
+        isDirty: () => _isDirty,
+        listenables: [_nickname, _bio, _race, _location, _birthday],
+        blockPop: widget.model.busy,
         child: Padding(
           padding: EdgeInsets.only(
             bottom: MediaQuery.viewInsetsOf(context).bottom,
@@ -248,10 +212,7 @@ class _EditProfileSheetState extends State<EditProfileSheet> {
                         selected: _gender == option.code,
                         onSelected: widget.model.busy
                             ? null
-                            : (_) => setState(() {
-                                _gender = option.code;
-                                _dirty = _isDirty;
-                              }),
+                            : (_) => setState(() => _gender = option.code),
                       ),
                   ],
                 ),
