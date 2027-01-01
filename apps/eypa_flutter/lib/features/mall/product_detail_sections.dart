@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../design_system/components/media_image.dart';
+import '../../design_system/components/mode_toggle_chip.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../design_system/components/user_avatar.dart';
 import '../../domain/models/commerce.dart';
@@ -352,17 +353,29 @@ class _ProductMediaStageState extends State<ProductMediaStage> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            _ModeChip(
+                            ModeToggleChip(
                               label: '视频',
                               icon: Icons.play_arrow_rounded,
                               selected: showVideo,
                               onTap: _selectVideoMode,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 4,
+                              ),
+                              fontWeight: FontWeight.w600,
+                              unselectedForegroundColor: scheme.onSurface,
                             ),
-                            _ModeChip(
+                            ModeToggleChip(
                               label: '图册',
                               icon: Icons.photo_library_outlined,
                               selected: !showVideo,
                               onTap: () => _selectPhotoAt(_photoIndex),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 4,
+                              ),
+                              fontWeight: FontWeight.w600,
+                              unselectedForegroundColor: scheme.onSurface,
                             ),
                           ],
                         ),
@@ -501,56 +514,6 @@ class _ProductMediaStageState extends State<ProductMediaStage> {
             ),
           ),
       ],
-    );
-  }
-}
-
-class _ModeChip extends StatelessWidget {
-  const _ModeChip({
-    required this.label,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final IconData icon;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-        decoration: BoxDecoration(
-          color: selected ? scheme.primary : Colors.transparent,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 13,
-              color: selected ? scheme.onPrimary : scheme.onSurface,
-            ),
-            const SizedBox(width: 3),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
-                color: selected ? scheme.onPrimary : scheme.onSurface,
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }
