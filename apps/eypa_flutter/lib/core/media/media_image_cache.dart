@@ -32,15 +32,21 @@ class MediaImageReference {
 
   void setPriority(ImageLoadPriority priority) {
     if (_released) return;
-    _entry.watchers[_token] = priority;
+    if (!_entry.updateWatcher(_token, priority)) return;
+    _cache._reprioritizeQueued(_entry);
     _cache._drainQueue();
   }
 
   void release() {
     if (_released) return;
     _released = true;
-    _entry.watchers.remove(_token);
-    if (_entry.watchers.isEmpty) _cache._cancelQueued(_entry);
+    _entry.removeWatcher(_token);
+    if (_entry.watchers.isEmpty) {
+      _cache._cancelQueued(_entry);
+      _cache._markIdleIfEligible(_entry);
+    } else {
+      _cache._reprioritizeQueued(_entry);
+    }
   }
 }
 
@@ -64,13 +70,18 @@ class MediaImageCache {
   final Session session;
   final int maxBytes, maxConcurrentLoads, maxQueuedLoads, maxEntries;
   final _entries = <String, _ImageEntry>{};
+  final _idleEntries = <_ImageEntry>{};
   final _bytes = <_ImageEntry, Uint8List>{};
-  final _queue = <_ImageEntry>[];
+  final _queues = List<Set<_ImageEntry>>.generate(
+    ImageLoadPriority.values.length,
+    (_) => <_ImageEntry>{},
+    growable: false,
+  );
   late int _generation;
-  int _size = 0, _activeLoads = 0, _sequence = 0, _epoch = 0;
+  int _size = 0, _activeLoads = 0, _queuedCount = 0, _epoch = 0;
   bool _disposed = false;
   int get encodedBytes => _size;
-  int get queuedLoads => _queue.length;
+  int get queuedLoads => _queuedCount;
 
   MediaImageReference watch(
     String source, {
@@ -79,18 +90,21 @@ class MediaImageCache {
     if (_disposed) throw const ImageRequestCancelled();
     final key = access.cacheIdentity(source);
     var entry = _entries.remove(key);
-    if (entry != null &&
-        (entry.failed ||
-            (entry.authorized && !access.hasCurrentImageLease(source)))) {
-      _removeBytes(entry);
-      entry = null;
+    if (entry != null) {
+      _idleEntries.remove(entry);
+      if (entry.failed ||
+          (entry.authorized && !access.hasCurrentImageLease(source))) {
+        _removeBytes(entry);
+        entry = null;
+      }
     }
     if (entry == null) {
       while (_entries.length >= maxEntries) {
-        final oldest = _entries.values
-            .where((item) => item.watchers.isEmpty && item.job == null)
-            .firstOrNull;
-        if (oldest == null) throw const ApiException('图片加载繁忙，请稍后重试');
+        if (_idleEntries.isEmpty) {
+          throw const ApiException('图片加载繁忙，请稍后重试');
+        }
+        final oldest = _idleEntries.first;
+        _idleEntries.remove(oldest);
         _entries.remove(oldest.key);
         _removeBytes(oldest);
       }
@@ -98,7 +112,8 @@ class MediaImageCache {
     }
     _entries[key] = entry;
     final token = Object();
-    entry.watchers[token] = priority;
+    entry.addWatcher(token, priority);
+    _reprioritizeQueued(entry);
     return MediaImageReference._(this, entry, token);
   }
 
@@ -124,12 +139,16 @@ class MediaImageCache {
       return SynchronousFuture(bytes);
     }
     if (entry.job != null) return entry.job!.result.future;
-    if (_queue.length >= maxQueuedLoads) {
+    if (_queuedCount >= maxQueuedLoads) {
       return Future.error(const ApiException('图片加载繁忙，请稍后重试'));
     }
-    final job = _ImageJob(_sequence++);
+    final job = _ImageJob();
     entry.job = job;
-    _queue.add(entry);
+    _idleEntries.remove(entry);
+    final bucket = entry.cachedPriority!.index;
+    _queues[bucket].add(entry);
+    entry.queuedBucket = bucket;
+    _queuedCount++;
     _drainQueue();
     return job.result.future;
   }
@@ -137,20 +156,38 @@ class MediaImageCache {
   void _drainQueue() {
     while (!_disposed &&
         _activeLoads < maxConcurrentLoads &&
-        _queue.isNotEmpty) {
-      var best = 0;
-      for (var i = 1; i < _queue.length; i++) {
-        final candidate = _queue[i], previous = _queue[best];
-        if (candidate.priority > previous.priority ||
-            (candidate.priority == previous.priority &&
-                candidate.job!.sequence < previous.job!.sequence)) {
-          best = i;
-        }
-      }
-      final entry = _queue.removeAt(best), job = entry.job!;
+        _queuedCount > 0) {
+      final entry = _dequeueHighestPriority();
+      if (entry == null) break;
+      final job = entry.job!;
       job.active = true;
       _activeLoads++;
       unawaited(_fetch(entry, job));
+    }
+  }
+
+  _ImageEntry? _dequeueHighestPriority() {
+    for (var bucket = _queues.length - 1; bucket >= 0; bucket--) {
+      final queue = _queues[bucket];
+      if (queue.isEmpty) continue;
+      final entry = queue.first;
+      queue.remove(entry);
+      entry.queuedBucket = null;
+      _queuedCount--;
+      return entry;
+    }
+    return null;
+  }
+
+  void _reprioritizeQueued(_ImageEntry entry) {
+    final currentBucket = entry.queuedBucket;
+    final targetPriority = entry.cachedPriority;
+    if (currentBucket == null || targetPriority == null) return;
+    final targetBucket = targetPriority.index;
+    if (currentBucket == targetBucket) return;
+    if (_queues[currentBucket].remove(entry)) {
+      _queues[targetBucket].add(entry);
+      entry.queuedBucket = targetBucket;
     }
   }
 
@@ -182,7 +219,10 @@ class MediaImageCache {
       entry.failed = true;
       job.result.completeError(error, stack);
     } finally {
-      if (identical(entry.job, job)) entry.job = null;
+      if (identical(entry.job, job)) {
+        entry.job = null;
+        _markIdleIfEligible(entry);
+      }
       _activeLoads--;
       _drainQueue();
     }
@@ -191,10 +231,26 @@ class MediaImageCache {
   void _cancelQueued(_ImageEntry entry) {
     final job = entry.job;
     if (job == null || job.active) return;
-    _queue.remove(entry);
+    final bucket = entry.queuedBucket;
+    if (bucket != null) {
+      if (_queues[bucket].remove(entry)) {
+        _queuedCount--;
+      }
+      entry.queuedBucket = null;
+    }
     entry.job = null;
     entry.failed = true;
     job.result.completeError(const ImageRequestCancelled());
+  }
+
+  void _markIdleIfEligible(_ImageEntry entry) {
+    if (!_disposed &&
+        entry.watchers.isEmpty &&
+        entry.job == null &&
+        identical(_entries[entry.key], entry)) {
+      _idleEntries.remove(entry);
+      _idleEntries.add(entry);
+    }
   }
 
   void _removeBytes(_ImageEntry entry) {
@@ -210,10 +266,14 @@ class MediaImageCache {
 
   void clear() {
     _epoch++;
-    for (final entry in _queue.toList()) {
-      _cancelQueued(entry);
+    for (final queue in _queues) {
+      while (queue.isNotEmpty) {
+        _cancelQueued(queue.first);
+      }
     }
+    _queuedCount = 0;
     _entries.clear();
+    _idleEntries.clear();
     _bytes.clear();
     _size = 0;
   }
@@ -233,15 +293,52 @@ class _ImageEntry {
   final identity = MediaImageKey._();
   final watchers = <Object, ImageLoadPriority>{};
   _ImageJob? job;
+  ImageLoadPriority? cachedPriority;
+  int? queuedBucket;
   bool authorized = false, failed = false;
-  int get priority => watchers.values.fold(
-    -1,
-    (highest, value) => value.index > highest ? value.index : highest,
-  );
+
+  void addWatcher(Object token, ImageLoadPriority priority) {
+    watchers[token] = priority;
+    if (cachedPriority == null || priority.index > cachedPriority!.index) {
+      cachedPriority = priority;
+    }
+  }
+
+  bool updateWatcher(Object token, ImageLoadPriority priority) {
+    final previous = watchers[token];
+    if (previous == priority) return false;
+    watchers[token] = priority;
+    if (cachedPriority == null || priority.index > cachedPriority!.index) {
+      cachedPriority = priority;
+    } else if (previous == cachedPriority) {
+      _recomputePriority();
+    }
+    return true;
+  }
+
+  void removeWatcher(Object token) {
+    final previous = watchers.remove(token);
+    if (watchers.isEmpty) {
+      cachedPriority = null;
+    } else if (previous == cachedPriority) {
+      _recomputePriority();
+    }
+  }
+
+  void _recomputePriority() {
+    ImageLoadPriority? highest;
+    for (final value in watchers.values) {
+      if (highest == null || value.index > highest.index) {
+        highest = value;
+        if (highest == ImageLoadPriority.foreground) break;
+      }
+    }
+    cachedPriority = highest;
+  }
 }
 
 class _ImageJob {
-  _ImageJob(this.sequence) {
+  _ImageJob() {
     unawaited(
       result.future.then<void>(
         (_) {},
@@ -249,7 +346,6 @@ class _ImageJob {
       ),
     );
   }
-  final int sequence;
   final result = Completer<Uint8List>();
   bool active = false;
 }
