@@ -4,6 +4,7 @@ import 'package:eypa/domain/models/commerce.dart';
 import 'package:eypa/domain/models/page_slice.dart';
 import 'package:eypa/domain/models/user_center.dart';
 import 'package:eypa/domain/models/user_profile.dart';
+import 'package:eypa/features/commerce/payment_channel_selector.dart';
 import 'package:eypa/features/mall/orders_screen.dart';
 import 'package:eypa/features/wallet/wallet_recharge_sheet.dart';
 import 'package:eypa/features/wallet/wallet_screen.dart';
@@ -821,6 +822,109 @@ void main() {
 
       expect(find.text('离线演示不支持在线充值'), findsOneWidget);
       expect(commerce.initiatedRecharges, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'WalletRechargeSheet updates preset chip selection on input without rebuilding PaymentChannelSelector or outer sheet when no error is shown',
+    (tester) async {
+      final commerce = _OnlinePaymentCommerce();
+      final oauth = FakeOAuthLauncher();
+      final deps = testDependencies(commerce: commerce);
+      addTearDown(deps.dispose);
+      addTearDown(oauth.dispose);
+      await deps.session.authorize();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: WalletRechargeSheet(
+              commerce: commerce,
+              session: deps.session,
+              oauth: oauth,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      ChoiceChip chipFor(String label) => tester.widget<ChoiceChip>(
+        find.ancestor(of: find.text(label), matching: find.byType(ChoiceChip)),
+      );
+
+      expect(chipFor('¥30').selected, isTrue);
+      expect(chipFor('¥50').selected, isFalse);
+
+      final selectorBefore = tester.widget<PaymentChannelSelector>(
+        find.byType(PaymentChannelSelector),
+      );
+      final popScopeBefore = tester
+          .widget<PopScope<WalletRechargeSheetOutcome>>(
+            find.byType(PopScope<WalletRechargeSheetOutcome>),
+          );
+
+      // Typing a non-preset custom amount deselects preset chips without
+      // rebuilding PaymentChannelSelector or the outer modal sheet.
+      await tester.enterText(find.byType(TextField), '25.5');
+      await tester.pump();
+
+      expect(chipFor('¥30').selected, isFalse);
+      expect(chipFor('¥50').selected, isFalse);
+      expect(
+        identical(
+          tester.widget<PaymentChannelSelector>(
+            find.byType(PaymentChannelSelector),
+          ),
+          selectorBefore,
+        ),
+        isTrue,
+      );
+      expect(
+        identical(
+          tester.widget<PopScope<WalletRechargeSheetOutcome>>(
+            find.byType(PopScope<WalletRechargeSheetOutcome>),
+          ),
+          popScopeBefore,
+        ),
+        isTrue,
+      );
+
+      // Typing a matching preset amount selects that chip without rebuilding
+      // PaymentChannelSelector or the outer modal sheet.
+      await tester.enterText(find.byType(TextField), '50');
+      await tester.pump();
+
+      expect(chipFor('¥50').selected, isTrue);
+      expect(
+        identical(
+          tester.widget<PaymentChannelSelector>(
+            find.byType(PaymentChannelSelector),
+          ),
+          selectorBefore,
+        ),
+        isTrue,
+      );
+      expect(
+        identical(
+          tester.widget<PopScope<WalletRechargeSheetOutcome>>(
+            find.byType(PopScope<WalletRechargeSheetOutcome>),
+          ),
+          popScopeBefore,
+        ),
+        isTrue,
+      );
+
+      // When an error message is shown, editing the text field still clears it.
+      await tester.enterText(find.byType(TextField), '0');
+      await tester.pump();
+      await tester.tap(find.text('使用支付宝充值'));
+      await tester.pump();
+      expect(find.text('请输入大于 0 的有效金额（最多两位小数）'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), '100');
+      await tester.pump();
+      expect(find.text('请输入大于 0 的有效金额（最多两位小数）'), findsNothing);
+      expect(chipFor('¥100').selected, isTrue);
     },
   );
 }
