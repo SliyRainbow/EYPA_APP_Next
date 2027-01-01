@@ -894,4 +894,64 @@ void main() {
       expect(requests, 1);
     },
   );
+
+  test(
+    'fetchLyricsText offloads large (>16 KiB) UTF-8 decode, tolerates malformed bytes, and respects session generation',
+    () async {
+      final fixture = NextFixture((request) => const {});
+      final largePayload = <int>[
+        for (var i = 0; i < 500; i++)
+          ...utf8.encode(
+            '[00:${(i % 60).toString().padLeft(2, '0')}.00]Line $i lyric text payload\n',
+          ),
+        ...utf8.encode('[50:00.00]Bad '),
+        0xFF,
+        ...utf8.encode(' tail\n'),
+      ];
+      expect(largePayload.length, greaterThan(16 * 1024));
+
+      var requests = 0;
+      final transport = MockClient.streaming((request, bodyStream) async {
+        requests++;
+        return http.StreamedResponse(
+          Stream<List<int>>.value(largePayload),
+          200,
+          contentLength: largePayload.length,
+        );
+      });
+      final coordinator = MediaAccessCoordinator(
+        _StubMediaGateway(),
+        fixture.session,
+        transport: transport,
+      );
+      addTearDown(() {
+        coordinator.dispose();
+        fixture.dispose();
+      });
+
+      final repository = NextResourceRepository(
+        fixture.client,
+        media: coordinator,
+      );
+
+      final decoded = await repository.fetchLyricsText(
+        'https://media.example/lyrics/large.lrc',
+      );
+      expect(decoded, startsWith('[00:00.00]Line 0 lyric text payload\n'));
+      expect(decoded, contains('Bad \uFFFD tail'));
+      expect(requests, 1);
+
+      final cached = await repository.fetchLyricsText(
+        'https://media.example/lyrics/large.lrc',
+      );
+      expect(cached, decoded);
+      expect(requests, 1);
+
+      await fixture.session.login('tester', 'password');
+      await repository.fetchLyricsText(
+        'https://media.example/lyrics/large.lrc',
+      );
+      expect(requests, 2);
+    },
+  );
 }
