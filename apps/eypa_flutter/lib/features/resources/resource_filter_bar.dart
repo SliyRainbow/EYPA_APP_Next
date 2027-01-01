@@ -57,26 +57,34 @@ class ResourceFilterBar extends StatelessWidget {
       children: [
         Padding(
           padding: searchPadding,
-          child: TextField(
-            key: searchFieldKey,
-            controller: controller,
-            maxLength: maxLength,
-            textInputAction: TextInputAction.search,
-            onChanged: onChanged,
-            onSubmitted: onSubmitted,
-            decoration: InputDecoration(
-              isDense: true,
-              counterText: '',
-              hintText: hintText,
-              prefixIcon: const Icon(Icons.search, size: 20),
-              suffixIcon: showClear
-                  ? IconButton(
-                      tooltip: '清除搜索',
-                      onPressed: onClear,
-                      icon: const Icon(Icons.close, size: 18),
-                    )
-                  : null,
-            ),
+          child: ValueListenableBuilder<TextEditingValue>(
+            valueListenable: controller,
+            builder: (context, value, _) {
+              final effectiveShowClear =
+                  showClear ||
+                  normalizeResourceFilterKeyword(value.text) != null;
+              return TextField(
+                key: searchFieldKey,
+                controller: controller,
+                maxLength: maxLength,
+                textInputAction: TextInputAction.search,
+                onChanged: onChanged,
+                onSubmitted: onSubmitted,
+                decoration: InputDecoration(
+                  isDense: true,
+                  counterText: '',
+                  hintText: hintText,
+                  prefixIcon: const Icon(Icons.search, size: 20),
+                  suffixIcon: effectiveShowClear
+                      ? IconButton(
+                          tooltip: '清除搜索',
+                          onPressed: onClear,
+                          icon: const Icon(Icons.close, size: 18),
+                        )
+                      : null,
+                ),
+              );
+            },
           ),
         ),
         SingleChildScrollView(

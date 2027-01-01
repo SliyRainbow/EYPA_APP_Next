@@ -9,6 +9,7 @@ import 'package:eypa/features/collections/collections_view_model.dart';
 import 'package:eypa/features/resources/collection_picker_sheet.dart';
 import 'package:eypa/features/resources/resource_detail_screen.dart';
 import 'package:eypa/features/resources/resource_detail_view_model.dart';
+import 'package:eypa/features/resources/resource_feed.dart';
 import 'package:eypa/features/comments/comments_view_model.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -451,6 +452,94 @@ void main() {
       await tester.tap(find.text('重置筛选'));
       await tester.pumpAndSettle();
       expect(vm.resources.items.map((r) => r.id).toList(), [1, 3]);
+    },
+  );
+
+  testWidgets(
+    'CollectionsScreen toggles search clear icon on intermediate keystrokes without rebuilding Scaffold or ResourceFeed',
+    (tester) async {
+      final repo = _RecordingCollectionRepository();
+      final deps = testDependencies(resources: repo);
+      addTearDown(deps.dispose);
+      await deps.session.login('first', 'password');
+
+      final vm = CollectionsViewModel(repo, deps.session);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CollectionsScreen(
+            model: vm,
+            images: deps.images,
+            openResource: (_) {},
+            onLogin: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final scaffoldBefore = tester.widget<Scaffold>(find.byType(Scaffold));
+      final feedBefore = tester.widget<ResourceFeed>(find.byType(ResourceFeed));
+      final searchField = find.byKey(
+        const ValueKey('collections-search-field'),
+      );
+
+      expect(find.byTooltip('清除搜索'), findsNothing);
+
+      // Typing intermediate characters toggles clear icon immediately without
+      // rebuilding the screen scaffold or ResourceFeed.
+      await tester.enterText(searchField, '暮');
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.byTooltip('清除搜索'), findsOneWidget);
+      expect(
+        identical(
+          tester.widget<Scaffold>(find.byType(Scaffold)),
+          scaffoldBefore,
+        ),
+        isTrue,
+      );
+      expect(
+        identical(
+          tester.widget<ResourceFeed>(find.byType(ResourceFeed)),
+          feedBefore,
+        ),
+        isTrue,
+      );
+
+      await tester.enterText(searchField, '暮光');
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.byTooltip('清除搜索'), findsOneWidget);
+      expect(
+        identical(
+          tester.widget<Scaffold>(find.byType(Scaffold)),
+          scaffoldBefore,
+        ),
+        isTrue,
+      );
+      expect(
+        identical(
+          tester.widget<ResourceFeed>(find.byType(ResourceFeed)),
+          feedBefore,
+        ),
+        isTrue,
+      );
+
+      // Clearing before debounce hides clear icon without rebuilding Scaffold or ResourceFeed.
+      await tester.tap(find.byTooltip('清除搜索'));
+      await tester.pump();
+      expect(find.byTooltip('清除搜索'), findsNothing);
+      expect(
+        identical(
+          tester.widget<Scaffold>(find.byType(Scaffold)),
+          scaffoldBefore,
+        ),
+        isTrue,
+      );
+      expect(
+        identical(
+          tester.widget<ResourceFeed>(find.byType(ResourceFeed)),
+          feedBefore,
+        ),
+        isTrue,
+      );
     },
   );
 
