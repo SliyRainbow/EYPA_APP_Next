@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:eypa/core/network/api_client.dart';
 import 'package:eypa/data/demo/demo_repositories.dart';
 import 'package:eypa/design_system/app_theme.dart';
+import 'package:eypa/design_system/components/paged_list.dart';
 import 'package:eypa/domain/models/commerce.dart';
 import 'package:eypa/domain/models/page_slice.dart';
 import 'package:eypa/features/mall/orders_screen.dart';
@@ -245,6 +246,110 @@ void main() {
         find.byKey(const ValueKey('orders-search-input')),
       );
       expect(field.maxLength, 80);
+    },
+  );
+
+  testWidgets(
+    'OrdersScreen search input toggles clear button without rebuilding Scaffold, PagedList, or order cards',
+    (tester) async {
+      final commerce = _SearchReorderCommerce(_sampleOrders());
+      final deps = testDependencies(commerce: commerce);
+      addTearDown(deps.dispose);
+      await deps.session.authorize();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: OrdersScreen(
+            repository: commerce,
+            session: deps.session,
+            images: deps.images,
+            onLogin: () {},
+            onOpenOrder: (_) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final searchField = find.byKey(const ValueKey('orders-search-input'));
+      final clearButton = find.byKey(const ValueKey('orders-search-clear'));
+      final scaffoldBefore = tester.widget<Scaffold>(find.byType(Scaffold));
+      final pagedListBefore = tester.widget<PagedList<ShopOrder>>(
+        find.byType(PagedList<ShopOrder>),
+      );
+      final cardsBefore = tester.widgetList<Card>(find.byType(Card)).toList();
+      final initialCalls = commerce.recordedOrderCalls.length;
+
+      expect(cardsBefore, hasLength(2));
+      expect(clearButton, findsNothing);
+
+      void expectNoOuterOrListRebuild() {
+        expect(
+          identical(
+            tester.widget<Scaffold>(find.byType(Scaffold)),
+            scaffoldBefore,
+          ),
+          isTrue,
+        );
+        expect(
+          identical(
+            tester.widget<PagedList<ShopOrder>>(
+              find.byType(PagedList<ShopOrder>),
+            ),
+            pagedListBefore,
+          ),
+          isTrue,
+        );
+        final cardsNow = tester.widgetList<Card>(find.byType(Card)).toList();
+        expect(cardsNow, hasLength(cardsBefore.length));
+        for (var i = 0; i < cardsBefore.length; i++) {
+          expect(identical(cardsNow[i], cardsBefore[i]), isTrue);
+        }
+        expect(commerce.recordedOrderCalls, hasLength(initialCalls));
+      }
+
+      // Typing intermediate keystrokes shows clear icon without rebuilding list.
+      await tester.enterText(searchField, '画');
+      await tester.pump();
+      expect(clearButton, findsOneWidget);
+      expectNoOuterOrListRebuild();
+
+      await tester.enterText(searchField, '画册');
+      await tester.pump();
+      expect(clearButton, findsOneWidget);
+      expectNoOuterOrListRebuild();
+
+      // IME composition update shows clear icon without rebuilding list.
+      final controller = tester.widget<TextField>(searchField).controller!;
+      controller.value = const TextEditingValue(
+        text: '画册',
+        selection: TextSelection.collapsed(offset: 2),
+        composing: TextRange(start: 0, end: 2),
+      );
+      await tester.pump();
+      expect(clearButton, findsOneWidget);
+      expectNoOuterOrListRebuild();
+
+      // Tapping clear on unsubmitted text hides clear icon without rebuilding list.
+      await tester.tap(clearButton);
+      await tester.pump();
+      expect(clearButton, findsNothing);
+      expect(controller.text, isEmpty);
+      expectNoOuterOrListRebuild();
+
+      // Programmatic paste and backspacing to empty toggle clear icon without rebuilding list.
+      controller.value = const TextEditingValue(
+        text: 'EYPA202612300201',
+        selection: TextSelection.collapsed(offset: 16),
+      );
+      await tester.pump();
+      expect(clearButton, findsOneWidget);
+      expectNoOuterOrListRebuild();
+
+      await tester.enterText(searchField, '');
+      await tester.pump();
+      expect(clearButton, findsNothing);
+      expectNoOuterOrListRebuild();
     },
   );
 
