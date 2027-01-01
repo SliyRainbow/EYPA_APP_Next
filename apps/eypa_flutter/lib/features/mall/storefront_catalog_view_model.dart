@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import '../../core/auth/session.dart';
 import '../../core/paging/paged_list_view_model.dart';
+import '../../core/utils/debouncer.dart';
 import '../../domain/models/commerce.dart';
 import '../../domain/models/page_slice.dart';
 import '../../domain/repositories/commerce_repository.dart';
@@ -124,7 +125,7 @@ class StorefrontSearchScrollController {
   final TextEditingController searchController = TextEditingController();
   final ScrollController scrollController = ScrollController();
 
-  Timer? _debounce;
+  late final Debouncer _debounce = Debouncer(delay: debounceDuration);
   bool _searching = false;
 
   bool get searching => _searching;
@@ -142,8 +143,7 @@ class StorefrontSearchScrollController {
   }
 
   void onSearchChanged(String value) {
-    _debounce?.cancel();
-    _debounce = Timer(debounceDuration, () {
+    _debounce.run(() {
       unawaited(onApplyKeyword(value));
       final suggest = onSuggestionsChanged;
       if (suggest != null) {
@@ -153,7 +153,7 @@ class StorefrontSearchScrollController {
   }
 
   void clearKeyword() {
-    _debounce?.cancel();
+    _debounce.cancel();
     searchController.clear();
     final suggest = onSuggestionsChanged;
     if (suggest != null) {
@@ -168,7 +168,7 @@ class StorefrontSearchScrollController {
   }
 
   void dispose() {
-    _debounce?.cancel();
+    _debounce.dispose();
     scrollController.removeListener(_onScroll);
     scrollController.dispose();
     searchController.dispose();
