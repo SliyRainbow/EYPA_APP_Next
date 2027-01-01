@@ -11,6 +11,7 @@ import '../../domain/models/resource.dart';
 import '../../domain/repositories/commerce_repository.dart';
 import '../../domain/repositories/community_repository.dart';
 import '../../domain/repositories/resource_repository.dart';
+import '../resources/resource_filter_bar.dart';
 
 class CollectionsViewModel extends SessionViewModel {
   CollectionsViewModel(
@@ -68,11 +69,6 @@ class CollectionsViewModel extends SessionViewModel {
   bool get hasActiveFilter => selectedType != null || keyword != null;
 
   static const int _maxConcurrentRemovals = 5;
-
-  static String? _normalizeKeyword(String? raw) {
-    final trimmed = raw?.trim() ?? '';
-    return trimmed.isEmpty ? null : trimmed;
-  }
 
   bool get hasTopicsTab => !isPublicProfileView && community != null;
   bool get hasProductsTab => !isPublicProfileView && commerce != null;
@@ -156,7 +152,7 @@ class CollectionsViewModel extends SessionViewModel {
   }
 
   Future<void> setKeyword(String? raw) async {
-    final next = _normalizeKeyword(raw);
+    final next = normalizeResourceFilterKeyword(raw);
     if (disposed || keyword == next) return;
     keyword = next;
     actionError = null;
@@ -165,7 +161,7 @@ class CollectionsViewModel extends SessionViewModel {
   }
 
   Future<void> applyFilters({ResourceKind? type, String? keyword}) async {
-    final nextKeyword = _normalizeKeyword(keyword);
+    final nextKeyword = normalizeResourceFilterKeyword(keyword);
     if (disposed || (selectedType == type && this.keyword == nextKeyword)) {
       return;
     }
