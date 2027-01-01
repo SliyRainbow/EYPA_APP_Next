@@ -9,12 +9,26 @@ import 'next_media_uploader.dart';
 import 'next_response.dart';
 
 class NextCommerceRepository implements CommerceRepository {
-  NextCommerceRepository(this.client) : _uploader = NextMediaUploader(client);
+  NextCommerceRepository(this.client, {DateTime Function()? clock})
+    : _uploader = NextMediaUploader(client),
+      _clock = clock ?? _defaultClock;
 
   final NextClient client;
   final NextMediaUploader _uploader;
+  final DateTime Function() _clock;
+  static const Duration _paymentChannelsTtl = Duration(minutes: 5);
+  int _cacheEpoch = 0;
   List<ProductCategory>? _categoriesCache;
+  Future<List<ProductCategory>>? _categoriesInFlight;
+  int? _categoriesInFlightGeneration;
+  List<OnlinePaymentChannel>? _paymentChannelsCache;
+  DateTime? _paymentChannelsCachedAt;
+  int? _paymentChannelsGeneration;
+  Future<List<OnlinePaymentChannel>>? _paymentChannelsInFlight;
+  int? _paymentChannelsInFlightGeneration;
   static const int _maxEvidencePerEvent = 6;
+
+  static DateTime _defaultClock() => DateTime.now().toUtc();
 
   static String? _nullableMoney(dynamic raw) {
     if (raw == null) return null;
@@ -240,9 +254,31 @@ class NextCommerceRepository implements CommerceRepository {
   }
 
   @override
-  Future<List<ProductCategory>> categories() async {
+  Future<List<ProductCategory>> categories() {
     final cached = _categoriesCache;
-    if (cached != null) return cached;
+    if (cached != null) return Future.value(cached);
+    final generation = client.session.generation;
+    final pending = _categoriesInFlight;
+    if (pending != null && _categoriesInFlightGeneration == generation) {
+      return pending;
+    }
+    final epoch = _cacheEpoch;
+    late final Future<List<ProductCategory>> request;
+    request = _fetchCategories(generation, epoch).whenComplete(() {
+      if (identical(_categoriesInFlight, request)) {
+        _categoriesInFlight = null;
+        _categoriesInFlightGeneration = null;
+      }
+    });
+    _categoriesInFlight = request;
+    _categoriesInFlightGeneration = generation;
+    return request;
+  }
+
+  Future<List<ProductCategory>> _fetchCategories(
+    int generation,
+    int epoch,
+  ) async {
     final rows = objects(
       await client.request('GET', '/api/v1/commerce/storefront/categories'),
     );
@@ -258,7 +294,9 @@ class NextCommerceRepository implements CommerceRepository {
           description: plainText(row['description']).trim(),
         ),
     ]);
-    _categoriesCache = result;
+    if (client.session.generation == generation && _cacheEpoch == epoch) {
+      _categoriesCache = result;
+    }
     return result;
   }
 
@@ -824,7 +862,39 @@ class NextCommerceRepository implements CommerceRepository {
   }
 
   @override
-  Future<List<OnlinePaymentChannel>> paymentChannels() async {
+  Future<List<OnlinePaymentChannel>> paymentChannels() {
+    final generation = client.session.generation;
+    final cached = _paymentChannelsCache;
+    final cachedAt = _paymentChannelsCachedAt;
+    if (cached != null &&
+        cachedAt != null &&
+        _paymentChannelsGeneration == generation) {
+      final elapsed = _clock().difference(cachedAt);
+      if (!elapsed.isNegative && elapsed < _paymentChannelsTtl) {
+        return Future.value(cached);
+      }
+    }
+    final pending = _paymentChannelsInFlight;
+    if (pending != null && _paymentChannelsInFlightGeneration == generation) {
+      return pending;
+    }
+    final epoch = _cacheEpoch;
+    late final Future<List<OnlinePaymentChannel>> request;
+    request = _fetchPaymentChannels(generation, epoch).whenComplete(() {
+      if (identical(_paymentChannelsInFlight, request)) {
+        _paymentChannelsInFlight = null;
+        _paymentChannelsInFlightGeneration = null;
+      }
+    });
+    _paymentChannelsInFlight = request;
+    _paymentChannelsInFlightGeneration = generation;
+    return request;
+  }
+
+  Future<List<OnlinePaymentChannel>> _fetchPaymentChannels(
+    int generation,
+    int epoch,
+  ) async {
     final data = await client.request(
       'GET',
       '/api/v1/commerce/payments/channels',
@@ -842,7 +912,13 @@ class NextCommerceRepository implements CommerceRepository {
         result.add(decoded);
       }
     }
-    return List.unmodifiable(result);
+    final unmodifiable = List<OnlinePaymentChannel>.unmodifiable(result);
+    if (client.session.generation == generation && _cacheEpoch == epoch) {
+      _paymentChannelsCache = unmodifiable;
+      _paymentChannelsCachedAt = _clock();
+      _paymentChannelsGeneration = generation;
+    }
+    return unmodifiable;
   }
 
   @override
@@ -1373,6 +1449,14 @@ class NextCommerceRepository implements CommerceRepository {
 
   @override
   void clear() {
+    _cacheEpoch++;
     _categoriesCache = null;
+    _categoriesInFlight = null;
+    _categoriesInFlightGeneration = null;
+    _paymentChannelsCache = null;
+    _paymentChannelsCachedAt = null;
+    _paymentChannelsGeneration = null;
+    _paymentChannelsInFlight = null;
+    _paymentChannelsInFlightGeneration = null;
   }
 }
