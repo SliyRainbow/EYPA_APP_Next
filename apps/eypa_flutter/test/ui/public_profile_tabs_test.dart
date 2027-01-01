@@ -360,7 +360,8 @@ void main() {
         find.byKey(const ValueKey('profile-restricted-notice')),
         findsOneWidget,
       );
-      expect(resources.authorPostsCalls, 0);
+      expect(model.works.items, isEmpty);
+      expect(model.works.started, isFalse);
       expect(community.userTopicsCalls, 0);
       expect(comments.userCommentsCalls, 0);
     },

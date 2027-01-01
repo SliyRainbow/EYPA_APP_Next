@@ -62,6 +62,7 @@ class ProfileViewModel extends SessionViewModel {
   int? selectedFolderId;
   bool foldersLoading = false;
   bool _foldersLoaded = false;
+  int _foldersRevision = 0;
   String? foldersError;
   bool loading = false,
       busy = false,
@@ -148,8 +149,20 @@ class ProfileViewModel extends SessionViewModel {
     }
   }
 
+  Future<void> _prefetchTab(PublicProfileTab tab) async {
+    if (disposed || !isPublicProfile) return;
+    await _ensureTabLoadedInternal(tab, allowSpeculative: true);
+  }
+
   Future<void> ensureTabLoaded(PublicProfileTab tab) async {
     if (disposed || !showPublicTabs) return;
+    await _ensureTabLoadedInternal(tab, allowSpeculative: false);
+  }
+
+  Future<void> _ensureTabLoadedInternal(
+    PublicProfileTab tab, {
+    required bool allowSpeculative,
+  }) async {
     switch (tab) {
       case PublicProfileTab.works:
         if (!works.started) await works.loadNext();
@@ -157,7 +170,7 @@ class ProfileViewModel extends SessionViewModel {
         if (!forumTopics.started) await forumTopics.loadNext();
       case PublicProfileTab.collections:
         if (!_foldersLoaded && !foldersLoading) {
-          unawaited(loadCollectionFolders());
+          unawaited(_loadCollectionFolders(allowSpeculative: allowSpeculative));
         }
         if (!publicFavorites.started) await publicFavorites.loadNext();
       case PublicProfileTab.comments:
@@ -179,17 +192,30 @@ class ProfileViewModel extends SessionViewModel {
     }
   }
 
-  Future<void> loadCollectionFolders() async {
+  Future<void> loadCollectionFolders() =>
+      _loadCollectionFolders(allowSpeculative: false);
+
+  Future<void> _loadCollectionFolders({required bool allowSpeculative}) async {
     final target = userId;
     final repo = resources;
-    if (disposed || !showPublicTabs || target == null || repo == null) return;
+    if (disposed ||
+        !(allowSpeculative ? isPublicProfile : showPublicTabs) ||
+        target == null ||
+        repo == null) {
+      return;
+    }
     final request = revision;
+    final foldersRequest = _foldersRevision;
     foldersLoading = true;
     foldersError = null;
     notifyListeners();
     try {
       final loaded = await repo.userCollectionFolders(target);
-      if (disposed || request != revision) return;
+      if (disposed ||
+          request != revision ||
+          foldersRequest != _foldersRevision) {
+        return;
+      }
       _foldersLoaded = true;
       collectionFolders = List.unmodifiable(loaded);
       if (selectedFolderId != null &&
@@ -197,11 +223,15 @@ class ProfileViewModel extends SessionViewModel {
         selectedFolderId = null;
       }
     } catch (exception) {
-      if (!disposed && request == revision) {
+      if (!disposed &&
+          request == revision &&
+          foldersRequest == _foldersRevision) {
         foldersError = formatUserError(exception, fallback: '加载收藏夹失败，请稍后重试');
       }
     } finally {
-      if (!disposed && request == revision) {
+      if (!disposed &&
+          request == revision &&
+          foldersRequest == _foldersRevision) {
         foldersLoading = false;
         notifyListeners();
       }
@@ -250,6 +280,7 @@ class ProfileViewModel extends SessionViewModel {
   }
 
   void _resetPublicTabs() {
+    _foldersRevision++;
     works.reset();
     forumTopics.reset();
     publicFavorites.reset();
@@ -277,8 +308,13 @@ class ProfileViewModel extends SessionViewModel {
           : repository.get(target);
       if (ownAccount) {
         unawaited(_loadGrowth(request));
-      } else if (isLoggedIn && !isOwnProfile) {
-        unawaited(_loadBlockStatus(request, target));
+      } else {
+        if (isPublicProfile) {
+          unawaited(_prefetchTab(activeTab));
+        }
+        if (isLoggedIn && !isOwnProfile) {
+          unawaited(_loadBlockStatus(request, target));
+        }
       }
       final result = await profileFuture;
       if (disposed || request != revision) return;
@@ -293,6 +329,9 @@ class ProfileViewModel extends SessionViewModel {
       }
     } catch (exception) {
       if (!disposed && request == revision) {
+        if (!ownAccount && isPublicProfile) {
+          _resetPublicTabs();
+        }
         error = formatUserError(exception, fallback: '加载个人资料失败，请稍后重试');
       }
     } finally {
