@@ -138,6 +138,91 @@ Dialogue: Marked=0,0:01:02.30,0:01:04.00,Default,,0000,0000,0000,,{\i1}Legacy SS
       expect(cues.single.text, 'Legacy SSA, with comma\nLine 2');
       expect(SubtitleParser.parse(raw, format: 'SSA'), isEmpty);
     });
+
+    test(
+      'handles ASS drawing mode edge cases: end-of-line drawings, case-insensitive \\P tags, multi-tag blocks, \\pos, and literal unclosed braces',
+      () {
+        const raw = r'''
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Before{\p1}m 0 0 l 100 100
+Dialogue: 0,0:00:02.00,0:00:03.00,Default,,0,0,0,,{\P2}m 0 0 l 50 50{\P0}After uppercase
+Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,{\pos(10,20)\pbo5}Keep text
+Dialogue: 0,0:00:04.00,0:00:05.00,Default,,0,0,0,,{\p1\p0}Ended off{\p0\p1}hidden{\p0} visible
+Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,{\b1}Literal {unclosed brace
+''';
+
+        final cues = SubtitleParser.parse(raw, format: 'ASS');
+        expect(cues, hasLength(5));
+        expect(cues[0].text, 'Before');
+        expect(cues[1].text, 'After uppercase');
+        expect(cues[2].text, 'Keep text');
+        expect(cues[3].text, 'Ended off visible');
+        expect(cues[4].text, 'Literal {unclosed brace');
+      },
+    );
+
+    test(
+      'ReDoS regression: parses repeated unclosed ASS drawing tokens and SRT braces in linear time',
+      () async {
+        // Inline (< 16 KiB) parseAsync payload that previously triggered O(k^3)
+        // backtracking (~2740ms on k=600) in _assDrawingBlockPattern.
+        final inlinePayload =
+            'Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,'
+            '${List.filled(600, r'{\p1').join()}';
+        expect(
+          inlinePayload.length,
+          lessThan(SubtitleParser.defaultIsolateThreshold),
+        );
+
+        final inlineSw = Stopwatch()..start();
+        final inlineCues = await SubtitleParser.parseAsync(
+          inlinePayload,
+          format: 'ASS',
+        );
+        inlineSw.stop();
+
+        expect(inlineCues, hasLength(1));
+        expect(inlineCues.single.text, List.filled(600, r'{\p1').join());
+        expect(
+          inlineSw.elapsedMilliseconds,
+          lessThan(50),
+          reason:
+              'Inline ASS parseAsync on 600 unclosed {\\p1 tokens took '
+              '${inlineSw.elapsedMilliseconds}ms',
+        );
+
+        // Larger adversarial payloads: 1200x `{\p1` and `{\p1` + 1200x `\p1`.
+        final repeatedOpen =
+            'Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,'
+            '${List.filled(1200, r'{\p1').join()}';
+        final repeatedTag =
+            'Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,'
+            r'{\p1'
+            '${List.filled(1200, r'\p1').join()}';
+        final srtUnclosedBraces =
+            '1\n00:00:01,000 --> 00:00:03,000\n${'{' * 4000}\n';
+
+        final sw = Stopwatch()..start();
+        final openCues = SubtitleParser.parse(repeatedOpen, format: 'ASS');
+        final tagCues = SubtitleParser.parse(repeatedTag, format: 'ASS');
+        final srtCues = SubtitleParser.parse(srtUnclosedBraces, format: 'SRT');
+        sw.stop();
+
+        expect(openCues.single.text, List.filled(1200, r'{\p1').join());
+        expect(
+          tagCues.single.text,
+          '${r'{\p1'}${List.filled(1200, r'\p1').join()}',
+        );
+        expect(srtCues.single.text, '{' * 4000);
+        expect(
+          sw.elapsedMilliseconds,
+          lessThan(100),
+          reason:
+              'Adversarial ASS/SRT payloads took ${sw.elapsedMilliseconds}ms',
+        );
+      },
+    );
   });
 
   group('SubtitleParser.activeCuesAt', () {
