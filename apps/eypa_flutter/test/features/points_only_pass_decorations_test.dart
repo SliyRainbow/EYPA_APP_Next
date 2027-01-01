@@ -346,4 +346,179 @@ void main() {
       ));
     },
   );
+
+  testWidgets(
+    'DecorationsScreen indexes wardrobe ownership badges, filters wardrobe by kind, and clears caches on session switch',
+    (tester) async {
+      final profiles = _MutablePointsProfileRepo('500');
+      final userCenter = _WardrobeIndexedDecorationsUserCenter();
+      final deps = testDependencies(userCenter: userCenter, profiles: profiles);
+      addTearDown(deps.dispose);
+      await deps.session.authorize();
+      deps.session.syncProfile(await profiles.getMyProfile());
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: DecorationsScreen(
+            repository: userCenter,
+            profiles: profiles,
+            session: deps.session,
+            images: deps.images,
+            onLogin: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Shop list reflects O(1) wardrobe ownership:
+      // - id 1 (timed) -> 续费 (enabled)
+      // - id 2 (permanent first, timed duplicate second) -> 已拥有 (disabled)
+      // - id 3 (unowned) -> 兑换 (enabled)
+      expect(find.text('续费'), findsOneWidget);
+      expect(find.text('已拥有'), findsOneWidget);
+      expect(find.text('兑换'), findsOneWidget);
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '续费'))
+            .onPressed,
+        isNotNull,
+      );
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '已拥有'))
+            .onPressed,
+        isNull,
+      );
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '兑换'))
+            .onPressed,
+        isNotNull,
+      );
+
+      // Switch to wardrobe tab and verify cached kind-filter updates.
+      await tester.tap(find.text('我的衣柜'));
+      await tester.pumpAndSettle();
+      expect(find.text('星光头像框'), findsWidgets);
+      expect(find.text('银河典藏头衔'), findsWidgets);
+
+      await tester.tap(
+        find.widgetWithText(ChoiceChip, DecorationKind.avatarFrame.label),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('星光头像框'), findsWidgets);
+      expect(find.text('银河典藏头衔'), findsNothing);
+
+      await tester.tap(
+        find.widgetWithText(ChoiceChip, DecorationKind.userTitle.label),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('银河典藏头衔'), findsWidgets);
+      expect(find.text('星光头像框'), findsNothing);
+
+      await tester.tap(find.widgetWithText(ChoiceChip, '全部'));
+      await tester.pumpAndSettle();
+      expect(find.text('星光头像框'), findsWidgets);
+      expect(find.text('银河典藏头衔'), findsWidgets);
+
+      // Logging out bumps session generation and clears wardrobe index + filtered list.
+      await tester.tap(find.text('装扮商城'));
+      await tester.pumpAndSettle();
+      await deps.session.logout();
+      await tester.pumpAndSettle();
+      expect(find.text('已拥有'), findsNothing);
+      expect(find.text('续费'), findsNothing);
+      expect(find.text('兑换'), findsNWidgets(3));
+
+      await tester.tap(find.text('我的衣柜'));
+      await tester.pumpAndSettle();
+      expect(find.text('登录后查看和穿戴已拥有的装扮'), findsOneWidget);
+
+      // Re-authorizing as another account replaces both caches cleanly.
+      userCenter.wardrobe = const [
+        WardrobeItem(
+          item: _WardrobeIndexedDecorationsUserCenter.unownedFrame,
+          expiresAt: null,
+          active: true,
+        ),
+      ];
+      await deps.session.authorize();
+      deps.session.syncProfile(await profiles.getMyProfile());
+      await tester.pumpAndSettle();
+      expect(find.text('暮光头像框'), findsWidgets);
+      expect(find.text('星光头像框'), findsNothing);
+      expect(find.text('银河典藏头衔'), findsNothing);
+
+      await tester.tap(find.text('装扮商城'));
+      await tester.pumpAndSettle();
+      expect(find.text('已拥有'), findsOneWidget);
+      expect(find.text('续费'), findsNothing);
+      expect(find.text('兑换'), findsNWidgets(2));
+    },
+  );
+}
+
+class _WardrobeIndexedDecorationsUserCenter extends DemoUserCenterRepository {
+  static const timedFrame = DecorationItem(
+    id: 1,
+    kind: DecorationKind.avatarFrame,
+    name: '星光头像框',
+    pricePoints: 80,
+    durationDays: 30,
+  );
+
+  static const permanentTitle = DecorationItem(
+    id: 2,
+    kind: DecorationKind.userTitle,
+    name: '银河典藏头衔',
+    pricePoints: 300,
+  );
+
+  static const unownedFrame = DecorationItem(
+    id: 3,
+    kind: DecorationKind.avatarFrame,
+    name: '暮光头像框',
+    pricePoints: 60,
+    durationDays: 30,
+  );
+
+  static const _allShop = [timedFrame, permanentTitle, unownedFrame];
+
+  List<WardrobeItem> wardrobe = const [
+    WardrobeItem(
+      item: timedFrame,
+      expiresAt: '2027-06-01',
+      active: true,
+      equipped: false,
+    ),
+    WardrobeItem(
+      item: permanentTitle,
+      expiresAt: null,
+      active: true,
+      equipped: true,
+    ),
+    // Duplicate item ID with non-permanent expiry must not override the first permanent entry.
+    WardrobeItem(
+      item: permanentTitle,
+      expiresAt: '2027-03-01',
+      active: true,
+      equipped: false,
+    ),
+  ];
+
+  @override
+  Future<PageSlice<DecorationItem>> decorationShop(
+    int page, {
+    DecorationKind? kind,
+  }) async {
+    if (page != 1) return PageSlice(const [], false);
+    final items = kind == null
+        ? _allShop
+        : _allShop.where((item) => item.kind == kind).toList(growable: false);
+    return PageSlice(items, false);
+  }
+
+  @override
+  Future<List<WardrobeItem>> myWardrobe() async => wardrobe;
 }
