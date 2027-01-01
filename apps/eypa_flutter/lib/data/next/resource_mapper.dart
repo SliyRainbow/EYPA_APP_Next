@@ -3,7 +3,6 @@ import '../../domain/models/resource.dart';
 import '../../domain/models/download_request.dart';
 import 'next_response.dart';
 import 'next_literature_mapper.dart';
-import 'next_smilies.dart';
 
 const nextContentTypes = ['VIDEO', 'MUSIC', 'GALLERY', 'GAME', 'LITERATURE'];
 const _playableSubtitleFormats = {'VTT', 'SRT', 'ASS', 'SSA'};
@@ -567,7 +566,7 @@ Resource decodeResource(
     author: plainText(author['displayName'] ?? data['authorNickname'] ?? '用户'),
     authorId: identifier(author['id'] ?? data['authorId']),
     avatar: '${author['avatarUrl'] ?? data['authorAvatar'] ?? ''}',
-    body: nextExpandHtmlSmilies('${data['bodyHtml'] ?? ''}'),
+    body: '${data['bodyHtml'] ?? ''}',
     literature: literature,
     music: musicInfo,
     game: gameInfo,

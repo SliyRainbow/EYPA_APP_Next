@@ -7,7 +7,6 @@ import 'next_client.dart';
 import 'next_enum_codec.dart';
 import 'next_media_uploader.dart';
 import 'next_response.dart';
-import 'next_smilies.dart';
 
 class NextCommerceRepository implements CommerceRepository {
   NextCommerceRepository(this.client) : _uploader = NextMediaUploader(client);
@@ -96,7 +95,7 @@ class NextCommerceRepository implements CommerceRepository {
       categoryId: catId != null && catId > 0 ? catId : null,
       title: plainText(item['title']).trim(),
       subtitle: plainText(item['subtitle']).trim(),
-      descriptionHtml: nextExpandHtmlSmilies('${item['description'] ?? ''}'),
+      descriptionHtml: '${item['description'] ?? ''}',
       coverUrl: '${item['coverUrl'] ?? ''}'.trim(),
       videoUrl: '${item['videoUrl'] ?? ''}'.trim(),
       imageUrls: imageUrls,
