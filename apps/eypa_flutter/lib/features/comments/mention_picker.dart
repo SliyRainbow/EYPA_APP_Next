@@ -17,7 +17,30 @@ class ActiveMentionQuery {
   final int start;
   final int end;
   final String query;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ActiveMentionQuery &&
+          start == other.start &&
+          end == other.end &&
+          query == other.query;
+
+  @override
+  int get hashCode => Object.hash(start, end, query);
 }
+
+/// Returns whether two nullable [ActiveMentionQuery] spans represent the same
+/// `@query` range and text.
+bool activeMentionQueryEquals(ActiveMentionQuery? a, ActiveMentionQuery? b) =>
+    a == b;
+
+/// Detects an active `@query` token for [value] when [enabled] is `true`, or
+/// returns `null` when mention detection is disabled.
+ActiveMentionQuery? resolveActiveMentionQuery(
+  TextEditingValue value, {
+  required bool enabled,
+}) => enabled ? detectActiveMentionQuery(value) : null;
 
 bool _isMentionBoundaryChar(int codeUnit) =>
     codeUnit == 0x20 || // space
@@ -76,12 +99,15 @@ String mentionDisplayName(UserProfile user) {
 
 /// Inserts `@name ` into [controller] at the current selection (or replaces
 /// [replacing] when completing an active `@query`). Returns `false` without
-/// mutating [controller] if [canInsert] rejects the resulting text.
+/// mutating [controller] if [canInsert] rejects the resulting text. When
+/// insertion succeeds, invokes [onInserted] with the normalized
+/// [CommentMention].
 bool insertMentionIntoController(
   TextEditingController controller,
   CommentMention mention, {
   ActiveMentionQuery? replacing,
   bool Function(String nextText)? canInsert,
+  ValueChanged<CommentMention>? onInserted,
 }) {
   final name = mention.name.trim();
   if (mention.id <= 0 || name.isEmpty) return false;
@@ -108,6 +134,7 @@ bool insertMentionIntoController(
     text: nextText,
     selection: TextSelection.collapsed(offset: safeStart + insertion.length),
   );
+  onInserted?.call(CommentMention(id: mention.id, name: name));
   return true;
 }
 
@@ -126,6 +153,51 @@ Future<CommentMention?> showMentionPickerSheet(
   builder: (_) =>
       MentionPickerSheet(searchUsers: searchUsers, initialQuery: initialQuery),
 );
+
+/// Orchestrates the shared `@mention` picker flow across composers:
+/// invokes [onBeforeOpen] (e.g. hiding an open smiley panel), presents
+/// [showMentionPickerSheet], verifies `context.mounted` and [canApply],
+/// inserts any selected mention into [controller] via
+/// [insertMentionIntoController], and restores keyboard focus to [focusNode].
+///
+/// Returns the inserted normalized [CommentMention], or `null` if cancelled,
+/// aborted, or rejected by [canInsert].
+Future<CommentMention?> pickAndInsertMention(
+  BuildContext context, {
+  required TextEditingController controller,
+  required FocusNode focusNode,
+  required MentionUserSearch searchUsers,
+  ActiveMentionQuery? replacing,
+  VoidCallback? onBeforeOpen,
+  bool Function()? canApply,
+  bool Function(String nextText)? canInsert,
+  ValueChanged<CommentMention>? onInserted,
+}) async {
+  onBeforeOpen?.call();
+  final picked = await showMentionPickerSheet(
+    context,
+    searchUsers: searchUsers,
+    initialQuery: replacing?.query ?? '',
+  );
+  if (!context.mounted || (canApply != null && !canApply())) {
+    return null;
+  }
+  CommentMention? insertedMention;
+  if (picked != null) {
+    insertMentionIntoController(
+      controller,
+      picked,
+      replacing: replacing,
+      canInsert: canInsert,
+      onInserted: (normalized) {
+        insertedMention = normalized;
+        onInserted?.call(normalized);
+      },
+    );
+  }
+  focusNode.requestFocus();
+  return insertedMention;
+}
 
 /// Reusable `@mention` user picker sheet backed by the existing user search API.
 class MentionPickerSheet extends StatefulWidget {

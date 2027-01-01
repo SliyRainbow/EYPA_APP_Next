@@ -95,14 +95,11 @@ class _CommentEditorState extends State<CommentEditor> {
   }
 
   void _syncActiveMention() {
-    final next = _canMention && _identityValid
-        ? detectActiveMentionQuery(_text.value)
-        : null;
-    if (next?.start == _activeMention?.start &&
-        next?.end == _activeMention?.end &&
-        next?.query == _activeMention?.query) {
-      return;
-    }
+    final next = resolveActiveMentionQuery(
+      _text.value,
+      enabled: _canMention && _identityValid,
+    );
+    if (activeMentionQueryEquals(next, _activeMention)) return;
     if (mounted) {
       setState(() => _activeMention = next);
     }
@@ -127,25 +124,19 @@ class _CommentEditorState extends State<CommentEditor> {
     }
   }
 
+  bool _canInsertCommentText(String nextText) =>
+      nextText.characters.length <= CommentsViewModel.maxContentLength;
+
   void _insertSmiley(Smiley smiley) {
     final inserted = insertSmileyIntoController(
       _text,
       smiley,
-      canInsert: (nextText) =>
-          nextText.characters.length <= CommentsViewModel.maxContentLength,
+      canInsert: _canInsertCommentText,
     );
     if (inserted) _changed(_text.text);
   }
 
-  void _insertMention(CommentMention mention, {ActiveMentionQuery? replacing}) {
-    final inserted = insertMentionIntoController(
-      _text,
-      mention,
-      replacing: replacing,
-      canInsert: (nextText) =>
-          nextText.characters.length <= CommentsViewModel.maxContentLength,
-    );
-    if (!inserted) return;
+  void _onMentionInserted(CommentMention mention) {
     widget.model.addDraftMention(
       mention,
       identityGeneration: widget.identityGeneration,
@@ -156,22 +147,31 @@ class _CommentEditorState extends State<CommentEditor> {
     _changed(_text.text);
   }
 
+  void _insertMention(CommentMention mention, {ActiveMentionQuery? replacing}) {
+    insertMentionIntoController(
+      _text,
+      mention,
+      replacing: replacing,
+      canInsert: _canInsertCommentText,
+      onInserted: _onMentionInserted,
+    );
+  }
+
   Future<void> _openMentionPicker() async {
     if (!_canMention || !_identityValid || widget.model.busy) return;
-    final replacing = _activeMention;
-    if (_showSmileys) {
-      setState(() => _showSmileys = false);
-    }
-    final picked = await showMentionPickerSheet(
+    await pickAndInsertMention(
       context,
+      controller: _text,
+      focusNode: _focus,
       searchUsers: widget.model.searchMentionUsers,
-      initialQuery: replacing?.query ?? '',
+      replacing: _activeMention,
+      onBeforeOpen: () {
+        if (_showSmileys) setState(() => _showSmileys = false);
+      },
+      canApply: () => _identityValid,
+      canInsert: _canInsertCommentText,
+      onInserted: _onMentionInserted,
     );
-    if (!mounted || !_identityValid) return;
-    if (picked != null) {
-      _insertMention(picked, replacing: replacing);
-    }
-    _focus.requestFocus();
   }
 
   Future<void> _send() async {

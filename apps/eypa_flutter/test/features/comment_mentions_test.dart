@@ -169,6 +169,252 @@ void main() {
         expect(controller.text, '请问 @Alice  怎么看');
       },
     );
+
+    test(
+      'ActiveMentionQuery equality and activeMentionQueryEquals compare spans',
+      () {
+        const a = ActiveMentionQuery(start: 3, end: 7, query: '小马');
+        const same = ActiveMentionQuery(start: 3, end: 7, query: '小马');
+        const diffStart = ActiveMentionQuery(start: 2, end: 7, query: '小马');
+        const diffEnd = ActiveMentionQuery(start: 3, end: 8, query: '小马');
+        const diffQuery = ActiveMentionQuery(start: 3, end: 7, query: 'Alice');
+
+        expect(a, equals(same));
+        expect(a.hashCode, equals(same.hashCode));
+        expect(activeMentionQueryEquals(a, same), isTrue);
+        expect(activeMentionQueryEquals(null, null), isTrue);
+
+        expect(activeMentionQueryEquals(a, null), isFalse);
+        expect(activeMentionQueryEquals(null, a), isFalse);
+        expect(activeMentionQueryEquals(a, diffStart), isFalse);
+        expect(activeMentionQueryEquals(a, diffEnd), isFalse);
+        expect(activeMentionQueryEquals(a, diffQuery), isFalse);
+      },
+    );
+
+    test('resolveActiveMentionQuery gates detection on enabled flag', () {
+      const value = TextEditingValue(
+        text: 'hello @al',
+        selection: TextSelection.collapsed(offset: 9),
+      );
+      expect(
+        resolveActiveMentionQuery(value, enabled: true),
+        const ActiveMentionQuery(start: 6, end: 9, query: 'al'),
+      );
+      expect(resolveActiveMentionQuery(value, enabled: false), isNull);
+    });
+
+    test(
+      'insertMentionIntoController updates selection, trims name, and invokes onInserted only on success',
+      () {
+        final inserted = <CommentMention>[];
+        final controller = TextEditingController.fromValue(
+          const TextEditingValue(
+            text: '你好',
+            selection: TextSelection.collapsed(offset: -1),
+          ),
+        );
+        addTearDown(controller.dispose);
+
+        // Invalid selection appends at end with leading space and collapses selection.
+        expect(
+          insertMentionIntoController(
+            controller,
+            const CommentMention(id: 42, name: '  小马  '),
+            onInserted: inserted.add,
+          ),
+          isTrue,
+        );
+        expect(controller.text, '你好 @小马 ');
+        expect(controller.selection, const TextSelection.collapsed(offset: 7));
+        expect(inserted.map((m) => (m.id, m.name)).toList(), [(42, '小马')]);
+
+        // Replacing a non-collapsed text range updates text and collapses cursor.
+        controller.value = const TextEditingValue(
+          text: '请看 这里 吧',
+          selection: TextSelection(baseOffset: 3, extentOffset: 5),
+        );
+        expect(
+          insertMentionIntoController(
+            controller,
+            const CommentMention(id: 7, name: 'Alice'),
+            onInserted: inserted.add,
+          ),
+          isTrue,
+        );
+        expect(controller.text, '请看 @Alice  吧');
+        expect(controller.selection, const TextSelection.collapsed(offset: 10));
+        expect(inserted.map((m) => (m.id, m.name)).toList(), [
+          (42, '小马'),
+          (7, 'Alice'),
+        ]);
+
+        // Invalid mention or rejected canInsert does not mutate text or notify.
+        expect(
+          insertMentionIntoController(
+            controller,
+            const CommentMention(id: 0, name: 'Bob'),
+            onInserted: inserted.add,
+          ),
+          isFalse,
+        );
+        expect(
+          insertMentionIntoController(
+            controller,
+            const CommentMention(id: 9, name: '   '),
+            onInserted: inserted.add,
+          ),
+          isFalse,
+        );
+        expect(
+          insertMentionIntoController(
+            controller,
+            const CommentMention(id: 9, name: 'Bob'),
+            canInsert: (_) => false,
+            onInserted: inserted.add,
+          ),
+          isFalse,
+        );
+        expect(controller.text, '请看 @Alice  吧');
+        expect(controller.selection, const TextSelection.collapsed(offset: 10));
+        expect(inserted, hasLength(2));
+      },
+    );
+
+    testWidgets(
+      'pickAndInsertMention hides panel, replaces active span, updates selection, and restores focus',
+      (tester) async {
+        final controller = TextEditingController.fromValue(
+          const TextEditingValue(
+            text: '你好 @小 呀',
+            selection: TextSelection.collapsed(offset: 5),
+          ),
+        );
+        final focusNode = FocusNode();
+        addTearDown(() {
+          controller.dispose();
+          focusNode.dispose();
+        });
+
+        var beforeOpenCount = 0;
+        final inserted = <CommentMention>[];
+        CommentMention? returned;
+        final active = detectActiveMentionQuery(controller.value);
+        expect(active, const ActiveMentionQuery(start: 3, end: 5, query: '小'));
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: Column(
+                children: [
+                  TextField(controller: controller, focusNode: focusNode),
+                  Builder(
+                    builder: (context) => TextButton(
+                      onPressed: () async {
+                        returned = await pickAndInsertMention(
+                          context,
+                          controller: controller,
+                          focusNode: focusNode,
+                          searchUsers: (_) async => const [
+                            UserProfile(42, '小马', '', '', '', level: 3),
+                          ],
+                          replacing: active,
+                          onBeforeOpen: () => beforeOpenCount++,
+                          onInserted: inserted.add,
+                        );
+                      },
+                      child: const Text('打开选人'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('打开选人'));
+        await tester.pumpAndSettle();
+        expect(beforeOpenCount, 1);
+
+        // Initial query from active mention triggers search automatically.
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('mention-picker-user-42')));
+        await tester.pumpAndSettle();
+
+        expect(controller.text, '你好 @小马  呀');
+        expect(controller.selection, const TextSelection.collapsed(offset: 7));
+        expect(returned?.id, 42);
+        expect(returned?.name, '小马');
+        expect(inserted.map((m) => (m.id, m.name)).toList(), [(42, '小马')]);
+        expect(focusNode.hasFocus, isTrue);
+      },
+    );
+
+    testWidgets(
+      'pickAndInsertMention skips mutation when canApply returns false',
+      (tester) async {
+        final controller = TextEditingController(text: '草稿');
+        final focusNode = FocusNode();
+        addTearDown(() {
+          controller.dispose();
+          focusNode.dispose();
+        });
+
+        var allowApply = true;
+        final inserted = <CommentMention>[];
+        CommentMention? returned;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: Column(
+                children: [
+                  TextField(controller: controller, focusNode: focusNode),
+                  Builder(
+                    builder: (context) => TextButton(
+                      onPressed: () async {
+                        returned = await pickAndInsertMention(
+                          context,
+                          controller: controller,
+                          focusNode: focusNode,
+                          searchUsers: (_) async => const [
+                            UserProfile(42, '小马', '', '', '', level: 3),
+                          ],
+                          canApply: () => allowApply,
+                          onInserted: inserted.add,
+                        );
+                      },
+                      child: const Text('打开选人'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('打开选人'));
+        await tester.pumpAndSettle();
+
+        // Simulate identity invalidation while the picker sheet is open.
+        allowApply = false;
+        await tester.enterText(
+          find.byKey(const ValueKey('mention-picker-search')),
+          '小',
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('mention-picker-user-42')));
+        await tester.pumpAndSettle();
+
+        expect(returned, isNull);
+        expect(controller.text, '草稿');
+        expect(inserted, isEmpty);
+      },
+    );
   });
 
   group('CommentsViewModel mention tracking & pruning', () {
