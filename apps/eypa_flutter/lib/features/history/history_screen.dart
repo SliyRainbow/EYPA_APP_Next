@@ -295,265 +295,268 @@ class _HistoryScreenState extends State<HistoryScreen>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return ListenableBuilder(
-      listenable: _list,
-      builder: (context, _) => Scaffold(
-        appBar: AppBar(
-          title: const Text('浏览历史'),
-          actions: [
-            if (widget.session.isLoggedIn && _list.items.isNotEmpty)
-              IconButton(
-                tooltip: '清空历史',
-                onPressed: _clearing ? null : _confirmClearAll,
-                icon: const Icon(Icons.delete_sweep_outlined),
-              ),
-          ],
-        ),
-        body: !widget.session.isLoggedIn
-            ? StatePanel(
-                message: widget.demo ? '离线演示不记录浏览历史' : '登录后自动同步最近阅读与观看过的作品',
-                icon: Icons.history_rounded,
-                actionLabel: '登录',
-                action: widget.demo ? null : widget.onLogin,
-              )
-            : Align(
-                alignment: Alignment.topCenter,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 840),
-                  child: Column(
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 8,
-                          ),
-                          decoration: BoxDecoration(
-                            color: scheme.surfaceContainerLow,
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Row(
-                                children: [
-                                  Icon(
-                                    _privacyLoaded && !_privacy.historyEnabled
-                                        ? Icons.pause_circle_outline_rounded
-                                        : Icons.history_toggle_off_rounded,
-                                    size: 20,
-                                    color: scheme.primary,
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          '记录浏览历史',
-                                          style: theme.textTheme.titleSmall
-                                              ?.copyWith(
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                        ),
-                                        Text(
-                                          _privacyLoading && !_privacyLoaded
-                                              ? '正在读取记录状态…'
-                                              : _privacyLoaded &&
-                                                    !_privacy.historyEnabled
-                                              ? '已暂停记录新的浏览内容'
-                                              : '自动同步最近阅读与观看过的作品',
-                                          style: theme.textTheme.bodySmall
-                                              ?.copyWith(
-                                                color: scheme.onSurfaceVariant,
-                                              ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  Switch(
-                                    key: const ValueKey('history-pause-switch'),
-                                    value: _privacy.historyEnabled,
-                                    onChanged:
-                                        _privacyLoading ||
-                                            _privacySaving ||
-                                            !_privacyLoaded
-                                        ? null
-                                        : _toggleHistoryEnabled,
-                                  ),
-                                ],
-                              ),
-                              if (_privacyError != null && !_privacyLoaded)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 6),
-                                  child: Row(
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('浏览历史'),
+        actions: [
+          if (widget.session.isLoggedIn)
+            ListenableBuilder(
+              listenable: _list,
+              builder: (context, _) {
+                if (_list.items.isEmpty) {
+                  return const SizedBox.shrink();
+                }
+                return IconButton(
+                  tooltip: '清空历史',
+                  onPressed: _clearing ? null : _confirmClearAll,
+                  icon: const Icon(Icons.delete_sweep_outlined),
+                );
+              },
+            ),
+        ],
+      ),
+      body: !widget.session.isLoggedIn
+          ? StatePanel(
+              message: widget.demo ? '离线演示不记录浏览历史' : '登录后自动同步最近阅读与观看过的作品',
+              icon: Icons.history_rounded,
+              actionLabel: '登录',
+              action: widget.demo ? null : widget.onLogin,
+            )
+          : Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 840),
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: scheme.surfaceContainerLow,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  _privacyLoaded && !_privacy.historyEnabled
+                                      ? Icons.pause_circle_outline_rounded
+                                      : Icons.history_toggle_off_rounded,
+                                  size: 20,
+                                  color: scheme.primary,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      Expanded(
-                                        child: Text(
-                                          _privacyError!,
-                                          style: theme.textTheme.bodySmall
-                                              ?.copyWith(color: scheme.error),
-                                        ),
+                                      Text(
+                                        '记录浏览历史',
+                                        style: theme.textTheme.titleSmall
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w600,
+                                            ),
                                       ),
-                                      TextButton(
-                                        key: const ValueKey(
-                                          'history-privacy-retry',
-                                        ),
-                                        onPressed: _privacyLoading
-                                            ? null
-                                            : _loadPrivacy,
-                                        child: const Text('重试'),
+                                      Text(
+                                        _privacyLoading && !_privacyLoaded
+                                            ? '正在读取记录状态…'
+                                            : _privacyLoaded &&
+                                                  !_privacy.historyEnabled
+                                            ? '已暂停记录新的浏览内容'
+                                            : '自动同步最近阅读与观看过的作品',
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                              color: scheme.onSurfaceVariant,
+                                            ),
                                       ),
                                     ],
                                   ),
                                 ),
+                                Switch(
+                                  key: const ValueKey('history-pause-switch'),
+                                  value: _privacy.historyEnabled,
+                                  onChanged:
+                                      _privacyLoading ||
+                                          _privacySaving ||
+                                          !_privacyLoaded
+                                      ? null
+                                      : _toggleHistoryEnabled,
+                                ),
+                              ],
+                            ),
+                            if (_privacyError != null && !_privacyLoaded)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        _privacyError!,
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(color: scheme.error),
+                                      ),
+                                    ),
+                                    TextButton(
+                                      key: const ValueKey(
+                                        'history-privacy-retry',
+                                      ),
+                                      onPressed: _privacyLoading
+                                          ? null
+                                          : _loadPrivacy,
+                                      child: const Text('重试'),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (_privacyLoaded && !_privacy.historyEnabled)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                        child: Container(
+                          key: const ValueKey('history-paused-banner'),
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 9,
+                          ),
+                          decoration: BoxDecoration(
+                            color: scheme.secondaryContainer,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.info_outline_rounded,
+                                size: 18,
+                                color: scheme.onSecondaryContainer,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  '浏览历史记录已暂停，新浏览的作品将不会被保存。',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: scheme.onSecondaryContainer,
+                                  ),
+                                ),
+                              ),
                             ],
                           ),
                         ),
                       ),
-                      if (_privacyLoaded && !_privacy.historyEnabled)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-                          child: Container(
-                            key: const ValueKey('history-paused-banner'),
-                            width: double.infinity,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 9,
-                            ),
-                            decoration: BoxDecoration(
-                              color: scheme.secondaryContainer,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.info_outline_rounded,
-                                  size: 18,
-                                  color: scheme.onSecondaryContainer,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    '浏览历史记录已暂停，新浏览的作品将不会被保存。',
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      color: scheme.onSecondaryContainer,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ResourceFilterBar(
-                        controller: _search,
-                        hintText: '搜索浏览历史标题…',
-                        showClear: _keyword != null,
-                        selectedType: _selectedType,
-                        kinds: _filterKinds,
-                        onChanged: _onSearchChanged,
-                        onSubmitted: _onSearchSubmitted,
-                        onClear: _clearSearch,
-                        onSelectType: _selectType,
-                        searchFieldKey: const ValueKey('history-search-field'),
-                        searchPadding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                        chipsPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 6,
-                        ),
+                    ResourceFilterBar(
+                      controller: _search,
+                      hintText: '搜索浏览历史标题…',
+                      showClear: _keyword != null,
+                      selectedType: _selectedType,
+                      kinds: _filterKinds,
+                      onChanged: _onSearchChanged,
+                      onSubmitted: _onSearchSubmitted,
+                      onClear: _clearSearch,
+                      onSelectType: _selectType,
+                      searchFieldKey: const ValueKey('history-search-field'),
+                      searchPadding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                      chipsPadding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 6,
                       ),
-                      Expanded(
-                        child: PagedList<ViewHistoryItem>(
-                          model: _list,
-                          emptyMessage: _hasActiveFilter
-                              ? '没有找到符合条件的浏览记录'
-                              : '还没有浏览历史记录',
-                          emptyActionLabel: _hasActiveFilter ? '重置筛选' : null,
-                          emptyAction: _hasActiveFilter ? _resetFilters : null,
-                          separatorBuilder: (_, _) =>
-                              const SizedBox(height: 10),
-                          skeletonBuilder: (_) => const ForumPostSkeleton(),
-                          itemBuilder: (context, entry) {
-                            final resource = entry.resource;
-                            return Card(
-                              child: InkWell(
-                                onTap: () => widget.openResource(resource),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(12),
-                                  child: Row(
-                                    children: [
-                                      ClipRRect(
-                                        borderRadius: BorderRadius.circular(10),
-                                        child: SizedBox(
-                                          width: 96,
-                                          height: 62,
-                                          child: resource.cover.isNotEmpty
-                                              ? MediaImage(
-                                                  source: resource.cover,
-                                                  cache: widget.images,
-                                                  decodeWidth: 220,
-                                                )
-                                              : ColoredBox(
+                    ),
+                    Expanded(
+                      child: PagedList<ViewHistoryItem>(
+                        model: _list,
+                        emptyMessage: _hasActiveFilter
+                            ? '没有找到符合条件的浏览记录'
+                            : '还没有浏览历史记录',
+                        emptyActionLabel: _hasActiveFilter ? '重置筛选' : null,
+                        emptyAction: _hasActiveFilter ? _resetFilters : null,
+                        separatorBuilder: (_, _) => const SizedBox(height: 10),
+                        skeletonBuilder: (_) => const ForumPostSkeleton(),
+                        itemBuilder: (context, entry) {
+                          final resource = entry.resource;
+                          return Card(
+                            child: InkWell(
+                              onTap: () => widget.openResource(resource),
+                              child: Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: Row(
+                                  children: [
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(10),
+                                      child: SizedBox(
+                                        width: 96,
+                                        height: 62,
+                                        child: resource.cover.isNotEmpty
+                                            ? MediaImage(
+                                                source: resource.cover,
+                                                cache: widget.images,
+                                                decodeWidth: 220,
+                                              )
+                                            : ColoredBox(
+                                                color: scheme.primaryContainer,
+                                                child: Icon(
+                                                  Icons.auto_stories_outlined,
                                                   color:
-                                                      scheme.primaryContainer,
-                                                  child: Icon(
-                                                    Icons.auto_stories_outlined,
-                                                    color: scheme
-                                                        .onPrimaryContainer,
-                                                  ),
+                                                      scheme.onPrimaryContainer,
                                                 ),
-                                        ),
+                                              ),
                                       ),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              resource.title,
-                                              maxLines: 2,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: theme.textTheme.titleSmall,
-                                            ),
-                                            const SizedBox(height: 4),
-                                            Text(
-                                              '${resource.kind.label} · ${resource.author}${entry.viewedAt.isNotEmpty ? ' · ${entry.viewedAt}' : ''}',
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: theme.textTheme.bodySmall
-                                                  ?.copyWith(
-                                                    color:
-                                                        scheme.onSurfaceVariant,
-                                                  ),
-                                            ),
-                                          ],
-                                        ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            resource.title,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.titleSmall,
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            '${resource.kind.label} · ${resource.author}${entry.viewedAt.isNotEmpty ? ' · ${entry.viewedAt}' : ''}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.bodySmall
+                                                ?.copyWith(
+                                                  color:
+                                                      scheme.onSurfaceVariant,
+                                                ),
+                                          ),
+                                        ],
                                       ),
-                                      IconButton(
-                                        tooltip: '移除记录',
-                                        onPressed: () => _removeItem(entry),
-                                        icon: Icon(
-                                          Icons.close,
-                                          size: 18,
-                                          color: scheme.onSurfaceVariant,
-                                        ),
+                                    ),
+                                    IconButton(
+                                      tooltip: '移除记录',
+                                      onPressed: () => _removeItem(entry),
+                                      icon: Icon(
+                                        Icons.close,
+                                        size: 18,
+                                        color: scheme.onSurfaceVariant,
                                       ),
-                                    ],
-                                  ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                            );
-                          },
-                        ),
+                            ),
+                          );
+                        },
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
-      ),
+            ),
     );
   }
 }
