@@ -8,6 +8,7 @@ import 'package:eypa/domain/models/recommendation_preferences.dart';
 import 'package:eypa/domain/models/resource.dart';
 import 'package:eypa/domain/models/user_center.dart';
 import 'package:eypa/features/history/history_screen.dart';
+import 'package:eypa/features/resources/resource_filter_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import '../support/ui_dependencies.dart';
@@ -647,6 +648,138 @@ void main() {
       );
       expect(currentSwitch.value, isTrue);
       expect(find.byKey(const ValueKey('history-paused-banner')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'list notifications toggle AppBar clear action without rebuilding privacy card or ResourceFilterBar',
+    (tester) async {
+      final initialPageCompleter = Completer<PageSlice<ViewHistoryItem>>();
+      final entries = [
+        _entry(1, '星光视频第一集', ResourceKind.video),
+        _entry(2, '暮光交响曲', ResourceKind.music),
+      ];
+      final repo = _FakeHistoryRepository(entries)..pageSize = 1;
+      var firstCall = true;
+      repo.onHistory = (page, type, keyword) {
+        if (firstCall) {
+          firstCall = false;
+          return initialPageCompleter.future;
+        }
+        final start = (page - 1) * repo.pageSize;
+        if (start >= entries.length) {
+          return Future.value(PageSlice(const [], false));
+        }
+        final end = (start + repo.pageSize).clamp(0, entries.length);
+        return Future.value(
+          PageSlice(entries.sublist(start, end), end < entries.length),
+        );
+      };
+      final resources = _FakePrivacyResourceRepository(
+        initial: const RecommendationPrivacySettings(
+          historyEnabled: false,
+          personalizedEnabled: true,
+        ),
+      );
+
+      await _pumpHistory(tester, repo, resources: resources, settle: false);
+      // Let initial privacy fetch settle while history page 1 is still pending.
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byTooltip('清空历史'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('history-paused-banner')),
+        findsOneWidget,
+      );
+
+      final privacyCardFinder = find
+          .ancestor(
+            of: find.byKey(const ValueKey('history-pause-switch')),
+            matching: find.byType(Container),
+          )
+          .first;
+      final pausedBannerFinder = find.byKey(
+        const ValueKey('history-paused-banner'),
+      );
+      final scaffoldBefore = tester.widget<Scaffold>(find.byType(Scaffold));
+      final privacyCardBefore = tester.widget<Container>(privacyCardFinder);
+      final pausedBannerBefore = tester.widget<Container>(pausedBannerFinder);
+      final filterBarBefore = tester.widget<ResourceFilterBar>(
+        find.byType(ResourceFilterBar),
+      );
+      final pagedListBefore = tester.widget<PagedList<ViewHistoryItem>>(
+        find.byType(PagedList<ViewHistoryItem>),
+      );
+
+      void expectChromeUnchanged() {
+        expect(
+          identical(
+            tester.widget<Scaffold>(find.byType(Scaffold)),
+            scaffoldBefore,
+          ),
+          isTrue,
+        );
+        expect(
+          identical(
+            tester.widget<Container>(privacyCardFinder),
+            privacyCardBefore,
+          ),
+          isTrue,
+        );
+        expect(
+          identical(
+            tester.widget<Container>(pausedBannerFinder),
+            pausedBannerBefore,
+          ),
+          isTrue,
+        );
+        expect(
+          identical(
+            tester.widget<ResourceFilterBar>(find.byType(ResourceFilterBar)),
+            filterBarBefore,
+          ),
+          isTrue,
+        );
+        expect(
+          identical(
+            tester.widget<PagedList<ViewHistoryItem>>(
+              find.byType(PagedList<ViewHistoryItem>),
+            ),
+            pagedListBefore,
+          ),
+          isTrue,
+        );
+      }
+
+      // Initial load completes (empty -> non-empty): clear button appears.
+      initialPageCompleter.complete(PageSlice([entries.first], true));
+      await tester.pumpAndSettle();
+      expect(find.text('星光视频第一集'), findsOneWidget);
+      expect(find.byTooltip('清空历史'), findsOneWidget);
+      expectChromeUnchanged();
+
+      // Pagination adds page 2: clear button stays visible, chrome untouched.
+      await tester.tap(find.text('加载更多'));
+      await tester.pumpAndSettle();
+      expect(find.text('暮光交响曲'), findsOneWidget);
+      expect(find.byTooltip('清空历史'), findsOneWidget);
+      expectChromeUnchanged();
+
+      // Deleting one item leaves one item: clear button stays visible.
+      await tester.tap(find.byTooltip('移除记录').first);
+      await tester.pumpAndSettle();
+      expect(find.text('星光视频第一集'), findsNothing);
+      expect(find.text('暮光交响曲'), findsOneWidget);
+      expect(find.byTooltip('清空历史'), findsOneWidget);
+      expectChromeUnchanged();
+
+      // Deleting the last item empties the list: clear button disappears.
+      await tester.tap(find.byTooltip('移除记录').first);
+      await tester.pumpAndSettle();
+      expect(find.text('暮光交响曲'), findsNothing);
+      expect(find.byTooltip('清空历史'), findsNothing);
+      expectChromeUnchanged();
     },
   );
 }
