@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import '../../core/media/media_image_cache.dart';
 import '../../design_system/components/media_image.dart';
 import 'gallery_page_indicator.dart';
+import 'pager_index_helper.dart';
 
 class ResourceGalleryPager extends StatefulWidget {
   const ResourceGalleryPager({
@@ -29,13 +30,13 @@ class _ResourceGalleryPagerState extends State<ResourceGalleryPager> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_pages != null) return;
-    final saved = PageStorage.maybeOf(
+    final restored = restoreStoredPagerController(
       context,
-    )?.readState(context, identifier: _storageId);
-    if (saved is int && widget.sources.isNotEmpty) {
-      _index = saved.clamp(0, widget.sources.length - 1);
-    }
-    _pages = PageController(initialPage: _index, keepPage: false);
+      storageId: _storageId,
+      itemCount: widget.sources.length,
+    );
+    _index = restored.index;
+    _pages = restored.controller;
   }
 
   void _changed(int index) {
@@ -55,18 +56,18 @@ class _ResourceGalleryPagerState extends State<ResourceGalleryPager> {
   void didUpdateWidget(ResourceGalleryPager oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (listEquals(oldWidget.sources, widget.sources)) return;
-    final previous = _index < oldWidget.sources.length
-        ? oldWidget.sources[_index]
-        : null;
-    final retained = previous == null ? -1 : widget.sources.indexOf(previous);
-    _index = retained < 0 ? 0 : retained;
+    _index = resolveRetainedPageIndex(
+      oldWidget.sources,
+      widget.sources,
+      _index,
+    );
     final target = _index;
     final request = ++_revision;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && request == _revision && (_pages?.hasClients ?? false)) {
-        _pages!.jumpToPage(target);
-      }
-    });
+    scheduleRetainedPageJump(
+      targetPage: target,
+      isActive: () => mounted && request == _revision,
+      controller: () => _pages,
+    );
   }
 
   @override

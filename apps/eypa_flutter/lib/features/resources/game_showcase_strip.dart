@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../design_system/components/media_image.dart';
 import '../../domain/models/resource.dart';
+import 'pager_index_helper.dart';
 
 /// Displays mixed game showcase media (screenshots and trailer videos) in
 /// position order with a main stage and horizontal thumbnail strip.
@@ -40,13 +41,13 @@ class _GameShowcaseStripState extends State<GameShowcaseStrip> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_pages != null) return;
-    final saved = PageStorage.maybeOf(
+    final restored = restoreStoredPagerController(
       context,
-    )?.readState(context, identifier: _storageId);
-    if (saved is int && widget.items.isNotEmpty) {
-      _index = saved.clamp(0, widget.items.length - 1);
-    }
-    _pages = PageController(initialPage: _index, keepPage: false);
+      storageId: _storageId,
+      itemCount: widget.items.length,
+    );
+    _index = restored.index;
+    _pages = restored.controller;
   }
 
   @override
@@ -55,16 +56,14 @@ class _GameShowcaseStripState extends State<GameShowcaseStrip> {
     final oldSources = oldWidget.items.map((e) => e.source).toList();
     final newSources = widget.items.map((e) => e.source).toList();
     if (listEquals(oldSources, newSources)) return;
-    final previous = _index < oldSources.length ? oldSources[_index] : null;
-    final retained = previous == null ? -1 : newSources.indexOf(previous);
-    _index = retained < 0 ? 0 : retained;
+    _index = resolveRetainedPageIndex(oldSources, newSources, _index);
     final target = _index;
     final request = ++_revision;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && request == _revision && (_pages?.hasClients ?? false)) {
-        _pages!.jumpToPage(target);
-      }
-    });
+    scheduleRetainedPageJump(
+      targetPage: target,
+      isActive: () => mounted && request == _revision,
+      controller: () => _pages,
+    );
   }
 
   @override

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import '../../core/media/media_image_cache.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/state_panel.dart';
+import 'pager_index_helper.dart';
 
 class GalleryScreen extends StatefulWidget {
   const GalleryScreen({
@@ -88,17 +89,18 @@ class _GalleryScreenState extends State<GalleryScreen> {
     if (widget.sources.isEmpty) {
       _chromeVisible = true;
     }
-    final previous = _index < oldWidget.sources.length
-        ? oldWidget.sources[_index]
-        : null;
-    final retained = previous == null ? -1 : widget.sources.indexOf(previous);
-    _index = retained < 0 ? 0 : retained;
-    final target = _index, request = ++_revision;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && request == _revision && _pages.hasClients) {
-        _pages.jumpToPage(target);
-      }
-    });
+    _index = resolveRetainedPageIndex(
+      oldWidget.sources,
+      widget.sources,
+      _index,
+    );
+    final target = _index;
+    final request = ++_revision;
+    scheduleRetainedPageJump(
+      targetPage: target,
+      isActive: () => mounted && request == _revision,
+      controller: () => _pages,
+    );
   }
 
   @override
