@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+
 import '../../core/auth/session.dart';
 import '../../core/auth/session_view_model.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/discard_changes_dialog.dart';
 import '../../design_system/components/state_panel.dart';
@@ -204,7 +206,7 @@ class _AfterSaleApplyScreenState extends State<AfterSaleApplyScreen> {
   Future<void> _addPhoto() async {
     final msg = await _model.pickAndUploadEvidence();
     if (mounted && msg != null) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      showAppSnackBar(context, msg);
     }
   }
 
@@ -212,9 +214,7 @@ class _AfterSaleApplyScreenState extends State<AfterSaleApplyScreen> {
     final result = await _model.submit(_reasonController.text);
     if (!mounted) return;
     if (result.error != null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(result.error!)));
+      showAppSnackBar(context, result.error!);
       return;
     }
     if (result.claim != null) {

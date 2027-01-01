@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+
 import '../../core/auth/session.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
@@ -62,18 +64,14 @@ class _CartScreenState extends State<CartScreen> {
   Future<void> _changeQuantity(CartItem item, int quantity) async {
     final message = await model.change(item, quantity: quantity);
     if (mounted && message != null) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(message)));
+      showAppSnackBar(context, message, replaceCurrent: true);
     }
   }
 
   Future<void> _restore(CartItem item) async {
     final message = await model.restoreItem(item);
     if (mounted && message != null) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(message)));
+      showAppSnackBar(context, message, replaceCurrent: true);
     }
   }
 
@@ -110,9 +108,7 @@ class _CartScreenState extends State<CartScreen> {
     final message = await model.change(item);
     if (!mounted) return;
     if (message != null) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(message)));
+      showAppSnackBar(context, message, replaceCurrent: true);
       return;
     }
     if (canRestore) {
