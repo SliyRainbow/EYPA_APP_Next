@@ -16,6 +16,7 @@ class ProductDetailViewModel extends SessionViewModel {
   final CommerceRepository repository;
   final bool demo;
   int _cartRevision = 0;
+  int _merchantRevision = 0;
   StorefrontProduct product;
   StorefrontShop? shop;
   ShopOffers? offers;
@@ -50,15 +51,27 @@ class ProductDetailViewModel extends SessionViewModel {
     notifyListeners();
     try {
       final productId = product.id;
+      final initialMerchantId = product.merchantId;
       final detailFuture = repository.productDetail(productId);
       unawaited(_loadIndependentExtras(productId, token));
+      if (initialMerchantId > 0) {
+        unawaited(_loadMerchantExtras(initialMerchantId, token));
+      }
       final detail = await detailFuture;
       if (disposed || token != revision) return;
       product = detail;
       final first = detail.skus.indexWhere((s) => s.active && s.inStock);
       selectedSkuIndex = first < 0 ? 0 : first;
       quantity = 1;
-      unawaited(_loadMerchantExtras(detail, token));
+      if (detail.merchantId != initialMerchantId) {
+        if (detail.merchantId > 0) {
+          unawaited(_loadMerchantExtras(detail.merchantId, token));
+        } else {
+          _merchantRevision++;
+          offers = null;
+          shop = null;
+        }
+      }
     } catch (e) {
       if (!disposed && token == revision) {
         error = formatUserError(e, fallback: '加载商品详情失败，请稍后重试');
@@ -87,16 +100,21 @@ class ProductDetailViewModel extends SessionViewModel {
     notifyListeners();
   }
 
-  Future<void> _loadMerchantExtras(StorefrontProduct detail, int token) async {
+  Future<void> _loadMerchantExtras(int merchantId, int token) async {
+    final merchantRevision = ++_merchantRevision;
     final (offersResult, profile) = await (
-      detail.merchantId > 0
-          ? repository.shopOffers(detail.merchantId).catchError((_) => null)
+      merchantId > 0
+          ? repository.shopOffers(merchantId).catchError((_) => null)
           : Future<ShopOffers?>.value(),
-      detail.merchantId > 0
-          ? repository.shopProfile(detail.merchantId).catchError((_) => null)
+      merchantId > 0
+          ? repository.shopProfile(merchantId).catchError((_) => null)
           : Future<StorefrontShop?>.value(),
     ).wait;
-    if (disposed || token != revision) return;
+    if (disposed ||
+        token != revision ||
+        merchantRevision != _merchantRevision) {
+      return;
+    }
     offers = offersResult;
     shop = profile;
     notifyListeners();

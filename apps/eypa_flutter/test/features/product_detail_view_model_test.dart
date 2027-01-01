@@ -9,6 +9,12 @@ import '../support/account_fixture.dart';
 
 final _summary = StorefrontProduct(id: 10, title: '商品摘要');
 
+final _summaryWithMerchant = StorefrontProduct(
+  id: 10,
+  title: '商品摘要',
+  merchantId: 77,
+);
+
 final _detail = StorefrontProduct(
   id: 10,
   title: '商品详情',
@@ -218,17 +224,27 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(model.error, isNull);
 
-      // Now test primary detail failure: merchant calls must not be invoked.
-      final failedLoad = model.load();
-      repo.detailGates.last.completeError(Exception('product offline'));
-      repo.cartGates.last.complete(_cartItems);
-      repo.evalSummaryGates.last.complete(_evalSummary);
-      repo.topEvalsGates.last.complete([_evalItem]);
-      await failedLoad;
+      // Now test primary detail failure on a stub summary (merchantId == 0):
+      // merchant calls must not be invoked.
+      final failureRepo = GatedCommerceRepo();
+      final failedModel = ProductDetailViewModel(
+        failureRepo,
+        _summary,
+        session,
+        demo: false,
+      );
+      addTearDown(failedModel.dispose);
+      failureRepo.detailGates.single.completeError(
+        Exception('product offline'),
+      );
+      failureRepo.cartGates.single.complete(_cartItems);
+      failureRepo.evalSummaryGates.single.complete(_evalSummary);
+      failureRepo.topEvalsGates.single.complete([_evalItem]);
+      await Future<void>.delayed(Duration.zero);
 
-      expect(model.error, isNotNull);
-      expect(repo.shopOffersGates, hasLength(1));
-      expect(repo.shopProfileGates, hasLength(1));
+      expect(failedModel.error, isNotNull);
+      expect(failureRepo.shopOffersGates, isEmpty);
+      expect(failureRepo.shopProfileGates, isEmpty);
     },
   );
 
@@ -310,6 +326,154 @@ void main() {
       expect(model.evalSummary?.total, 12);
       expect(model.evaluations, hasLength(1));
       expect(watch.elapsedMilliseconds, lessThan(210));
+    },
+  );
+
+  test(
+    'prefetches merchant extras before productDetail completes when summary has merchantId and avoids re-fetch on match',
+    () async {
+      final session = Session(AccountFixture(), MemoryTokenStore());
+      await session.login('first', 'password');
+      final repo = GatedCommerceRepo();
+      final model = ProductDetailViewModel(
+        repo,
+        _summaryWithMerchant,
+        session,
+        demo: false,
+      );
+      addTearDown(() {
+        model.dispose();
+        session.dispose();
+      });
+
+      // Merchant calls must already be in flight before productDetail resolves.
+      expect(repo.detailGates, hasLength(1));
+      expect(repo.shopOffersGates, hasLength(1));
+      expect(repo.shopProfileGates, hasLength(1));
+      expect(repo.shopOfferMerchantIds, [77]);
+      expect(repo.shopProfileMerchantIds, [77]);
+
+      // Complete merchant extras before productDetail returns.
+      repo.shopOffersGates.single.complete(_offers);
+      repo.shopProfileGates.single.complete(_shop);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(model.offers, same(_offers));
+      expect(model.shop?.displayName, '星光小店');
+
+      // Resolve productDetail with matching merchantId: must not re-fetch.
+      repo.detailGates.single.complete(_detail);
+      repo.cartGates.single.complete(_cartItems);
+      repo.evalSummaryGates.single.complete(_evalSummary);
+      repo.topEvalsGates.single.complete([_evalItem]);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(model.loading, isFalse);
+      expect(model.error, isNull);
+      expect(repo.shopOffersGates, hasLength(1));
+      expect(repo.shopProfileGates, hasLength(1));
+      expect(model.offers, same(_offers));
+      expect(model.shop?.displayName, '星光小店');
+    },
+  );
+
+  test(
+    're-fetches merchant extras and discards stale response when detail.merchantId differs',
+    () async {
+      final session = Session(AccountFixture(), MemoryTokenStore());
+      await session.login('first', 'password');
+      final repo = GatedCommerceRepo();
+      final model = ProductDetailViewModel(
+        repo,
+        _summaryWithMerchant,
+        session,
+        demo: false,
+      );
+      addTearDown(() {
+        model.dispose();
+        session.dispose();
+      });
+
+      final staleOffersGate = repo.shopOffersGates.single;
+      final staleProfileGate = repo.shopProfileGates.single;
+
+      final updatedDetail = StorefrontProduct(
+        id: 10,
+        title: '商品详情',
+        merchantId: 88,
+        skus: _detail.skus,
+      );
+      final updatedOffers = ShopOffers(feeAmount: '5.00');
+      const updatedShop = StorefrontShop(id: 88, displayName: '新店铺');
+
+      repo.detailGates.single.complete(updatedDetail);
+      repo.cartGates.single.complete(_cartItems);
+      repo.evalSummaryGates.single.complete(_evalSummary);
+      repo.topEvalsGates.single.complete([_evalItem]);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(repo.shopOfferMerchantIds, [77, 88]);
+      expect(repo.shopProfileMerchantIds, [77, 88]);
+
+      // Newer merchant completes first; stale merchant 77 completes later and must be ignored.
+      repo.shopOffersGates.last.complete(updatedOffers);
+      repo.shopProfileGates.last.complete(updatedShop);
+      await Future<void>.delayed(Duration.zero);
+
+      staleOffersGate.complete(_offers);
+      staleProfileGate.complete(_shop);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(model.offers, same(updatedOffers));
+      expect(model.shop?.displayName, '新店铺');
+    },
+  );
+
+  test(
+    'clears merchant extras and ignores late prefetch when detail.merchantId becomes zero',
+    () async {
+      final session = Session(AccountFixture(), MemoryTokenStore());
+      await session.login('first', 'password');
+      final repo = GatedCommerceRepo();
+      final model = ProductDetailViewModel(
+        repo,
+        _summaryWithMerchant,
+        session,
+        demo: false,
+      );
+      addTearDown(() {
+        model.dispose();
+        session.dispose();
+      });
+
+      final staleOffersGate = repo.shopOffersGates.single;
+      final staleProfileGate = repo.shopProfileGates.single;
+
+      final detailWithoutMerchant = StorefrontProduct(
+        id: 10,
+        title: '商品详情',
+        merchantId: 0,
+        skus: _detail.skus,
+      );
+
+      repo.detailGates.single.complete(detailWithoutMerchant);
+      repo.cartGates.single.complete(_cartItems);
+      repo.evalSummaryGates.single.complete(_evalSummary);
+      repo.topEvalsGates.single.complete([_evalItem]);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(model.offers, isNull);
+      expect(model.shop, isNull);
+      expect(repo.shopOffersGates, hasLength(1));
+      expect(repo.shopProfileGates, hasLength(1));
+
+      // Late completion of the initial merchant prefetch must not populate stale data.
+      staleOffersGate.complete(_offers);
+      staleProfileGate.complete(_shop);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(model.offers, isNull);
+      expect(model.shop, isNull);
     },
   );
 }
