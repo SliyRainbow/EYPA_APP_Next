@@ -13,10 +13,12 @@ import '../support/account_fixture.dart';
 
 class GatedProfiles extends DemoProfileRepository {
   final gets = <Completer<UserProfile>>[];
+  final requestedIds = <int>[];
   final follow = Completer<bool>();
   int followCalls = 0;
   @override
   Future<UserProfile> get(int id) {
+    requestedIds.add(id);
     final operation = Completer<UserProfile>();
     gets.add(operation);
     return operation.future;
@@ -230,9 +232,10 @@ void main() {
       expect(repo.detailGates, hasLength(1));
       expect(repo.reactionGates, hasLength(1));
       expect(repo.relatedGates, hasLength(1));
-      // Write side effects and detail-dependent reads wait for detail().
+      expect(profiles.gets, hasLength(1));
+      expect(profiles.requestedIds, [summary.authorId]);
+      // Write side effects wait for detail().
       expect(userCenter.recordedIds, isEmpty);
-      expect(profiles.gets, isEmpty);
 
       // Complete reactionStatus BEFORE detail() resolves.
       repo.reactionGates.single.complete((liked: true, collected: true));
@@ -335,15 +338,19 @@ void main() {
 
       expect(model.error, isNotNull);
       expect(userCenter.recordedIds, isEmpty);
-      expect(profiles.gets, isEmpty);
+      expect(profiles.gets, hasLength(1));
 
       // Start a new load, then switch identity before any gate completes.
       final supersededLoad = model.load();
       final staleDetail = repo.detailGates.last;
       final staleReaction = repo.reactionGates.last;
       final staleRelated = repo.relatedGates.last;
+      final staleAuthor = profiles.gets.last;
 
       await session.login('second', 'password');
+      staleAuthor.complete(
+        const UserProfile(1, '旧账号作者', '', '', '', isFollowing: true),
+      );
       staleReaction.complete((liked: true, collected: true));
       staleRelated.complete([
         Resource(
@@ -365,6 +372,8 @@ void main() {
       expect(model.resource.isLiked, isFalse);
       expect(model.resource.isFavorited, isFalse);
       expect(model.related, isEmpty);
+      expect(model.author, isNull);
+      expect(model.following, isFalse);
     },
   );
 
@@ -727,6 +736,219 @@ Stale episode 2 caption
       await session.login('first', 'password');
       await Future<void>.delayed(Duration.zero);
       expect(ep2Room.disposed, isTrue);
+    },
+  );
+
+  test(
+    'prefetches author profile concurrently before detail completes without duplicating when authorId matches',
+    () async {
+      final session = Session(AccountFixture(), MemoryTokenStore());
+      final repo = GatedResourceRepo();
+      final profiles = GatedProfiles();
+      final summary = DemoResourceRepository.resources.first;
+      expect(summary.authorId, greaterThan(0));
+      final model = ResourceDetailViewModel(
+        repo,
+        summary,
+        session,
+        profiles: profiles,
+      );
+      addTearDown(() {
+        model.dispose();
+        session.dispose();
+      });
+
+      final loadFuture = model.load();
+
+      // Author profile fetch must start immediately before detail() resolves.
+      expect(repo.detailGates, hasLength(1));
+      expect(profiles.gets, hasLength(1));
+      expect(profiles.requestedIds, [summary.authorId]);
+
+      // Complete author fetch BEFORE detail() resolves.
+      profiles.gets.single.complete(
+        UserProfile(
+          summary.authorId,
+          '并发作者',
+          '',
+          '',
+          '',
+          followers: 120,
+          posts: 8,
+          isFollowing: true,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(model.author?.name, '并发作者');
+      expect(model.following, isTrue);
+      expect(model.followers, 120);
+
+      // Complete detail() with the same authorId -> must not re-fetch or reset.
+      repo.detailGates.single.complete(summary);
+      repo.relatedGates.single.complete(const []);
+      await loadFuture;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(profiles.gets, hasLength(1));
+      expect(profiles.requestedIds, [summary.authorId]);
+      expect(model.author?.name, '并发作者');
+      expect(model.following, isTrue);
+    },
+  );
+
+  test(
+    'deep link stub with initialAuthorId == 0 waits for detail before loading author',
+    () async {
+      final session = Session(AccountFixture(), MemoryTokenStore());
+      final repo = GatedResourceRepo();
+      final profiles = GatedProfiles();
+      final stub = Resource(
+        id: 101,
+        title: '',
+        cover: '',
+        author: '',
+        authorId: 0,
+        avatar: '',
+        kind: ResourceKind.article,
+      );
+      final model = ResourceDetailViewModel(
+        repo,
+        stub,
+        session,
+        profiles: profiles,
+      );
+      addTearDown(() {
+        model.dispose();
+        session.dispose();
+      });
+
+      final loadFuture = model.load();
+
+      // No author fetch until detail() reveals a positive authorId.
+      expect(repo.detailGates, hasLength(1));
+      expect(profiles.gets, isEmpty);
+
+      repo.detailGates.single.complete(
+        Resource(
+          id: 101,
+          title: '深链文章',
+          cover: '',
+          author: '深链作者',
+          authorId: 42,
+          avatar: '',
+          kind: ResourceKind.article,
+        ),
+      );
+      repo.relatedGates.single.complete(const []);
+      await loadFuture;
+
+      expect(profiles.gets, hasLength(1));
+      expect(profiles.requestedIds, [42]);
+
+      profiles.gets.single.complete(
+        const UserProfile(
+          42,
+          '深链作者',
+          '',
+          '',
+          '',
+          followers: 55,
+          posts: 3,
+          isFollowing: false,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(model.author?.id, 42);
+      expect(model.author?.name, '深链作者');
+      expect(model.followers, 55);
+    },
+  );
+
+  test(
+    'reconciles author state when detail returns a different authorId and ignores late stale prefetch',
+    () async {
+      final session = Session(AccountFixture(), MemoryTokenStore());
+      final repo = GatedResourceRepo();
+      final profiles = GatedProfiles();
+      final summary = Resource(
+        id: 202,
+        title: '摘要标题',
+        cover: '',
+        author: '旧作者',
+        authorId: 10,
+        avatar: '',
+        kind: ResourceKind.article,
+      );
+      final model = ResourceDetailViewModel(
+        repo,
+        summary,
+        session,
+        profiles: profiles,
+      );
+      addTearDown(() {
+        model.dispose();
+        session.dispose();
+      });
+
+      final loadFuture = model.load();
+      expect(profiles.requestedIds, [10]);
+      final stalePrefetch = profiles.gets.single;
+
+      // detail() returns a different authorId (20).
+      repo.detailGates.single.complete(
+        Resource(
+          id: 202,
+          title: '详情标题',
+          cover: '',
+          author: '新作者',
+          authorId: 20,
+          avatar: '',
+          kind: ResourceKind.article,
+        ),
+      );
+      repo.relatedGates.single.complete(const []);
+      await loadFuture;
+
+      expect(model.author, isNull);
+      expect(model.following, isFalse);
+      expect(profiles.requestedIds, [10, 20]);
+
+      // Complete the new author fetch first, then complete the stale initial prefetch.
+      profiles.gets.last.complete(
+        const UserProfile(
+          20,
+          '新作者',
+          '',
+          '',
+          '',
+          followers: 88,
+          posts: 5,
+          isFollowing: true,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(model.author?.id, 20);
+      expect(model.following, isTrue);
+
+      stalePrefetch.complete(
+        const UserProfile(
+          10,
+          '旧作者',
+          '',
+          '',
+          '',
+          followers: 1,
+          posts: 1,
+          isFollowing: false,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      // Late stale response must not overwrite the resolved author.
+      expect(model.author?.id, 20);
+      expect(model.author?.name, '新作者');
+      expect(model.following, isTrue);
     },
   );
 }
