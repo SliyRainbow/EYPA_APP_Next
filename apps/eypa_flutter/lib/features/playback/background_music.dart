@@ -77,9 +77,6 @@ class BackgroundMusic extends ChangeNotifier {
     return (position.inMilliseconds / total).clamp(0.0, 1.0);
   }
 
-  bool hasPlayerFor(int resourceId) =>
-      _player != null && _resource?.id == resourceId;
-
   // Handoff happens during route disposal. Avoid dirtying the shell while
   // Flutter is finalizing the element tree.
   void _changed() {

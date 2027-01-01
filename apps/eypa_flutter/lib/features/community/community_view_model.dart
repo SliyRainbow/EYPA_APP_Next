@@ -91,12 +91,6 @@ class CommunityViewModel extends PagedListViewModel<CommunityPost> {
     return boards.where((b) => b.slug == slug).firstOrNull;
   }
 
-  ForumSubject? get selectedSubject {
-    final id = subjectId;
-    if (id == null) return null;
-    return subjects.where((s) => s.id == id).firstOrNull;
-  }
-
   Future<void> initializeCommunity() async {
     await Future.wait([loadBoards(), _loadDiscovery()]);
   }

@@ -101,12 +101,10 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
   FollowingFeedSource _followingSource = FollowingFeedSource.all;
   int? _followingAuthorId;
   List<UserProfile> _followingAuthors = const [];
-  bool _followingAuthorsLoading = false;
   bool _followingAuthorsLoaded = false;
   int _followingAuthorsRevision = 0;
   int _followingAuthorsLoadedGeneration = -1;
   bool _followingAnyone = true;
-  bool _followingLoaded = false;
   List<SuggestedCreator> _suggestedCreators = const [];
   bool _suggestedCreatorsLoading = false;
   String? _suggestedCreatorsError;
@@ -118,7 +116,6 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
   FollowingFeedSource get followingSource => _followingSource;
   int? get followingAuthorId => _followingAuthorId;
   List<UserProfile> get followingAuthors => _followingAuthors;
-  bool get followingAuthorsLoading => _followingAuthorsLoading;
   UserProfile? get selectedFollowingAuthor {
     final id = _followingAuthorId;
     if (id == null) return null;
@@ -129,7 +126,6 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
   }
 
   bool get followingAnyone => _followingAnyone;
-  bool get followingLoaded => _followingLoaded;
   List<SuggestedCreator> get suggestedCreators => _suggestedCreators;
   bool get suggestedCreatorsLoading => _suggestedCreatorsLoading;
   String? get suggestedCreatorsError => _suggestedCreatorsError;
@@ -152,7 +148,6 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     }
     if (page == 1) {
       _followingAnyone = result.followingAnyone;
-      _followingLoaded = true;
       notifyListeners();
       if (result.followingAnyone) {
         unawaited(loadFollowingAuthors());
@@ -196,8 +191,6 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
       return;
     }
     final rev = ++_followingAuthorsRevision;
-    _followingAuthorsLoading = true;
-    notifyListeners();
     try {
       final slice = await repo.relations(userId, 1, UserRelation.following);
       if (_closed ||
@@ -220,7 +213,6 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
       _followingAuthorsLoaded = false;
     } finally {
       if (!_closed && rev == _followingAuthorsRevision) {
-        _followingAuthorsLoading = false;
         notifyListeners();
       }
     }
@@ -392,12 +384,10 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     }
     _followingAuthorId = null;
     _followingAuthors = const [];
-    _followingAuthorsLoading = false;
     _followingAuthorsLoaded = false;
     _followingAuthorsRevision++;
     _followingAuthorsLoadedGeneration = -1;
     _followingAnyone = true;
-    _followingLoaded = false;
     _suggestionsRevision++;
     _suggestionsLoaded = false;
     _suggestionsLoadedGeneration = -1;

@@ -49,7 +49,6 @@ class LiteratureReaderViewModel extends SessionViewModel {
   bool _dirtyProgress = false;
   LiteratureReadingProgress? _lastPersistedProgress;
 
-  double get currentScrollRatio => _currentScrollRatio;
   double? get pendingScrollRatio => _pendingScrollRatio;
 
   double? consumePendingScrollRatio() {
