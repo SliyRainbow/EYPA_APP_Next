@@ -259,4 +259,81 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'app lifecycle pause and exit flush pending playback resume position to PreferencesStore',
+    (tester) async {
+      final store = _CountingPreferencesStore();
+      final deps = AppDependencies.create(demo: true, preferencesStore: store);
+      addTearDown(deps.dispose);
+
+      await tester.pumpWidget(
+        EypaApp(dependencies: deps, restoreSession: false),
+      );
+      await tester.pumpAndSettle();
+
+      deps.settings.saveResumePosition(
+        'ep:lifecycle',
+        const Duration(seconds: 75),
+        duration: const Duration(minutes: 5),
+      );
+      expect(store.writeCount, 0);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      expect(store.writeCount, 1);
+
+      final restoredAfterPause = AppSettings(store: store);
+      addTearDown(restoredAfterPause.dispose);
+      await restoredAfterPause.restore();
+      expect(
+        restoredAfterPause.resumePositionFor(
+          'ep:lifecycle',
+          duration: const Duration(minutes: 5),
+        ),
+        const Duration(seconds: 75),
+      );
+
+      // Resume, record a new resume position, and verify detached flushes it.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+
+      deps.settings.saveResumePosition(
+        'ep:lifecycle',
+        const Duration(seconds: 120),
+        duration: const Duration(minutes: 5),
+      );
+      expect(store.writeCount, 1);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.detached);
+      await tester.pump();
+      expect(store.writeCount, 2);
+
+      // Resume, record another resume position, and verify EypaApp.dispose flushes it.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+
+      deps.settings.saveResumePosition(
+        'ep:lifecycle',
+        const Duration(seconds: 180),
+        duration: const Duration(minutes: 5),
+      );
+      expect(store.writeCount, 2);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(store.writeCount, 3);
+
+      final restoredAfterExit = AppSettings(store: store);
+      addTearDown(restoredAfterExit.dispose);
+      await restoredAfterExit.restore();
+      expect(
+        restoredAfterExit.resumePositionFor(
+          'ep:lifecycle',
+          duration: const Duration(minutes: 5),
+        ),
+        const Duration(seconds: 180),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

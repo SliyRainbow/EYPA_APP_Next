@@ -777,6 +777,7 @@ void main() {
           findsNothing,
         );
         expect(settings.resumePositionFor('ep:101'), isNull);
+        await tester.pump(AppSettings.defaultPersistDebounce);
       },
     );
 
