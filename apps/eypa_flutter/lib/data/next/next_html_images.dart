@@ -1,5 +1,8 @@
 import 'dart:convert';
 import 'package:html/dom.dart' as dom;
+import '../../core/network/api_client.dart';
+import '../../domain/models/user_center.dart';
+import 'next_media_uploader.dart';
 
 /// Allows absolute `http(s)` URLs (without whitespace or HTML delimiter
 /// characters) or internal `/api/v1/media/...` paths without path traversal.
@@ -14,6 +17,41 @@ bool isSafeNextImageUrl(String rawUrl) {
   if (url.isEmpty || url.startsWith('//')) return false;
   return _safeHttpImagePattern.hasMatch(url) ||
       _safeInternalMediaPattern.hasMatch(url);
+}
+
+/// Uploads [image] as a public image and ensures the returned URL satisfies
+/// [isSafeNextImageUrl].
+Future<String> uploadSafeNextPublicImage(
+  NextMediaUploader uploader,
+  UploadableImage image,
+) async {
+  final url = await uploader.uploadPublicImage(image);
+  if (!isSafeNextImageUrl(url)) {
+    throw const ApiException('服务器返回了无效的图片地址');
+  }
+  return url;
+}
+
+/// Validates an attachment URL list against [maxCount] and [isSafeNextImageUrl],
+/// trimming surrounding whitespace and skipping empty entries.
+List<String> validateNextImageUrls(
+  List<String> images, {
+  required int maxCount,
+  required String maxCountMessage,
+}) {
+  if (images.length > maxCount) {
+    throw ApiException(maxCountMessage);
+  }
+  final valid = <String>[];
+  for (final raw in images) {
+    final url = raw.trim();
+    if (url.isEmpty) continue;
+    if (!isSafeNextImageUrl(url)) {
+      throw const ApiException('包含无效的图片地址');
+    }
+    valid.add(url);
+  }
+  return valid;
 }
 
 /// Extracts safe non-smiley `<img>` URLs from [fragment] in document order.

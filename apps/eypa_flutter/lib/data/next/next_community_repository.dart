@@ -76,22 +76,6 @@ class NextCommunityRepository implements CommunityRepository {
     return (fragment.text ?? '').trim();
   }
 
-  static List<String> _validateTopicImages(List<String> images) {
-    if (images.length > maxTopicImages) {
-      throw const ApiException('最多上传 6 张图片');
-    }
-    final valid = <String>[];
-    for (final raw in images) {
-      final url = raw.trim();
-      if (url.isEmpty) continue;
-      if (!isSafeNextImageUrl(url)) {
-        throw const ApiException('包含无效的图片地址');
-      }
-      valid.add(url);
-    }
-    return valid;
-  }
-
   static String _paragraphsToHtml(
     String rawBody, {
     List<String> images = const [],
@@ -474,13 +458,8 @@ class NextCommunityRepository implements CommunityRepository {
   }
 
   @override
-  Future<String> uploadTopicImage(UploadableImage image) async {
-    final url = await _uploader.uploadPublicImage(image);
-    if (!isSafeNextImageUrl(url)) {
-      throw const ApiException('服务器返回了无效的图片地址');
-    }
-    return url;
-  }
+  Future<String> uploadTopicImage(UploadableImage image) =>
+      uploadSafeNextPublicImage(_uploader, image);
 
   @override
   Future<CommunityPost> createTopic(CreateForumTopic draft) async {
@@ -489,7 +468,11 @@ class NextCommunityRepository implements CommunityRepository {
       throw const ApiException('帖子标题需在 2 到 120 个字符之间');
     }
     final rawBody = draft.content.trim();
-    final validImages = _validateTopicImages(draft.images);
+    final validImages = validateNextImageUrls(
+      draft.images,
+      maxCount: maxTopicImages,
+      maxCountMessage: '最多上传 6 张图片',
+    );
     if (rawBody.isEmpty && validImages.isEmpty) {
       throw const ApiException('请填写帖子正文内容');
     }
@@ -551,7 +534,11 @@ class NextCommunityRepository implements CommunityRepository {
     final content = patch.content?.trim();
     final validImages = patch.images == null
         ? null
-        : _validateTopicImages(patch.images!);
+        : validateNextImageUrls(
+            patch.images!,
+            maxCount: maxTopicImages,
+            maxCountMessage: '最多上传 6 张图片',
+          );
     final hasContentUpdate = content != null || validImages != null;
     if (hasContentUpdate &&
         (content == null || content.isEmpty) &&
