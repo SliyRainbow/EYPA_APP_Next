@@ -192,5 +192,102 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'toggles clear icon reactively from controller without rebuilding parent or sibling widgets',
+      (tester) async {
+        final controller = TextEditingController();
+        addTearDown(controller.dispose);
+        var parentBuilds = 0;
+        var clearCalls = 0;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (context) {
+                  parentBuilds++;
+                  return Column(
+                    children: [
+                      ResourceFilterBar(
+                        controller: controller,
+                        hintText: '搜索作品…',
+                        showClear: false,
+                        selectedType: null,
+                        searchFieldKey: const ValueKey('reactive-search-field'),
+                        onChanged: (_) {},
+                        onSubmitted: (_) {},
+                        onClear: () {
+                          clearCalls++;
+                          controller.clear();
+                        },
+                        onSelectType: (_) {},
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+
+        expect(parentBuilds, 1);
+        expect(find.byTooltip('清除搜索'), findsNothing);
+
+        final searchField = find.byKey(const ValueKey('reactive-search-field'));
+
+        // Whitespace-only input keeps clear button hidden without parent rebuild.
+        await tester.enterText(searchField, '   ');
+        await tester.pump();
+        expect(find.byTooltip('清除搜索'), findsNothing);
+        expect(parentBuilds, 1);
+
+        // Typing characters shows clear button immediately without parent rebuild.
+        await tester.enterText(searchField, '暮');
+        await tester.pump();
+        expect(find.byTooltip('清除搜索'), findsOneWidget);
+        expect(parentBuilds, 1);
+
+        await tester.enterText(searchField, '暮光');
+        await tester.pump();
+        expect(find.byTooltip('清除搜索'), findsOneWidget);
+        expect(parentBuilds, 1);
+
+        // Tapping clear hides clear button immediately without parent rebuild.
+        await tester.tap(find.byTooltip('清除搜索'));
+        await tester.pump();
+        expect(clearCalls, 1);
+        expect(controller.text, isEmpty);
+        expect(find.byTooltip('清除搜索'), findsNothing);
+        expect(parentBuilds, 1);
+      },
+    );
+
+    testWidgets(
+      'keeps clear icon visible when showClear is true even if controller text is empty',
+      (tester) async {
+        final controller = TextEditingController();
+        addTearDown(controller.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ResourceFilterBar(
+                controller: controller,
+                hintText: '搜索作品…',
+                showClear: true,
+                selectedType: null,
+                onChanged: (_) {},
+                onSubmitted: (_) {},
+                onClear: () {},
+                onSelectType: (_) {},
+              ),
+            ),
+          ),
+        );
+
+        expect(find.byTooltip('清除搜索'), findsOneWidget);
+      },
+    );
   });
 }

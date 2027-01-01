@@ -197,7 +197,6 @@ class _HistoryScreenState extends State<HistoryScreen>
   }
 
   void _onSearchChanged(String raw) {
-    setState(() {});
     _debounce.run(() {
       if (!mounted) return;
       _applyKeyword(raw);
@@ -220,8 +219,8 @@ class _HistoryScreenState extends State<HistoryScreen>
     _debounce.cancel();
     _search.clear();
     final hadKeyword = _keyword != null;
-    setState(() => _keyword = null);
     if (hadKeyword) {
+      setState(() => _keyword = null);
       unawaited(_list.refresh(discard: true));
     }
   }
@@ -296,9 +295,6 @@ class _HistoryScreenState extends State<HistoryScreen>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final showClearSearch =
-        normalizeResourceFilterKeyword(_search.text) != null ||
-        _keyword != null;
     return ListenableBuilder(
       listenable: _list,
       builder: (context, _) => Scaffold(
@@ -454,7 +450,7 @@ class _HistoryScreenState extends State<HistoryScreen>
                       ResourceFilterBar(
                         controller: _search,
                         hintText: '搜索浏览历史标题…',
-                        showClear: showClearSearch,
+                        showClear: _keyword != null,
                         selectedType: _selectedType,
                         kinds: _filterKinds,
                         onChanged: _onSearchChanged,

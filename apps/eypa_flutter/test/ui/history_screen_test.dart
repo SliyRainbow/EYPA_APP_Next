@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:eypa/app/app_dependencies.dart';
 import 'package:eypa/data/demo/demo_repositories.dart';
 import 'package:eypa/design_system/app_theme.dart';
+import 'package:eypa/design_system/components/paged_list.dart';
 import 'package:eypa/domain/models/page_slice.dart';
 import 'package:eypa/domain/models/recommendation_preferences.dart';
 import 'package:eypa/domain/models/resource.dart';
@@ -250,6 +251,89 @@ void main() {
       // Let debounce timer complete cleanly before test teardown.
       await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'toggles search clear icon on intermediate keystrokes without rebuilding Scaffold or PagedList',
+    (tester) async {
+      final repo = _FakeHistoryRepository([
+        _entry(1, '星光视频第一集', ResourceKind.video),
+        _entry(2, '暮光交响曲', ResourceKind.music),
+      ]);
+
+      await _pumpHistory(tester, repo);
+
+      final scaffoldBefore = tester.widget<Scaffold>(find.byType(Scaffold));
+      final pagedListBefore = tester.widget<PagedList<ViewHistoryItem>>(
+        find.byType(PagedList<ViewHistoryItem>),
+      );
+      final searchField = find.byKey(const ValueKey('history-search-field'));
+
+      expect(find.byTooltip('清除搜索'), findsNothing);
+
+      // Typing intermediate characters toggles clear icon immediately without
+      // rebuilding the screen scaffold or PagedList.
+      await tester.enterText(searchField, '暮');
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.byTooltip('清除搜索'), findsOneWidget);
+      expect(
+        identical(
+          tester.widget<Scaffold>(find.byType(Scaffold)),
+          scaffoldBefore,
+        ),
+        isTrue,
+      );
+      expect(
+        identical(
+          tester.widget<PagedList<ViewHistoryItem>>(
+            find.byType(PagedList<ViewHistoryItem>),
+          ),
+          pagedListBefore,
+        ),
+        isTrue,
+      );
+
+      await tester.enterText(searchField, '暮光');
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.byTooltip('清除搜索'), findsOneWidget);
+      expect(
+        identical(
+          tester.widget<Scaffold>(find.byType(Scaffold)),
+          scaffoldBefore,
+        ),
+        isTrue,
+      );
+      expect(
+        identical(
+          tester.widget<PagedList<ViewHistoryItem>>(
+            find.byType(PagedList<ViewHistoryItem>),
+          ),
+          pagedListBefore,
+        ),
+        isTrue,
+      );
+
+      // Clearing before debounce hides clear icon without rebuilding Scaffold or PagedList.
+      await tester.tap(find.byTooltip('清除搜索'));
+      await tester.pump();
+      expect(find.byTooltip('清除搜索'), findsNothing);
+      expect(
+        identical(
+          tester.widget<Scaffold>(find.byType(Scaffold)),
+          scaffoldBefore,
+        ),
+        isTrue,
+      );
+      expect(
+        identical(
+          tester.widget<PagedList<ViewHistoryItem>>(
+            find.byType(PagedList<ViewHistoryItem>),
+          ),
+          pagedListBefore,
+        ),
+        isTrue,
+      );
     },
   );
 

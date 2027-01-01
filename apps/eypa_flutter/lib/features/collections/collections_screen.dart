@@ -72,7 +72,6 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
   }
 
   void _onSearchChanged(String raw) {
-    setState(() {});
     _debounce.run(() {
       if (!mounted) return;
       unawaited(widget.model.setKeyword(raw));
@@ -87,7 +86,6 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
   void _clearSearch() {
     _debounce.cancel();
     _search.clear();
-    setState(() {});
     unawaited(widget.model.setKeyword(null));
   }
 
@@ -99,7 +97,6 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
   void _resetFilters() {
     _debounce.cancel();
     _search.clear();
-    setState(() {});
     unawaited(widget.model.resetFilters());
   }
 
@@ -388,13 +385,10 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
   Widget _buildFilterControls(BuildContext context) {
     final model = widget.model;
     final scheme = Theme.of(context).colorScheme;
-    final showClearSearch =
-        normalizeResourceFilterKeyword(_search.text) != null ||
-        model.keyword != null;
     return ResourceFilterBar(
       controller: _search,
       hintText: '搜索收藏作品标题或标签…',
-      showClear: showClearSearch,
+      showClear: model.keyword != null,
       selectedType: model.selectedType,
       kinds: ResourceKind.values,
       onChanged: _onSearchChanged,
