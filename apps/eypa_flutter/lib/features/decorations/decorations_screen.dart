@@ -47,6 +47,8 @@ class _DecorationsScreenState extends State<DecorationsScreen>
   DecorationKind? _kindFilter;
   late final PagedListViewModel<DecorationItem> _shopModel;
   List<WardrobeItem> _wardrobe = const [];
+  Map<int, WardrobeItem> _wardrobeByItemId = const {};
+  List<WardrobeItem> _filteredWardrobe = const [];
   bool _wardrobeLoading = false;
   String? _wardrobeError;
   bool _busy = false;
@@ -73,10 +75,36 @@ class _DecorationsScreenState extends State<DecorationsScreen>
   @override
   void onSessionGenerationChanged() {
     _busy = false;
-    _wardrobe = const [];
+    _setWardrobe(const []);
     _wardrobeError = null;
     unawaited(_shopModel.refresh(discard: true));
     unawaited(_loadWardrobe());
+  }
+
+  void _setWardrobe(List<WardrobeItem> next) {
+    _wardrobe = next;
+    if (next.isEmpty) {
+      _wardrobeByItemId = const {};
+      _filteredWardrobe = const [];
+      return;
+    }
+    final index = <int, WardrobeItem>{};
+    for (final entry in next) {
+      index.putIfAbsent(entry.item.id, () => entry);
+    }
+    _wardrobeByItemId = index;
+    _rebuildFilteredWardrobe();
+  }
+
+  void _rebuildFilteredWardrobe() {
+    final filter = _kindFilter;
+    if (_wardrobe.isEmpty) {
+      _filteredWardrobe = const [];
+      return;
+    }
+    _filteredWardrobe = filter == null
+        ? _wardrobe
+        : _wardrobe.where((w) => w.item.kind == filter).toList(growable: false);
   }
 
   @override
@@ -107,7 +135,7 @@ class _DecorationsScreenState extends State<DecorationsScreen>
     if (!widget.session.isLoggedIn || widget.demo) {
       if (mounted) {
         setState(() {
-          _wardrobe = const [];
+          _setWardrobe(const []);
           _wardrobeLoading = false;
           _wardrobeError = null;
         });
@@ -123,7 +151,7 @@ class _DecorationsScreenState extends State<DecorationsScreen>
       final result = await widget.repository.myWardrobe();
       if (!mounted || owner != widget.session.generation) return;
       setState(() {
-        _wardrobe = result;
+        _setWardrobe(result);
         _wardrobeLoading = false;
       });
     } catch (exception) {
@@ -137,7 +165,10 @@ class _DecorationsScreenState extends State<DecorationsScreen>
 
   void _setKindFilter(DecorationKind? next) {
     if (_kindFilter == next) return;
-    setState(() => _kindFilter = next);
+    setState(() {
+      _kindFilter = next;
+      _rebuildFilteredWardrobe();
+    });
     unawaited(_shopModel.refresh(discard: true));
   }
 
@@ -420,7 +451,7 @@ class _DecorationsScreenState extends State<DecorationsScreen>
       skeletonBuilder: (_) =>
           const ProductCardSkeleton(showTrailingPill: true, radius: 18),
       itemBuilder: (context, item) {
-        final owned = _wardrobe.where((w) => w.item.id == item.id).firstOrNull;
+        final owned = _wardrobeByItemId[item.id];
         final permanentOwned = owned != null && owned.isPermanent;
         final pricePoints = item.pricePoints;
         final priceText = pricePoints != null ? '$pricePoints 积分' : '暂未定价';
@@ -525,9 +556,7 @@ class _DecorationsScreenState extends State<DecorationsScreen>
     if (_wardrobeError != null) {
       return StatePanel(message: _wardrobeError!, action: _refreshWardrobe);
     }
-    final filtered = _wardrobe
-        .where((w) => _kindFilter == null || w.item.kind == _kindFilter)
-        .toList(growable: false);
+    final filtered = _filteredWardrobe;
     if (filtered.isEmpty) {
       return RefreshIndicator(
         onRefresh: _refreshWardrobe,
