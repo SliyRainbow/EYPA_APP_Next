@@ -6,6 +6,7 @@ import '../../domain/models/resource.dart';
 import '../../platform/playback/media_session_service.dart';
 import '../../platform/playback/playback_adapter.dart';
 import 'music_shuffle_queue.dart';
+import 'music_track_completion.dart';
 
 /// Detached active music player returned to a reopened detail route.
 typedef ReattachedMusicPlayer = ({
@@ -24,10 +25,12 @@ class BackgroundMusic extends ChangeNotifier {
     : _shuffleQueue = MusicShuffleQueue(random: random);
   final MediaSessionService _service;
   final MusicShuffleQueue _shuffleQueue;
+  final MusicTrackCompletionTracker _completionTracker =
+      MusicTrackCompletionTracker();
   PlaybackAdapter? _player;
   Resource? _resource;
   List<Episode> _tracks = const [];
-  int _index = 0, _revision = 0, _completedRevision = -1;
+  int _index = 0, _revision = 0;
   MusicRepeatMode _repeatMode = MusicRepeatMode.off;
   bool _autoPlayNext = false;
   MediaSessionMetadata? _metadata;
@@ -125,7 +128,7 @@ class BackgroundMusic extends ChangeNotifier {
       order: shuffleOrder,
       cursor: shuffleCursor,
     );
-    _completedRevision = -1;
+    _completionTracker.reset();
     _selecting = false;
     _player = player;
     _metadata = metadata;
@@ -171,7 +174,7 @@ class BackgroundMusic extends ChangeNotifier {
     final shuffleOrder = _shuffleQueue.order;
     final shuffleCursor = _shuffleQueue.cursor;
     _revision++;
-    _completedRevision = -1;
+    _completionTracker.reset();
     _selecting = false;
     _repeatMode = MusicRepeatMode.off;
     _autoPlayNext = false;
@@ -242,7 +245,7 @@ class BackgroundMusic extends ChangeNotifier {
       return;
     }
     final token = ++_revision;
-    _completedRevision = -1;
+    _completionTracker.reset();
     _selecting = true;
     _index = index;
     _shuffleQueue.selectTrack(index);
@@ -292,50 +295,41 @@ class BackgroundMusic extends ChangeNotifier {
     }
   }
 
-  Future<void> _restartCurrentTrack(PlaybackAdapter player) async {
+  Future<void> _restartCurrentTrack(PlaybackAdapter player) {
     final token = _revision;
-    await player.seek(Duration.zero);
-    if (_closed || token != _revision || !identical(_player, player)) return;
-    if (player.initialized && player.error == null) {
-      await player.play();
-    }
+    return restartMusicTrack(
+      player,
+      isStillActive: () =>
+          !_closed && token == _revision && identical(_player, player),
+    );
   }
 
   bool _checkTrackCompletion(PlaybackAdapter player) {
     if (_selecting) return false;
-    if (!player.isAtTrackEnd) {
-      if (player.isBeforeCompletionResetWindow) {
-        _completedRevision = -1;
-      }
-      return false;
-    }
-
-    if (_completedRevision == _revision) return false;
-
-    switch (_repeatMode) {
-      case MusicRepeatMode.one:
+    final action = _completionTracker.check(
+      player,
+      revision: _revision,
+      repeatMode: _repeatMode,
+      autoPlayNext: _autoPlayNext,
+      hasNext: _shuffleQueue.hasNext(_index),
+      canWrapToFirst: _shuffleQueue.trackCount >= 2,
+      hasTracks: _tracks.isNotEmpty,
+    );
+    switch (action) {
+      case MusicTrackCompletionAction.none:
         return false;
-      case MusicRepeatMode.all:
-        if (_tracks.isEmpty) return false;
-        _completedRevision = _revision;
-        final nextIndex = _shuffleQueue.next(_index);
-        if (nextIndex != null) {
-          unawaited(_select(nextIndex));
-          return true;
-        }
-        final wrappedIndex = _shuffleQueue.wrapForRepeatAll(_index);
-        if (wrappedIndex != null) {
-          unawaited(_select(wrappedIndex));
-          return true;
-        }
-        unawaited(_restartCurrentTrack(player));
-        return true;
-      case MusicRepeatMode.off:
-        if (!_autoPlayNext) return false;
+      case MusicTrackCompletionAction.next:
         final nextIndex = _shuffleQueue.next(_index);
         if (nextIndex == null) return false;
-        _completedRevision = _revision;
         unawaited(_select(nextIndex));
+        return true;
+      case MusicTrackCompletionAction.wrapToFirst:
+        final wrappedIndex = _shuffleQueue.wrapForRepeatAll(_index);
+        if (wrappedIndex == null) return false;
+        unawaited(_select(wrappedIndex));
+        return true;
+      case MusicTrackCompletionAction.restartCurrent:
+        unawaited(_restartCurrentTrack(player));
         return true;
     }
   }
@@ -393,7 +387,7 @@ class BackgroundMusic extends ChangeNotifier {
     final player = _player;
     if (player == null) return;
     _revision++;
-    _completedRevision = -1;
+    _completionTracker.reset();
     _selecting = false;
     _repeatMode = MusicRepeatMode.off;
     _autoPlayNext = false;
