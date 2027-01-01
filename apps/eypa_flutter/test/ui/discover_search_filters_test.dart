@@ -1,7 +1,9 @@
 import 'package:eypa/data/demo/demo_repositories.dart';
+import 'package:eypa/domain/models/community_post.dart';
 import 'package:eypa/domain/models/content_section.dart';
 import 'package:eypa/domain/models/page_slice.dart';
 import 'package:eypa/domain/models/resource.dart';
+import 'package:eypa/domain/models/user_profile.dart';
 import 'package:eypa/features/discover/discover_screen.dart';
 import 'package:eypa/features/discover/discover_view_model.dart';
 import 'package:flutter/material.dart';
@@ -10,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../support/ui_dependencies.dart';
 
 class _RecordingSearchRepository extends DemoResourceRepository {
+  final pageCalls = <({int page, String? query, int? category})>[];
   final searchCalls =
       <
         ({
@@ -22,6 +25,12 @@ class _RecordingSearchRepository extends DemoResourceRepository {
           List<String> excludeTags,
         })
       >[];
+
+  @override
+  Future<PageSlice<Resource>> page(int page, {String? query, int? category}) {
+    pageCalls.add((page: page, query: query, category: category));
+    return super.page(page, query: query, category: category);
+  }
 
   @override
   Future<PageSlice<Resource>> searchAll(
@@ -275,4 +284,117 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'DiscoverScreen does not fetch resources when searching topics or users, and fetches fresh resources on return to content scope',
+    (tester) async {
+      _setViewport(tester, const Size(420, 860));
+      final repo = _RecordingSearchRepository();
+      final community = _RecordingCommunityRepository();
+      final profiles = _RecordingProfileRepository();
+      final model = DiscoverViewModel(
+        repo,
+        community: community,
+        profiles: profiles,
+      );
+      final deps = testDependencies();
+      addTearDown(deps.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DiscoverScreen(
+              model: model,
+              images: deps.images,
+              openResource: (_) {},
+              openTopic: (_) {},
+              openUser: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('搜索'));
+      await tester.pumpAndSettle();
+
+      // Switch to Topics scope before typing.
+      final topicChip = find.widgetWithText(ChoiceChip, '帖子');
+      await tester.ensureVisible(topicChip);
+      await tester.tap(topicChip);
+      await tester.pumpAndSettle();
+
+      repo.pageCalls.clear();
+      repo.searchCalls.clear();
+
+      // 1) Debounced typing in Topics scope -> 0 resource search calls.
+      await tester.enterText(find.byType(TextField), '小马');
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.pumpAndSettle();
+      expect(repo.pageCalls, isEmpty);
+      expect(repo.searchCalls, isEmpty);
+      expect(community.topicQueries, ['小马']);
+
+      // 2) Submitting in Topics scope -> still 0 resource search calls.
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      expect(repo.pageCalls, isEmpty);
+      expect(repo.searchCalls, isEmpty);
+      expect(community.topicQueries, ['小马', '小马']);
+
+      // 3) Switching to Users scope -> still 0 resource search calls.
+      final userChip = find.widgetWithText(ChoiceChip, '用户');
+      await tester.ensureVisible(userChip);
+      await tester.tap(userChip);
+      await tester.pumpAndSettle();
+      expect(repo.pageCalls, isEmpty);
+      expect(repo.searchCalls, isEmpty);
+      expect(profiles.userQueries, ['小马']);
+
+      // 4) Switching back to All Works -> exactly 1 fresh resource search call.
+      final allWorksChip = find.widgetWithText(ChoiceChip, '全部作品');
+      await tester.ensureVisible(allWorksChip);
+      await tester.tap(allWorksChip);
+      await tester.pumpAndSettle();
+      expect(repo.pageCalls, hasLength(1));
+      expect(repo.pageCalls.single.query, '小马');
+      expect(repo.pageCalls.single.category, isNull);
+      expect(repo.searchCalls, isEmpty);
+
+      // 5) Switching to a category scope -> 1 fresh category resource search.
+      final videoChip = find.widgetWithText(ChoiceChip, '视频');
+      await tester.ensureVisible(videoChip);
+      await tester.tap(videoChip);
+      await tester.pumpAndSettle();
+      expect(repo.pageCalls, hasLength(2));
+      expect(repo.pageCalls.last.query, '小马');
+      expect(repo.pageCalls.last.category, ResourceKind.video.index);
+
+      // 6) Closing search restores browse feed cleanly.
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(model.query, isNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}
+
+class _RecordingCommunityRepository extends DemoCommunityRepository {
+  final topicQueries = <String>[];
+
+  @override
+  Future<PageSlice<CommunityPost>> searchTopics(int page, String query) {
+    topicQueries.add(query);
+    return super.searchTopics(page, query);
+  }
+}
+
+class _RecordingProfileRepository extends DemoProfileRepository {
+  final userQueries = <String>[];
+
+  @override
+  Future<PageSlice<UserProfile>> searchUsers(int page, String query) {
+    userQueries.add(query);
+    return super.searchUsers(page, query);
+  }
 }

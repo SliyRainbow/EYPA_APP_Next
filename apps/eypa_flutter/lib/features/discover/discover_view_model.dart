@@ -333,7 +333,10 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     return _allTaxonomy.where((t) => t.kind == kind).toList(growable: false);
   }
 
-  bool _closed = false, _sectionsLoaded = false, _taxonomyLoaded = false;
+  bool _closed = false,
+      _sectionsLoaded = false,
+      _taxonomyLoaded = false,
+      _resourceFeedStale = false;
   int _lastGeneration = -1;
   int? _onboardingCheckedGeneration;
   int? _onboardingPromptedGeneration;
@@ -847,6 +850,17 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     return Future.value();
   }
 
+  void setSearchQuery(String? query) {
+    if (_closed) return;
+    final normalized = query?.trim();
+    final nextQuery = normalized == null || normalized.isEmpty
+        ? null
+        : normalized;
+    _request.query = nextQuery;
+    _resourceFeedStale = true;
+    notifyListeners();
+  }
+
   @override
   Future<void> refresh({
     bool discard = false,
@@ -883,12 +897,14 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
                   ? _request.categorySort
                   : CategoryFeedSort.latest));
     final changed =
+        _resourceFeedStale ||
         nextQuery != _request.query ||
         nextCategory != _request.category ||
         nextTaxonomy != _request.taxonomyKey ||
         nextCategorySort != _request.categorySort ||
         searchAllCategories != _request.searchAllCategories ||
         nextFilter != _request.searchFilter;
+    _resourceFeedStale = false;
     _request.query = nextQuery;
     _request.category = nextCategory;
     _request.taxonomyKey = nextTaxonomy;

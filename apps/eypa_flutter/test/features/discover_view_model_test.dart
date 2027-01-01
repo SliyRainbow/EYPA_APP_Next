@@ -4,6 +4,7 @@ import 'package:eypa/app/app_settings.dart';
 import 'package:eypa/core/auth/session.dart';
 import 'package:eypa/data/demo/demo_repositories.dart';
 import 'package:eypa/data/demo/memory_token_store.dart';
+import 'package:eypa/domain/models/community_post.dart';
 import 'package:eypa/domain/models/content_section.dart';
 import 'package:eypa/domain/models/page_slice.dart';
 import 'package:eypa/domain/models/resource.dart';
@@ -542,6 +543,81 @@ void main() {
       ));
     },
   );
+
+  test(
+    'setSearchQuery syncs query without fetching resources and forces discard on next refresh',
+    () async {
+      final repository = ControlledResources();
+      final community = _RecordingCommunityRepository();
+      final profiles = _RecordingProfileRepository();
+      final model = DiscoverViewModel(
+        repository,
+        community: community,
+        profiles: profiles,
+      );
+      addTearDown(model.dispose);
+
+      // Seed initial resource search in All Works scope.
+      final initial = model.refresh(query: 'alpha', searchAllCategories: true);
+      expect(repository.calls, hasLength(1));
+      repository.calls[0].complete(resources(1, 3));
+      await initial;
+      expect(model.items.map((r) => r.id), [1, 2, 3]);
+
+      var notifications = 0;
+      model.addListener(() => notifications++);
+
+      // Sync query for Topics/Users without firing any resource request.
+      model.setSearchQuery('  beta  ');
+      expect(model.query, 'beta');
+      expect(notifications, 1);
+      expect(repository.calls, hasLength(1));
+      expect(repository.requests, hasLength(1));
+      expect(repository.searchRequests, isEmpty);
+
+      await model.topicResults.refresh(discard: true);
+      await model.userResults.refresh(discard: true);
+      expect(community.topicQueries, ['beta']);
+      expect(profiles.userQueries, ['beta']);
+      expect(repository.calls, hasLength(1));
+
+      // Returning to All Works with the same query must discard stale rows
+      // immediately while loading the new page.
+      final refreshed = model.refresh(query: 'beta', searchAllCategories: true);
+      expect(model.items, isEmpty);
+      expect(repository.calls, hasLength(2));
+      expect(repository.requests.last.query, 'beta');
+      expect(repository.requests.last.category, isNull);
+      repository.calls[1].complete(resources(100, 2));
+      await refreshed;
+      expect(model.items.map((r) => r.id), [100, 101]);
+
+      // Blank input normalizes to null without triggering a resource fetch.
+      model.setSearchQuery('   ');
+      expect(model.query, isNull);
+      expect(repository.calls, hasLength(2));
+    },
+  );
+}
+
+class _RecordingCommunityRepository extends DemoCommunityRepository {
+  final topicQueries = <String>[];
+
+  @override
+  Future<PageSlice<CommunityPost>> searchTopics(int page, String query) {
+    topicQueries.add(query);
+    return super.searchTopics(page, query);
+  }
+}
+
+class _RecordingProfileRepository extends DemoProfileRepository {
+  final userQueries = <String>[];
+
+  @override
+  Future<PageSlice<UserProfile>> searchUsers(int page, String query) {
+    userQueries.add(query);
+    return super.searchUsers(page, query);
+  }
 }
 
 class _CategorySortTestRepository extends DemoResourceRepository {
