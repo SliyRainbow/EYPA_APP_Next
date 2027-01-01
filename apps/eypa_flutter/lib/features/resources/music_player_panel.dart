@@ -38,6 +38,7 @@ class MusicPlayerPanel extends StatefulWidget {
     this.onRepeatModeChanged,
     this.shuffleEnabled = false,
     this.onShuffleChanged,
+    @visibleForTesting this.onLyricsScrollSync,
   });
 
   final PlaybackAdapter player;
@@ -61,6 +62,8 @@ class MusicPlayerPanel extends StatefulWidget {
   final ValueChanged<MusicRepeatMode>? onRepeatModeChanged;
   final bool shuffleEnabled;
   final ValueChanged<bool>? onShuffleChanged;
+  @visibleForTesting
+  final ValueChanged<int>? onLyricsScrollSync;
 
   @override
   State<MusicPlayerPanel> createState() => _MusicPlayerPanelState();
@@ -343,6 +346,7 @@ class _MusicPlayerPanelState extends State<MusicPlayerPanel> {
   }
 
   void _syncLyricsScroll(int activeIndex) {
+    widget.onLyricsScrollSync?.call(activeIndex);
     if (!mounted ||
         !_showFullLyrics ||
         activeIndex != _activeIndex ||
@@ -434,9 +438,11 @@ class _MusicPlayerPanelState extends State<MusicPlayerPanel> {
         : scheme.surfaceContainer;
     final player = widget.player;
     final activeIndex = _activeIndex;
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _syncLyricsScroll(activeIndex),
-    );
+    if (_showFullLyrics && widget.lrcLines.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _syncLyricsScroll(activeIndex),
+      );
+    }
     final hasLyrics =
         widget.lrcLines.isNotEmpty ||
         (widget.lyricsText?.trim().isNotEmpty ?? false);
@@ -446,43 +452,51 @@ class _MusicPlayerPanelState extends State<MusicPlayerPanel> {
         color: baseSurface,
         child: Stack(
           children: [
-            if (widget.cover.isNotEmpty)
-              Positioned.fill(
+            Positioned.fill(
+              child: RepaintBoundary(
+                key: const ValueKey('music-backdrop-repaint-boundary'),
                 child: IgnorePointer(
-                  child: Transform.scale(
-                    scale: 1.45,
-                    child: ImageFiltered(
-                      imageFilter: ui.ImageFilter.blur(
-                        sigmaX: 44,
-                        sigmaY: 44,
-                        tileMode: TileMode.clamp,
-                      ),
-                      child: Opacity(
-                        opacity: isDark ? 0.34 : 0.26,
-                        child: MediaImage(
-                          source: widget.cover,
-                          cache: widget.images,
-                          decodeWidth: 240,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (widget.cover.isNotEmpty)
+                        Transform.scale(
+                          scale: 1.45,
+                          child: ImageFiltered(
+                            imageFilter: ui.ImageFilter.blur(
+                              sigmaX: 44,
+                              sigmaY: 44,
+                              tileMode: TileMode.clamp,
+                            ),
+                            child: Opacity(
+                              opacity: isDark ? 0.34 : 0.26,
+                              child: MediaImage(
+                                source: widget.cover,
+                                cache: widget.images,
+                                decodeWidth: 240,
+                              ),
+                            ),
+                          ),
+                        ),
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              baseSurface.withValues(
+                                alpha: isDark ? 0.44 : 0.48,
+                              ),
+                              baseSurface.withValues(
+                                alpha: isDark ? 0.86 : 0.84,
+                              ),
+                              scheme.surface,
+                            ],
+                            stops: const [0.0, 0.74, 1.0],
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-                ),
-              ),
-            Positioned.fill(
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        baseSurface.withValues(alpha: isDark ? 0.44 : 0.48),
-                        baseSurface.withValues(alpha: isDark ? 0.86 : 0.84),
-                        scheme.surface,
-                      ],
-                      stops: const [0.0, 0.74, 1.0],
-                    ),
+                    ],
                   ),
                 ),
               ),
@@ -979,10 +993,13 @@ class _MusicPlayerPanelState extends State<MusicPlayerPanel> {
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Column(
         children: [
-          ListenableBuilder(
-            listenable: player,
-            builder: (_, _) => StatefulBuilder(
-              builder: (context, update) => _timeline(scheme, player, update),
+          RepaintBoundary(
+            key: const ValueKey('music-timeline-repaint-boundary'),
+            child: ListenableBuilder(
+              listenable: player,
+              builder: (_, _) => StatefulBuilder(
+                builder: (context, update) => _timeline(scheme, player, update),
+              ),
             ),
           ),
           const SizedBox(height: 2),
