@@ -26,6 +26,7 @@ import 'order_detail_view_model.dart';
 import 'storefront_seller_helpers.dart';
 
 const int _orderSearchMaxLength = 80;
+const int _reorderMaxConcurrency = 4;
 
 Future<({int added, int skipped})> _reorderOrderLines(
   CommerceRepository repository,
@@ -33,6 +34,7 @@ Future<({int added, int skipped})> _reorderOrderLines(
 ) async {
   var added = 0;
   var skipped = 0;
+  final groupedBySku = <int, List<int>>{};
   for (final line in order.lines) {
     final skuId = line.skuId;
     if (skuId == null || skuId <= 0) {
@@ -40,13 +42,37 @@ Future<({int added, int skipped})> _reorderOrderLines(
       continue;
     }
     final quantity = line.quantity > 0 ? line.quantity : 1;
-    try {
-      await repository.addToCart(skuId: skuId, quantity: quantity);
-      added++;
-    } catch (_) {
-      skipped++;
+    (groupedBySku[skuId] ??= <int>[]).add(quantity);
+  }
+  if (groupedBySku.isEmpty) {
+    return (added: added, skipped: skipped);
+  }
+
+  final groups = groupedBySku.entries
+      .map((entry) => (skuId: entry.key, quantities: entry.value))
+      .toList(growable: false);
+  final workerCount = groups.length < _reorderMaxConcurrency
+      ? groups.length
+      : _reorderMaxConcurrency;
+  var nextIndex = 0;
+
+  Future<void> runWorker() async {
+    while (nextIndex < groups.length) {
+      final group = groups[nextIndex++];
+      for (final quantity in group.quantities) {
+        try {
+          await repository.addToCart(skuId: group.skuId, quantity: quantity);
+          added++;
+        } catch (_) {
+          skipped++;
+        }
+      }
     }
   }
+
+  await Future.wait(
+    List<Future<void>>.generate(workerCount, (_) => runWorker()),
+  );
   return (added: added, skipped: skipped);
 }
 
