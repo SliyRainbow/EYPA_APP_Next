@@ -13,6 +13,24 @@ abstract class PlaybackAdapter extends ChangeNotifier {
   bool get looping => false;
   String? get currentSource => null;
   String? get error;
+
+  bool get isAtTrackEnd {
+    final dur = duration;
+    final pos = position;
+    return initialized &&
+        error == null &&
+        !looping &&
+        dur >= const Duration(seconds: 1) &&
+        pos >= dur - const Duration(milliseconds: 350) &&
+        (!playing || pos >= dur);
+  }
+
+  bool get isBeforeCompletionResetWindow {
+    final dur = duration;
+    return dur > const Duration(seconds: 2) &&
+        position < dur - const Duration(seconds: 2);
+  }
+
   Future<void> open(String source);
   Future<void> play() async {
     if (!playing) await toggle();

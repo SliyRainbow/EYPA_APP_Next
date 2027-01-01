@@ -197,19 +197,8 @@ class _MusicPlayerPanelState extends State<MusicPlayerPanel> {
 
   void _checkTrackCompletion() {
     final player = widget.player;
-    final dur = player.duration;
-    final pos = player.position;
-    final atEnd =
-        player.initialized &&
-        player.error == null &&
-        !player.looping &&
-        dur >= const Duration(seconds: 1) &&
-        pos >= dur - const Duration(milliseconds: 350) &&
-        (!player.playing || pos >= dur);
-
-    if (!atEnd) {
-      if (dur > const Duration(seconds: 2) &&
-          pos < dur - const Duration(seconds: 2)) {
+    if (!player.isAtTrackEnd) {
+      if (player.isBeforeCompletionResetWindow) {
         _completedRevision = -1;
       }
       return;
