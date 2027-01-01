@@ -1,5 +1,3 @@
-// ignore_for_file: prefer_initializing_formals
-
 import 'dart:collection';
 
 import 'package:eypa/app/app_settings.dart';
@@ -19,17 +17,14 @@ import 'package:flutter_test/flutter_test.dart';
 
 class _PlaybackTestAdapter extends PlaybackAdapter {
   _PlaybackTestAdapter({
-    bool initialized = true,
-    bool playing = false,
-    Duration position = Duration.zero,
+    this._playing = false,
+    this._position = Duration.zero,
     this.duration = const Duration(minutes: 2),
-  }) : _initialized = initialized,
-       _playing = playing,
-       _position = position;
+  });
 
   final List<Duration> seeks = [];
   final List<String> openedSources = [];
-  bool _initialized;
+  bool _initialized = true;
   bool _playing;
   Duration _position;
   bool _looping = false;

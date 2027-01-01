@@ -11,20 +11,15 @@ import '../../domain/repositories/profile_repository.dart';
 import '../../domain/models/message_content.dart';
 import '../../domain/models/user_center.dart';
 
-// `avatar` is the public constructor option and `_avatar` is mutable state
-// that is refreshed from the profile repository.
-// ignore_for_file: prefer_initializing_formals
-
 class ChatViewModel extends SessionViewModel {
   ChatViewModel(
     this.repository,
     this.userId,
     Session session, {
     this.profiles,
-    String avatar = '',
+    this._avatar = '',
     DateTime Function()? clock,
-  }) : _avatar = avatar,
-       _clock = clock ?? DateTime.now,
+  }) : _clock = clock ?? DateTime.now,
        super(session) {
     messages = PagedListViewModel(_loadMessages, (item) => item.id);
     final realtime = repository;

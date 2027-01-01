@@ -1,5 +1,3 @@
-// ignore_for_file: prefer_initializing_formals
-
 import 'package:eypa/app/app_router.dart';
 import 'package:eypa/app/app_shell.dart';
 import 'package:eypa/data/demo/demo_repositories.dart';
@@ -17,17 +15,13 @@ import '../support/ui_dependencies.dart';
 
 class _FakeMusicPlayer extends PlaybackAdapter {
   _FakeMusicPlayer({
-    bool initialized = false,
-    bool playing = false,
-    Duration position = Duration.zero,
-    Duration duration = const Duration(minutes: 3),
-    String? currentSource,
+    this._initialized = false,
+    this._playing = false,
+    this._position = Duration.zero,
+    this._duration = const Duration(minutes: 3),
+    this._currentSource,
     this.onOpenCallback,
-  }) : _initialized = initialized,
-       _playing = playing,
-       _position = position,
-       _duration = duration,
-       _currentSource = currentSource;
+  });
 
   final ValueChanged<PlaybackAdapter>? onOpenCallback;
   final List<String> openedSources = [];
