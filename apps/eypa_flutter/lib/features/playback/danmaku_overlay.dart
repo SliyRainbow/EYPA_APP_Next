@@ -7,7 +7,7 @@ import '../../platform/playback/playback_adapter.dart';
 
 /// Position-driven video danmaku overlay with zero background timers so paused
 /// playback and widget tests settle deterministically.
-class DanmakuOverlay extends StatelessWidget {
+class DanmakuOverlay extends StatefulWidget {
   const DanmakuOverlay({
     super.key,
     required this.player,
@@ -20,9 +20,65 @@ class DanmakuOverlay extends StatelessWidget {
   final DanmakuSettings settings;
 
   @override
+  State<DanmakuOverlay> createState() => _DanmakuOverlayState();
+}
+
+class _DanmakuOverlayState extends State<DanmakuOverlay> {
+  late DanmakuFilter _filter;
+  List<VideoDanmakuItem> _filteredItems = const [];
+  List<Color> _filteredColors = const [];
+  List<Shadow> _shadows = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _rebuildCache();
+  }
+
+  @override
+  void didUpdateWidget(covariant DanmakuOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.items, oldWidget.items) ||
+        widget.settings != oldWidget.settings) {
+      _rebuildCache();
+    }
+  }
+
+  void _rebuildCache() {
+    final settings = widget.settings;
+    _filter = settings.compileFilter();
+    final alpha = settings.opacity;
+    final shadowColor = Colors.black.withValues(alpha: 0.87 * alpha);
+    _shadows = [
+      Shadow(color: shadowColor, blurRadius: 3, offset: const Offset(0.8, 0.8)),
+      Shadow(
+        color: shadowColor,
+        blurRadius: 2,
+        offset: const Offset(-0.6, -0.6),
+      ),
+    ];
+
+    if (widget.items.isEmpty) {
+      _filteredItems = const [];
+      _filteredColors = const [];
+      return;
+    }
+
+    final filteredItems = <VideoDanmakuItem>[];
+    final filteredColors = <Color>[];
+    for (final item in widget.items) {
+      if (!_filter.shouldDisplay(item)) continue;
+      filteredItems.add(item);
+      filteredColors.add(parseHexColor(item.colorHex).withValues(alpha: alpha));
+    }
+    _filteredItems = List<VideoDanmakuItem>.unmodifiable(filteredItems);
+    _filteredColors = List<Color>.unmodifiable(filteredColors);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (items.isEmpty) return const SizedBox.shrink();
-    final filter = settings.compileFilter();
+    if (_filteredItems.isEmpty) return const SizedBox.shrink();
+    final settings = widget.settings;
     final scrollDurationSec = settings.scrollDurationSec;
     const pinnedDurationSec = DanmakuSettings.pinnedDurationSec;
     final maxWindowSec = math.max(scrollDurationSec, pinnedDurationSec);
@@ -42,32 +98,32 @@ class DanmakuOverlay extends StatelessWidget {
           final maxPinnedSlots = math.min(3, laneCount);
 
           return ListenableBuilder(
-            listenable: player,
+            listenable: widget.player,
             builder: (context, _) {
-              final nowSec = player.position.inMilliseconds / 1000.0;
+              final nowSec = widget.player.position.inMilliseconds / 1000.0;
               final children = <Widget>[];
               var scrollIndex = 0;
               var topSlot = 0;
               var bottomSlot = 0;
 
-              var start = 0, end = items.length;
+              var start = 0, end = _filteredItems.length;
               final oldest = nowSec - maxWindowSec;
               while (start < end) {
                 final mid = (start + end) >>> 1;
-                if (items[mid].timeSeconds < oldest) {
+                if (_filteredItems[mid].timeSeconds < oldest) {
                   start = mid + 1;
                 } else {
                   end = mid;
                 }
               }
-              for (var i = start; i < items.length; i++) {
-                final item = items[i];
+              for (var i = start; i < _filteredItems.length; i++) {
+                final item = _filteredItems[i];
                 final elapsed = nowSec - item.timeSeconds;
                 if (elapsed < 0) {
                   if (item.timeSeconds > nowSec + 1.0) break;
                   continue;
                 }
-                if (!filter.shouldDisplay(item)) continue;
+                final color = _filteredColors[i];
                 if (item.mode == 1 || item.mode == 2) {
                   if (elapsed > pinnedDurationSec) continue;
                   final slot = item.mode == 1 ? topSlot++ : bottomSlot++;
@@ -79,7 +135,7 @@ class DanmakuOverlay extends StatelessWidget {
                       right: 16,
                       top: item.mode == 1 ? offsetY : null,
                       bottom: item.mode == 2 ? offsetY + 28 : null,
-                      child: Center(child: _danmakuText(item)),
+                      child: Center(child: _danmakuText(item, color)),
                     ),
                   );
                 } else {
@@ -98,14 +154,20 @@ class DanmakuOverlay extends StatelessWidget {
                     continue;
                   }
                   children.add(
-                    Positioned(left: x, top: y, child: _danmakuText(item)),
+                    Positioned(
+                      left: x,
+                      top: y,
+                      child: _danmakuText(item, color),
+                    ),
                   );
                 }
                 if (children.length >= 24) break;
               }
 
               if (children.isEmpty) return const SizedBox.shrink();
-              return ClipRect(child: Stack(children: children));
+              return RepaintBoundary(
+                child: ClipRect(child: Stack(children: children)),
+              );
             },
           );
         },
@@ -113,30 +175,17 @@ class DanmakuOverlay extends StatelessWidget {
     );
   }
 
-  Widget _danmakuText(VideoDanmakuItem item) {
-    final alpha = settings.opacity;
-    final shadowColor = Colors.black.withValues(alpha: 0.87 * alpha);
+  Widget _danmakuText(VideoDanmakuItem item, Color color) {
     return Text(
       item.text,
       maxLines: 1,
       softWrap: false,
       overflow: TextOverflow.visible,
       style: TextStyle(
-        fontSize: settings.fontSize,
+        fontSize: widget.settings.fontSize,
         fontWeight: FontWeight.w600,
-        color: parseHexColor(item.colorHex).withValues(alpha: alpha),
-        shadows: [
-          Shadow(
-            color: shadowColor,
-            blurRadius: 3,
-            offset: const Offset(0.8, 0.8),
-          ),
-          Shadow(
-            color: shadowColor,
-            blurRadius: 2,
-            offset: const Offset(-0.6, -0.6),
-          ),
-        ],
+        color: color,
+        shadows: _shadows,
       ),
     );
   }

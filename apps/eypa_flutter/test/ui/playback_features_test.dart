@@ -115,6 +115,7 @@ class _CountingList<T> extends ListBase<T> {
 
   final List<T> _inner;
   int whereCalls = 0;
+  int elementReads = 0;
 
   @override
   int get length => _inner.length;
@@ -123,7 +124,10 @@ class _CountingList<T> extends ListBase<T> {
   set length(int value) => throw UnsupportedError('unmodifiable');
 
   @override
-  T operator [](int index) => _inner[index];
+  T operator [](int index) {
+    elementReads++;
+    return _inner[index];
+  }
 
   @override
   void operator []=(int index, T value) =>
@@ -454,6 +458,181 @@ void main() {
         await tester.pump();
         expect(find.text('实时剧透弹幕'), findsNothing);
         expect(find.text('实时可见弹幕'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'DanmakuOverlay memoizes filtering and colors across ticks, invalidates on updates, and isolates RepaintBoundary',
+      (tester) async {
+        final player = _PlaybackTestAdapter(
+          position: const Duration(seconds: 10),
+        );
+        final unrelated = _UnrelatedNotifier();
+        final initialItems = _CountingList<VideoDanmakuItem>(const [
+          VideoDanmakuItem(
+            text: '彩色正常弹幕',
+            timeSeconds: 9.0,
+            colorHex: '#FF8A80',
+            mode: 0,
+          ),
+          VideoDanmakuItem(
+            text: '刷屏123',
+            timeSeconds: 9.2,
+            colorHex: '#80D8FF',
+            mode: 0,
+          ),
+          VideoDanmakuItem(
+            text: '顶部正常弹幕',
+            timeSeconds: 9.5,
+            colorHex: '#FFD54F',
+            mode: 1,
+          ),
+        ]);
+        final itemsNotifier = ValueNotifier<List<VideoDanmakuItem>>(
+          initialItems,
+        );
+        var currentSettings = DanmakuSettings(
+          opacity: 0.75,
+          blockedRegexes: const [r'^刷屏\d+$'],
+        );
+        final settingsNotifier = ValueNotifier<DanmakuSettings>(
+          currentSettings,
+        );
+        addTearDown(() {
+          if (!player.disposed) player.dispose();
+          unrelated.dispose();
+          itemsNotifier.dispose();
+          settingsNotifier.dispose();
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SizedBox(
+                width: 400,
+                height: 225,
+                child: ListenableBuilder(
+                  listenable: Listenable.merge([
+                    itemsNotifier,
+                    settingsNotifier,
+                    unrelated,
+                  ]),
+                  builder: (context, _) => DanmakuOverlay(
+                    player: player,
+                    items: itemsNotifier.value,
+                    settings: DanmakuSettings(
+                      opacity: settingsNotifier.value.opacity,
+                      speed: settingsNotifier.value.speed,
+                      fontSize: settingsNotifier.value.fontSize,
+                      displayArea: settingsNotifier.value.displayArea,
+                      allowScroll: settingsNotifier.value.allowScroll,
+                      allowTop: settingsNotifier.value.allowTop,
+                      allowBottom: settingsNotifier.value.allowBottom,
+                      blockedKeywords: settingsNotifier.value.blockedKeywords,
+                      blockedRegexes: settingsNotifier.value.blockedRegexes,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        // Scanned once on initState.
+        expect(initialItems.elementReads, initialItems.length);
+        expect(find.text('彩色正常弹幕'), findsOneWidget);
+        expect(find.text('刷屏123'), findsNothing);
+        expect(find.text('顶部正常弹幕'), findsOneWidget);
+
+        // Pre-parsed color with settings.opacity applied.
+        final initialText = tester.widget<Text>(find.text('彩色正常弹幕'));
+        expect(
+          initialText.style?.color?.toARGB32(),
+          const Color(0xFFFF8A80).withValues(alpha: 0.75).toARGB32(),
+        );
+
+        // RepaintBoundary wraps ClipRect(child: Stack(...)) inside DanmakuOverlay.
+        final overlayFinder = find.byType(DanmakuOverlay);
+        final repaintBoundaryFinder = find.descendant(
+          of: overlayFinder,
+          matching: find.byType(RepaintBoundary),
+        );
+        expect(repaintBoundaryFinder, findsOneWidget);
+        final clipRectFinder = find.descendant(
+          of: repaintBoundaryFinder,
+          matching: find.byType(ClipRect),
+        );
+        expect(clipRectFinder, findsOneWidget);
+        expect(
+          find.descendant(of: clipRectFinder, matching: find.byType(Stack)),
+          findsOneWidget,
+        );
+
+        // Playback ticks must not rescan widget.items.
+        for (final ms in [10100, 10500, 11000, 11500]) {
+          player.emitPosition(Duration(milliseconds: ms));
+          await tester.pump();
+        }
+        expect(initialItems.elementReads, initialItems.length);
+
+        // Unrelated parent rebuild with identical items & equal settings must not rescan.
+        unrelated.ping();
+        await tester.pump();
+        expect(initialItems.elementReads, initialItems.length);
+
+        // Updating settings invalidates cache once and updates filtering & color opacity.
+        currentSettings = currentSettings.copyWith(
+          opacity: 0.5,
+          allowTop: false,
+        );
+        settingsNotifier.value = currentSettings;
+        await tester.pump();
+        expect(initialItems.elementReads, initialItems.length * 2);
+        expect(find.text('顶部正常弹幕'), findsNothing);
+        expect(find.text('彩色正常弹幕'), findsOneWidget);
+        final updatedColorText = tester.widget<Text>(find.text('彩色正常弹幕'));
+        expect(
+          updatedColorText.style?.color?.toARGB32(),
+          const Color(0xFFFF8A80).withValues(alpha: 0.5).toARGB32(),
+        );
+
+        // Replacing items reference invalidates cache and scans the new list once.
+        final updatedItems = _CountingList<VideoDanmakuItem>(const [
+          VideoDanmakuItem(
+            text: '彩色正常弹幕',
+            timeSeconds: 9.0,
+            colorHex: '#FF8A80',
+            mode: 0,
+          ),
+          VideoDanmakuItem(
+            text: '刷屏999',
+            timeSeconds: 11.2,
+            colorHex: '#80D8FF',
+            mode: 0,
+          ),
+          VideoDanmakuItem(
+            text: '新增绿幕弹幕',
+            timeSeconds: 11.3,
+            colorHex: '#B9F6CA',
+            mode: 0,
+          ),
+        ]);
+        itemsNotifier.value = updatedItems;
+        await tester.pump();
+        expect(updatedItems.elementReads, updatedItems.length);
+        expect(find.text('刷屏999'), findsNothing);
+        expect(find.text('新增绿幕弹幕'), findsOneWidget);
+        final newColorText = tester.widget<Text>(find.text('新增绿幕弹幕'));
+        expect(
+          newColorText.style?.color?.toARGB32(),
+          const Color(0xFFB9F6CA).withValues(alpha: 0.5).toARGB32(),
+        );
+
+        // Subsequent playback ticks do not rescan updatedItems.
+        player.emitPosition(const Duration(milliseconds: 11800));
+        await tester.pump();
+        expect(updatedItems.elementReads, updatedItems.length);
       },
     );
 
