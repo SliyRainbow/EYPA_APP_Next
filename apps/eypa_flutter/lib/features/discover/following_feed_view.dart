@@ -42,13 +42,29 @@ class FollowingFeedView extends StatefulWidget {
 
 class _FollowingFeedViewState extends State<FollowingFeedView> {
   final _scroll = ScrollController();
+  late Listenable _mergedListenable;
 
   @override
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
+    _mergedListenable = _createMergedListenable(widget.model);
     if (widget.model.isLoggedIn) {
       widget.model.loadFollowingAuthors();
+    }
+  }
+
+  Listenable _createMergedListenable(DiscoverViewModel model) =>
+      Listenable.merge([model.followingMetaListenable, model.followingItems]);
+
+  @override
+  void didUpdateWidget(covariant FollowingFeedView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.model != widget.model) {
+      _mergedListenable = _createMergedListenable(widget.model);
+      if (widget.model.isLoggedIn) {
+        widget.model.loadFollowingAuthors();
+      }
     }
   }
 
@@ -360,12 +376,8 @@ class _FollowingFeedViewState extends State<FollowingFeedView> {
 
   @override
   Widget build(BuildContext context) {
-    final merged = Listenable.merge([
-      widget.model,
-      widget.model.followingItems,
-    ]);
     return ListenableBuilder(
-      listenable: merged,
+      listenable: _mergedListenable,
       builder: (context, _) {
         final feed = widget.model.followingItems;
         final showInitialLoading =
