@@ -1,3 +1,4 @@
+import 'package:eypa/app/app_settings.dart';
 import 'package:eypa/data/demo/demo_repositories.dart';
 import 'package:eypa/domain/models/community_post.dart';
 import 'package:eypa/domain/models/content_section.dart';
@@ -6,6 +7,7 @@ import 'package:eypa/domain/models/resource.dart';
 import 'package:eypa/domain/models/user_profile.dart';
 import 'package:eypa/features/discover/discover_screen.dart';
 import 'package:eypa/features/discover/discover_view_model.dart';
+import 'package:eypa/platform/preferences/preferences_store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -62,6 +64,21 @@ class _RecordingSearchRepository extends DemoResourceRepository {
       tags: tags,
       excludeTags: excludeTags,
     );
+  }
+
+  @override
+  Future<List<String>> searchSuggestions(String query) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return const [];
+    return [trimmed, '$trimmed动画', '$trimmed音乐'];
+  }
+
+  @override
+  Future<List<TrendingSearchTerm>> trendingSearchTerms({int limit = 10}) async {
+    return const [
+      TrendingSearchTerm(term: '热门动画', tagId: '101', count: 15, score: 9.5),
+      TrendingSearchTerm(term: '热门音乐', tagId: '102', count: 11, score: 7.2),
+    ].take(limit.clamp(1, 10)).toList(growable: false);
   }
 }
 
@@ -374,6 +391,214 @@ void main() {
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
       expect(model.query, isNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'DiscoverScreen typing and cursor moves do not rebuild filter or time bars and toggle recent, trending, and suggestions cleanly',
+    (tester) async {
+      _setViewport(tester, const Size(420, 860));
+      final settings = AppSettings(store: MemoryPreferencesStore());
+      addTearDown(settings.dispose);
+      settings.recordRecentSearch('雪花莲');
+
+      final repo = _RecordingSearchRepository();
+      final model = DiscoverViewModel(repo, settings: settings);
+      final deps = testDependencies();
+      addTearDown(deps.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DiscoverScreen(
+              model: model,
+              images: deps.images,
+              openResource: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('搜索'));
+      await tester.pumpAndSettle();
+
+      final filterBarBefore = tester.widget<SingleChildScrollView>(
+        find.byKey(const ValueKey('discover-search-filter-bar')),
+      );
+      final timeBarBefore = tester.widget<SingleChildScrollView>(
+        find.byKey(const ValueKey('discover-search-time-bar')),
+      );
+      final recentBefore = tester.widget<Column>(
+        find.byKey(const ValueKey('discover-recent-searches')),
+      );
+      final trendingBefore = tester.widget<Column>(
+        find.byKey(const ValueKey('discover-trending-searches')),
+      );
+
+      // Whitespace-only input is treated as empty and must not rebuild filter,
+      // time, recent, or trending widgets.
+      await tester.enterText(find.byType(TextField), '   ');
+      await tester.pump();
+      expect(
+        tester.widget<SingleChildScrollView>(
+          find.byKey(const ValueKey('discover-search-filter-bar')),
+        ),
+        same(filterBarBefore),
+      );
+      expect(
+        tester.widget<SingleChildScrollView>(
+          find.byKey(const ValueKey('discover-search-time-bar')),
+        ),
+        same(timeBarBefore),
+      );
+      expect(
+        tester.widget<Column>(
+          find.byKey(const ValueKey('discover-recent-searches')),
+        ),
+        same(recentBefore),
+      );
+      expect(
+        tester.widget<Column>(
+          find.byKey(const ValueKey('discover-trending-searches')),
+        ),
+        same(trendingBefore),
+      );
+
+      // Multi-character typing and cursor movement before debounce must not
+      // rebuild filter or time bars, while hiding recent and trending sections.
+      for (final text in const ['小', '小马', '小马驹']) {
+        await tester.enterText(find.byType(TextField), text);
+        await tester.pump();
+        expect(
+          tester.widget<SingleChildScrollView>(
+            find.byKey(const ValueKey('discover-search-filter-bar')),
+          ),
+          same(filterBarBefore),
+          reason: 'Filter bar must not rebuild on typing "$text"',
+        );
+        expect(
+          tester.widget<SingleChildScrollView>(
+            find.byKey(const ValueKey('discover-search-time-bar')),
+          ),
+          same(timeBarBefore),
+          reason: 'Time bar must not rebuild on typing "$text"',
+        );
+        expect(
+          find.byKey(const ValueKey('discover-recent-searches')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('discover-trending-searches')),
+          findsNothing,
+        );
+      }
+
+      // Moving the cursor without changing text must not rebuild filter/time bars.
+      final controller = tester
+          .widget<TextField>(find.byType(TextField))
+          .controller!;
+      controller.selection = const TextSelection.collapsed(offset: 1);
+      await tester.pump();
+      expect(
+        tester.widget<SingleChildScrollView>(
+          find.byKey(const ValueKey('discover-search-filter-bar')),
+        ),
+        same(filterBarBefore),
+      );
+      expect(
+        tester.widget<SingleChildScrollView>(
+          find.byKey(const ValueKey('discover-search-time-bar')),
+        ),
+        same(timeBarBefore),
+      );
+
+      // Allow debounce to fire so suggestions load from the repository.
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(ActionChip, '小马驹动画'), findsOneWidget);
+      expect(find.widgetWithText(ActionChip, '小马驹音乐'), findsOneWidget);
+      expect(find.widgetWithText(ActionChip, '小马驹'), findsNothing);
+
+      // Typing exact match for a suggestion updates suggestions without
+      // rebuilding filter or time bars.
+      final filterBarAfterDebounce = tester.widget<SingleChildScrollView>(
+        find.byKey(const ValueKey('discover-search-filter-bar')),
+      );
+      final timeBarAfterDebounce = tester.widget<SingleChildScrollView>(
+        find.byKey(const ValueKey('discover-search-time-bar')),
+      );
+      await tester.enterText(find.byType(TextField), '小马驹动画');
+      await tester.pump();
+      expect(find.widgetWithText(ActionChip, '小马驹动画'), findsNothing);
+      expect(find.widgetWithText(ActionChip, '小马驹音乐'), findsOneWidget);
+      expect(
+        tester.widget<SingleChildScrollView>(
+          find.byKey(const ValueKey('discover-search-filter-bar')),
+        ),
+        same(filterBarAfterDebounce),
+      );
+      expect(
+        tester.widget<SingleChildScrollView>(
+          find.byKey(const ValueKey('discover-search-time-bar')),
+        ),
+        same(timeBarAfterDebounce),
+      );
+
+      // Clearing search text immediately restores recent & trending sections
+      // and hides suggestions.
+      await tester.tap(find.byTooltip('清除搜索'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('discover-recent-searches')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('discover-trending-searches')),
+        findsOneWidget,
+      );
+      expect(find.widgetWithText(ActionChip, '小马驹音乐'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'DiscoverScreen launched with initialTag preserves tag filter and empty-search history state',
+    (tester) async {
+      _setViewport(tester, const Size(420, 860));
+      final settings = AppSettings(store: MemoryPreferencesStore());
+      addTearDown(settings.dispose);
+      settings.recordRecentSearch('雪花莲');
+
+      final repo = _RecordingSearchRepository();
+      final model = DiscoverViewModel(repo, settings: settings);
+      final deps = testDependencies();
+      addTearDown(deps.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DiscoverScreen(
+              model: model,
+              images: deps.images,
+              openResource: (_) {},
+              initialTag: '动画',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('+动画'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('discover-recent-searches')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('discover-trending-searches')),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     },
   );
