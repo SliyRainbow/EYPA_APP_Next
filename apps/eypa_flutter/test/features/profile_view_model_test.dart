@@ -64,6 +64,15 @@ class GatedUserCenterRepo extends DemoUserCenterRepository {
     growthGates.add(gate);
     return gate.future;
   }
+
+  @override
+  Future<SignInReward> signIn() async => const SignInReward(
+    signInDate: '2026-12-28',
+    cycleDay: 5,
+    rewardPoints: 30,
+    rewardExp: 15,
+    continueDays: 5,
+  );
 }
 
 class DelayedProfileRepo extends DemoProfileRepository {
@@ -276,6 +285,116 @@ void main() {
       expect(model.profile?.id, 2);
       expect(model.blocked, isTrue);
       expect(watch.elapsedMilliseconds, lessThan(210));
+    },
+  );
+
+  test(
+    'signIn starts growthSummary and getMyProfile concurrently and keeps signingIn until both complete',
+    () async {
+      final session = Session(AccountFixture(), MemoryTokenStore());
+      await session.login('first', 'password');
+      final profiles = GatedProfileRepo();
+      final userCenter = GatedUserCenterRepo();
+      final model = ProfileViewModel(profiles, session, userCenter: userCenter);
+      addTearDown(() {
+        model.dispose();
+        session.dispose();
+      });
+
+      final loadFuture = model.load();
+      profiles.myProfileGates.single.complete(_ownProfile);
+      userCenter.growthGates.single.complete(_growth);
+      await loadFuture;
+
+      final signInFuture = model.signIn();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(userCenter.growthGates, hasLength(2));
+      expect(profiles.myProfileGates, hasLength(2));
+      expect(model.signingIn, isTrue);
+
+      const updatedProfile = UserProfile(
+        1,
+        'first',
+        '',
+        '',
+        '自己的简介',
+        points: '150',
+      );
+      profiles.myProfileGates.last.complete(updatedProfile);
+      await Future<void>.delayed(Duration.zero);
+      expect(model.signingIn, isTrue);
+      expect(model.profile?.points, '150');
+      expect(session.profile?.points, '150');
+
+      userCenter.growthGates.last.complete(_growth);
+      final reward = await signInFuture;
+
+      expect(reward?.rewardPoints, 30);
+      expect(model.signingIn, isFalse);
+      expect(model.actionError, isNull);
+    },
+  );
+
+  test(
+    'signIn isolates profile refresh failure and discards stale responses on identity change',
+    () async {
+      final session = Session(AccountFixture(), MemoryTokenStore());
+      await session.login('first', 'password');
+      final profiles = GatedProfileRepo();
+      final userCenter = GatedUserCenterRepo();
+      final model = ProfileViewModel(profiles, session, userCenter: userCenter);
+      addTearDown(() {
+        model.dispose();
+        session.dispose();
+      });
+
+      final loadFuture = model.load();
+      profiles.myProfileGates.single.complete(_ownProfile);
+      userCenter.growthGates.single.complete(_growth);
+      await loadFuture;
+
+      // Profile failure (primary + fallback) must not mask growth refresh or reward.
+      final failedProfileSignIn = model.signIn();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(userCenter.growthGates, hasLength(2));
+      expect(profiles.myProfileGates, hasLength(2));
+      profiles.myProfileGates.last.completeError(Exception('profile down'));
+      await Future<void>.delayed(Duration.zero);
+      profiles.getGates.single.completeError(Exception('fallback down'));
+      userCenter.growthGates.last.complete(
+        UserGrowthSummary(
+          currentLevel: 5,
+          currentExp: 135,
+          nextLevelExp: 200,
+          expToNextLevel: 65,
+          calendar: _growth.calendar,
+        ),
+      );
+      final reward = await failedProfileSignIn;
+
+      expect(reward?.rewardPoints, 30);
+      expect(model.actionError, isNull);
+      expect(model.growth?.currentLevel, 5);
+      expect(model.signingIn, isFalse);
+
+      // Identity change while both refreshes are in flight discards stale responses.
+      final staleSignIn = model.signIn();
+      await Future<void>.delayed(Duration.zero);
+      final staleGrowth = userCenter.growthGates.last;
+      final staleProfile = profiles.myProfileGates.last;
+
+      await session.login('second', 'password');
+      staleGrowth.complete(_growth);
+      staleProfile.complete(
+        const UserProfile(1, 'stale', '', '', '', points: '999'),
+      );
+      await staleSignIn;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(model.profile, isNull);
+      expect(model.growth, isNull);
     },
   );
 }

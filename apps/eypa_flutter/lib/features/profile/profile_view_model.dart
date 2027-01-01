@@ -367,6 +367,16 @@ class ProfileViewModel extends SessionViewModel {
     }
   }
 
+  Future<void> _refreshOwnProfile(int request, int targetId) async {
+    try {
+      final refreshed = await _loadOwnProfileFallback(targetId);
+      if (!disposed && request == revision) {
+        profile = refreshed;
+        session.syncProfile(refreshed);
+      }
+    } catch (_) {}
+  }
+
   Future<SignInReward?> signIn() async {
     final center = userCenter;
     if (center == null || signingIn || disposed || !isLoggedIn) return null;
@@ -377,16 +387,11 @@ class ProfileViewModel extends SessionViewModel {
     try {
       final reward = await center.signIn();
       if (disposed || request != revision) return null;
-      await _loadGrowth(request);
-      if (!disposed && request == revision && id != null) {
-        try {
-          final refreshed = await _loadOwnProfileFallback(id!);
-          if (!disposed && request == revision) {
-            profile = refreshed;
-            session.syncProfile(refreshed);
-          }
-        } catch (_) {}
-      }
+      final targetId = id;
+      await Future.wait([
+        _loadGrowth(request),
+        if (targetId != null) _refreshOwnProfile(request, targetId),
+      ]);
       return reward;
     } catch (exception) {
       if (!disposed && request == revision) {

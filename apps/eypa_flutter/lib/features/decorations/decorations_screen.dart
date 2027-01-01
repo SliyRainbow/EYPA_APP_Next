@@ -263,9 +263,11 @@ class _DecorationsScreenState extends State<DecorationsScreen>
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('已兑换「${item.name}」')));
-      await Future.wait([_loadWardrobe(), _shopModel.refresh()]);
-      if (!mounted || owner != widget.session.generation) return;
-      await _refreshProfile(owner);
+      await Future.wait([
+        _loadWardrobe(),
+        _shopModel.refresh(),
+        _refreshProfile(owner),
+      ]);
     } catch (exception) {
       if (!mounted || owner != widget.session.generation) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -293,9 +295,7 @@ class _DecorationsScreenState extends State<DecorationsScreen>
         await widget.repository.equipDecoration(entry.item.id);
       }
       if (!mounted || owner != sessionGeneration) return;
-      await _loadWardrobe();
-      if (!mounted || owner != widget.session.generation) return;
-      await _refreshProfile(owner);
+      await Future.wait([_loadWardrobe(), _refreshProfile(owner)]);
     } catch (exception) {
       if (!mounted || owner != sessionGeneration) return;
       ScaffoldMessenger.of(context).showSnackBar(

@@ -112,15 +112,15 @@ class _GrowthScreenState extends State<GrowthScreen>
           ),
         ),
       );
-      await _load();
-      if (!mounted || owner != widget.session.generation) return;
-      if (!widget.demo && widget.session.isLoggedIn) {
-        await refreshSessionProfile(
-          profiles: widget.profiles,
-          session: widget.session,
-          isValid: () => mounted && owner == widget.session.generation,
-        );
-      }
+      await Future.wait([
+        _load(),
+        if (!widget.demo && widget.session.isLoggedIn)
+          refreshSessionProfile(
+            profiles: widget.profiles,
+            session: widget.session,
+            isValid: () => mounted && owner == widget.session.generation,
+          ),
+      ]);
     } catch (exception) {
       if (mounted && owner == widget.session.generation) {
         ScaffoldMessenger.of(context).showSnackBar(

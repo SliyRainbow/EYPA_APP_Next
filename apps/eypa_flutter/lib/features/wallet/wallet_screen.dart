@@ -176,14 +176,16 @@ class _WalletScreenState extends State<WalletScreen>
       final result = await commerce.syncWalletRecharge(pending.payNo);
       if (!mounted || owner != widget.session.generation) return;
       if (result.status.isPaid) {
-        await refreshSessionProfile(
-          profiles: widget.profiles,
-          session: widget.session,
-          isValid: () => owner == widget.session.generation,
-        );
+        await Future.wait([
+          _balanceList.refresh(),
+          refreshSessionProfile(
+            profiles: widget.profiles,
+            session: widget.session,
+            isValid: () => owner == widget.session.generation,
+          ),
+        ]);
         if (!mounted || owner != widget.session.generation) return;
         setState(() => _pendingRecharge = null);
-        unawaited(_balanceList.refresh());
         _showSnack('充值成功，¥${result.amount} 已到账');
       } else if (result.status.isTerminal) {
         setState(() => _pendingRecharge = null);

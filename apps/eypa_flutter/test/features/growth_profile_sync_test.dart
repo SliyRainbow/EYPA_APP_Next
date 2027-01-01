@@ -58,27 +58,39 @@ class _SyncTestUserCenter extends DemoUserCenterRepository {
   int passOverviewCalls = 0;
   int shopCalls = 0;
   int wardrobeCalls = 0;
+  bool itemEquipped = false;
+  Completer<UserGrowthSummary>? pendingGrowthSummary;
+  Completer<AccessPassOverview>? pendingPassOverview;
+  Completer<PageSlice<DecorationItem>>? pendingShop;
+  Completer<List<WardrobeItem>>? pendingWardrobe;
+
+  UserGrowthSummary _buildGrowthSummary() => UserGrowthSummary(
+    currentLevel: level,
+    currentExp: signedToday ? 115 : 100,
+    nextLevelExp: 200,
+    expToNextLevel: signedToday ? 85 : 100,
+    calendar: SignInCalendar(
+      year: 2026,
+      month: 12,
+      daysInMonth: 31,
+      todayDay: 15,
+      signedToday: signedToday,
+      continueDays: signedToday ? 2 : 1,
+      nextRewardPoints: 30,
+      nextRewardExp: 15,
+      signedDays: signedToday ? const [14, 15] : const [14],
+    ),
+  );
 
   @override
-  Future<UserGrowthSummary> growthSummary() async {
+  Future<UserGrowthSummary> growthSummary() {
     growthSummaryCalls++;
-    return UserGrowthSummary(
-      currentLevel: level,
-      currentExp: signedToday ? 115 : 100,
-      nextLevelExp: 200,
-      expToNextLevel: signedToday ? 85 : 100,
-      calendar: SignInCalendar(
-        year: 2026,
-        month: 12,
-        daysInMonth: 31,
-        todayDay: 15,
-        signedToday: signedToday,
-        continueDays: signedToday ? 2 : 1,
-        nextRewardPoints: 30,
-        nextRewardExp: 15,
-        signedDays: signedToday ? const [14, 15] : const [14],
-      ),
-    );
+    final pending = pendingGrowthSummary;
+    if (pending != null) {
+      pendingGrowthSummary = null;
+      return pending.future;
+    }
+    return Future<UserGrowthSummary>.value(_buildGrowthSummary());
   }
 
   @override
@@ -95,23 +107,30 @@ class _SyncTestUserCenter extends DemoUserCenterRepository {
     );
   }
 
+  AccessPassOverview _buildPassOverview() => AccessPassOverview(
+    pass: null,
+    plans: const [
+      AccessPassPlan(
+        id: 1,
+        name: '基础通行证月卡',
+        description: '积分兑换畅享社区内容',
+        rating: PassRating.teen,
+        durationDays: 30,
+        pricePoints: 100,
+        change: PassChangeKind.grant,
+      ),
+    ],
+  );
+
   @override
-  Future<AccessPassOverview> passOverview() async {
+  Future<AccessPassOverview> passOverview() {
     passOverviewCalls++;
-    return AccessPassOverview(
-      pass: null,
-      plans: const [
-        AccessPassPlan(
-          id: 1,
-          name: '基础通行证月卡',
-          description: '积分兑换畅享社区内容',
-          rating: PassRating.teen,
-          durationDays: 30,
-          pricePoints: 100,
-          change: PassChangeKind.grant,
-        ),
-      ],
-    );
+    final pending = pendingPassOverview;
+    if (pending != null) {
+      pendingPassOverview = null;
+      return pending.future;
+    }
+    return Future<AccessPassOverview>.value(_buildPassOverview());
   }
 
   static const _item = DecorationItem(
@@ -127,23 +146,65 @@ class _SyncTestUserCenter extends DemoUserCenterRepository {
   Future<PageSlice<DecorationItem>> decorationShop(
     int page, {
     DecorationKind? kind,
-  }) async {
+  }) {
     shopCalls++;
-    return PageSlice(page == 1 ? const [_item] : const [], false);
+    final pending = pendingShop;
+    if (pending != null) {
+      pendingShop = null;
+      return pending.future;
+    }
+    return Future<PageSlice<DecorationItem>>.value(
+      PageSlice(page == 1 ? const [_item] : const [], false),
+    );
+  }
+
+  List<WardrobeItem> _buildWardrobe() => [
+    WardrobeItem(
+      item: _item,
+      acquiredAt: '2026-12-01',
+      expiresAt: '2027-01-01',
+      active: true,
+      equipped: itemEquipped,
+    ),
+  ];
+
+  @override
+  Future<List<WardrobeItem>> myWardrobe() {
+    wardrobeCalls++;
+    final pending = pendingWardrobe;
+    if (pending != null) {
+      pendingWardrobe = null;
+      return pending.future;
+    }
+    return Future<List<WardrobeItem>>.value(_buildWardrobe());
   }
 
   @override
-  Future<List<WardrobeItem>> myWardrobe() async {
-    wardrobeCalls++;
-    return const [
-      WardrobeItem(
-        item: _item,
-        acquiredAt: '2026-12-01',
-        expiresAt: '2027-01-01',
-        active: true,
-        equipped: false,
-      ),
-    ];
+  Future<WalletPurchaseReceipt> purchaseDecoration({
+    required int itemId,
+    required WalletPaymentMethod method,
+    required String confirmedPrice,
+  }) async {
+    final current = int.tryParse(profiles.points) ?? 0;
+    profiles.points = '${current - 100}';
+    return WalletPurchaseReceipt(
+      purchaseNo: 'DEC-1',
+      itemOrPlanId: itemId,
+      paymentMethod: method,
+      paidPoints: 100,
+    );
+  }
+
+  @override
+  Future<EquippedAppearance> equipDecoration(int itemId) async {
+    itemEquipped = true;
+    return const EquippedAppearance();
+  }
+
+  @override
+  Future<EquippedAppearance> unequipDecoration(DecorationKind kind) async {
+    itemEquipped = false;
+    return const EquippedAppearance();
   }
 }
 
@@ -458,6 +519,185 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(deps.session.profile?.points, '700');
+    },
+  );
+
+  testWidgets(
+    'GrowthScreen._signIn starts growthSummary and getMyProfile concurrently',
+    (tester) async {
+      final profiles = _ControllableProfileRepo(userId: 1, points: '80');
+      final userCenter = _SyncTestUserCenter(profiles);
+      final deps = testDependencies(userCenter: userCenter, profiles: profiles);
+      addTearDown(deps.dispose);
+      await deps.session.login('first');
+      deps.session.syncProfile(await profiles.getMyProfile());
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: GrowthScreen(
+            repository: userCenter,
+            profiles: profiles,
+            session: deps.session,
+            onLogin: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final summaryCallsBefore = userCenter.growthSummaryCalls;
+      final profileCallsBefore = profiles.getMyProfileCalls;
+      final growthGate = Completer<UserGrowthSummary>();
+      final profileGate = Completer<UserProfile>();
+      userCenter.pendingGrowthSummary = growthGate;
+      profiles.pendingGetMyProfile = profileGate;
+
+      await tester.tap(find.text('立即签到'));
+      await tester.pump();
+      await tester.pump();
+
+      // Both requests must be in flight concurrently before either completes.
+      expect(userCenter.growthSummaryCalls, summaryCallsBefore + 1);
+      expect(profiles.getMyProfileCalls, profileCallsBefore + 1);
+
+      growthGate.complete(userCenter._buildGrowthSummary());
+      profileGate.complete(
+        const UserProfile(1, 'first', '', '', '', points: '110'),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('今日已签'), findsOneWidget);
+      expect(deps.session.profile?.points, '110');
+    },
+  );
+
+  testWidgets(
+    'DecorationsScreen._buyItem and _toggleEquip start domain refreshes and getMyProfile concurrently',
+    (tester) async {
+      final profiles = _ControllableProfileRepo(userId: 1, points: '250');
+      final userCenter = _SyncTestUserCenter(profiles);
+      final deps = testDependencies(userCenter: userCenter, profiles: profiles);
+      addTearDown(deps.dispose);
+      await deps.session.login('first');
+      deps.session.syncProfile(await profiles.getMyProfile());
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: DecorationsScreen(
+            repository: userCenter,
+            profiles: profiles,
+            session: deps.session,
+            images: deps.images,
+            onLogin: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Trigger _buyItem -> open dialog, then gate wardrobe, shop, and profile refreshes.
+      await tester.tap(find.text('续费'));
+      await tester.pumpAndSettle();
+
+      final wardrobeBeforeBuy = userCenter.wardrobeCalls;
+      final shopBeforeBuy = userCenter.shopCalls;
+      final profileBeforeBuy = profiles.getMyProfileCalls;
+      final buyWardrobeGate = Completer<List<WardrobeItem>>();
+      final buyShopGate = Completer<PageSlice<DecorationItem>>();
+      final buyProfileGate = Completer<UserProfile>();
+      userCenter.pendingWardrobe = buyWardrobeGate;
+      userCenter.pendingShop = buyShopGate;
+      profiles.pendingGetMyProfile = buyProfileGate;
+
+      await tester.tap(
+        find.byKey(const ValueKey('decoration-confirm-purchase')),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      expect(userCenter.wardrobeCalls, wardrobeBeforeBuy + 1);
+      expect(userCenter.shopCalls, shopBeforeBuy + 1);
+      expect(profiles.getMyProfileCalls, profileBeforeBuy + 1);
+
+      buyWardrobeGate.complete(userCenter._buildWardrobe());
+      buyShopGate.complete(PageSlice(const [_SyncTestUserCenter._item], false));
+      buyProfileGate.complete(
+        const UserProfile(1, 'first', '', '', '', points: '150'),
+      );
+      await tester.pumpAndSettle();
+      expect(deps.session.profile?.points, '150');
+
+      // Switch to Wardrobe tab and verify _toggleEquip overlaps myWardrobe and getMyProfile.
+      await tester.tap(find.text('我的衣柜'));
+      await tester.pumpAndSettle();
+
+      final wardrobeBeforeEquip = userCenter.wardrobeCalls;
+      final profileBeforeEquip = profiles.getMyProfileCalls;
+      final equipWardrobeGate = Completer<List<WardrobeItem>>();
+      final equipProfileGate = Completer<UserProfile>();
+      userCenter.pendingWardrobe = equipWardrobeGate;
+      profiles.pendingGetMyProfile = equipProfileGate;
+
+      await tester.tap(find.text('佩戴'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(userCenter.wardrobeCalls, wardrobeBeforeEquip + 1);
+      expect(profiles.getMyProfileCalls, profileBeforeEquip + 1);
+
+      equipWardrobeGate.complete(userCenter._buildWardrobe());
+      equipProfileGate.complete(
+        const UserProfile(1, 'first', '', '', '', points: '150'),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('卸下'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'AccessPassScreen._load starts passOverview and getMyProfile concurrently',
+    (tester) async {
+      final profiles = _ControllableProfileRepo(userId: 1, points: '80');
+      final userCenter = _SyncTestUserCenter(profiles);
+      final deps = testDependencies(userCenter: userCenter, profiles: profiles);
+      addTearDown(deps.dispose);
+      await deps.session.login('first');
+      deps.session.syncProfile(await profiles.getMyProfile());
+
+      final overviewGate = Completer<AccessPassOverview>();
+      final profileGate = Completer<UserProfile>();
+      final profileCallsBefore = profiles.getMyProfileCalls;
+      userCenter.pendingPassOverview = overviewGate;
+      profiles.pendingGetMyProfile = profileGate;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: AccessPassScreen(
+            repository: userCenter,
+            profiles: profiles,
+            session: deps.session,
+            onLogin: () {},
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // Both passOverview and getMyProfile must be in flight concurrently.
+      expect(userCenter.passOverviewCalls, 1);
+      expect(profiles.getMyProfileCalls, profileCallsBefore + 1);
+
+      // Completing passOverview unblocks pass UI even while getMyProfile is still pending.
+      overviewGate.complete(userCenter._buildPassOverview());
+      await tester.pump();
+      expect(find.text('基础通行证月卡'), findsOneWidget);
+
+      profileGate.complete(
+        const UserProfile(1, 'first', '', '', '', points: '320'),
+      );
+      await tester.pumpAndSettle();
+      expect(deps.session.profile?.points, '320');
+      expect(find.text('320 积分'), findsOneWidget);
     },
   );
 }
