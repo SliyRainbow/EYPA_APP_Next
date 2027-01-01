@@ -144,8 +144,9 @@ class ApiClient {
   }
 
   /// Uploads a slice directly to a server-authorized HTTPS object-storage URL
-  /// without forwarding site credentials or cookies.
-  Future<void> putAuthorizedBytes(
+  /// without forwarding site credentials or cookies, returning the response
+  /// `ETag` header when present.
+  Future<String?> putAuthorizedBytes(
     Uri uri,
     Uint8List bytes, {
     String method = 'PUT',
@@ -183,6 +184,13 @@ class ApiClient {
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw apiStatusError(response.statusCode);
       }
+      for (final entry in response.headers.entries) {
+        if (entry.key.toLowerCase() == 'etag') {
+          final value = entry.value.trim();
+          return value.isEmpty ? null : value;
+        }
+      }
+      return null;
     } on TimeoutException {
       throw const ApiException('图片上传超时，请重试');
     } on http.ClientException {
