@@ -209,10 +209,7 @@ class _OrdersScreenState extends State<OrdersScreen>
 
   void _clearSearch() {
     _searchController.clear();
-    if (_keyword.isEmpty) {
-      setState(() {});
-      return;
-    }
+    if (_keyword.isEmpty) return;
     final previous = _listModel;
     setState(() {
       _keyword = '';
@@ -303,7 +300,6 @@ class _OrdersScreenState extends State<OrdersScreen>
                         maxLength: _orderSearchMaxLength,
                         textInputAction: TextInputAction.search,
                         onSubmitted: (_) => _applySearch(),
-                        onChanged: (_) => setState(() {}),
                         buildCounter:
                             (
                               _, {
@@ -314,14 +310,18 @@ class _OrdersScreenState extends State<OrdersScreen>
                         decoration: InputDecoration(
                           hintText: '搜索订单号、商品名称、规格或店铺',
                           prefixIcon: const Icon(Icons.search, size: 20),
-                          suffixIcon: _searchController.text.isNotEmpty
-                              ? IconButton(
-                                  key: const ValueKey('orders-search-clear'),
-                                  tooltip: '清空搜索',
-                                  onPressed: _clearSearch,
-                                  icon: const Icon(Icons.close, size: 18),
-                                )
-                              : null,
+                          suffixIcon: ValueListenableBuilder<TextEditingValue>(
+                            valueListenable: _searchController,
+                            builder: (context, value, _) =>
+                                value.text.isNotEmpty
+                                ? IconButton(
+                                    key: const ValueKey('orders-search-clear'),
+                                    tooltip: '清空搜索',
+                                    onPressed: _clearSearch,
+                                    icon: const Icon(Icons.close, size: 18),
+                                  )
+                                : const SizedBox.shrink(),
+                          ),
                           isDense: true,
                           filled: true,
                           border: OutlineInputBorder(
