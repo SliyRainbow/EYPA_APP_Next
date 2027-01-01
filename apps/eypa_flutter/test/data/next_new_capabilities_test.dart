@@ -20,6 +20,7 @@ import 'package:eypa/domain/models/resource.dart';
 import 'package:eypa/domain/models/user_center.dart';
 import 'package:eypa/domain/models/user_profile.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:html/parser.dart' as html;
 
 import '../support/next_fixture.dart';
 
@@ -177,11 +178,13 @@ void main() {
   );
 
   test(
-    'nextExpandHtmlSmilies expands catalog shortcodes in text nodes while leaving code and attributes untouched',
+    'expandSmiliesInFragment expands catalog shortcodes in text nodes while leaving code and attributes untouched',
     () {
       const raw =
           '<p title="[g=经典/aini.gif]">你好 [g=经典/aini.gif] <code>[g=经典/aini.gif]</code></p>';
-      final expanded = nextExpandHtmlSmilies(raw);
+      final fragment = html.parseFragment(raw);
+      expandSmiliesInFragment(fragment);
+      final expanded = fragment.outerHtml;
       expect(expanded, contains('title="[g=经典/aini.gif]"'));
       expect(expanded, contains('<code>[g=经典/aini.gif]</code>'));
       expect(

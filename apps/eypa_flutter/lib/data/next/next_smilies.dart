@@ -1,5 +1,4 @@
 import 'package:html/dom.dart' as dom;
-import 'package:html/parser.dart' as html;
 import '../../domain/models/message_content.dart';
 import 'next_smiley_catalog.dart';
 
@@ -87,19 +86,6 @@ void expandSmiliesInFragment(dom.DocumentFragment fragment) {
     }
   }
   _expandTextNodes(fragment);
-}
-
-/// Converts catalogued `[g=分类/文件]` shortcodes in HTML text nodes (outside
-/// `<pre>`/`<code>`) and `/smilies/分类/文件` `<img>` tags into safe local asset
-/// markers `<img data-eypa-smiley="assets/smilies/..." alt="...">` for [ResourceBody].
-String nextExpandHtmlSmilies(String rawHtml) {
-  if (rawHtml.isEmpty ||
-      (!_pattern.hasMatch(rawHtml) && !rawHtml.contains('/smilies/'))) {
-    return rawHtml;
-  }
-  final fragment = html.parseFragment(rawHtml);
-  expandSmiliesInFragment(fragment);
-  return fragment.outerHtml;
 }
 
 void _expandTextNodes(dom.Node parent) {
