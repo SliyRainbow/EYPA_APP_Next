@@ -4,6 +4,7 @@ import '../../core/auth/session.dart';
 import '../../core/auth/session_generation_listener_mixin.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/paging/paged_list_view_model.dart';
+import '../../core/utils/debouncer.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/paged_list.dart';
@@ -52,7 +53,7 @@ class _HistoryScreenState extends State<HistoryScreen>
   ];
 
   final _search = TextEditingController();
-  Timer? _debounce;
+  final _debounce = Debouncer(delay: _searchDebounce);
   ResourceKind? _selectedType;
   String? _keyword;
 
@@ -84,7 +85,7 @@ class _HistoryScreenState extends State<HistoryScreen>
 
   @override
   void dispose() {
-    _debounce?.cancel();
+    _debounce.dispose();
     _search.dispose();
     _list.dispose();
     super.dispose();
@@ -106,7 +107,7 @@ class _HistoryScreenState extends State<HistoryScreen>
   }
 
   void _handleSessionNotification({required bool generationChanged}) {
-    _debounce?.cancel();
+    _debounce.cancel();
     _search.clear();
     _selectedType = null;
     _keyword = null;
@@ -190,7 +191,7 @@ class _HistoryScreenState extends State<HistoryScreen>
   }
 
   void _selectType(ResourceKind? type) {
-    _debounce?.cancel();
+    _debounce.cancel();
     final nextKeyword = _normalizeKeyword(_search.text);
     if (_selectedType == type && _keyword == nextKeyword) return;
     setState(() {
@@ -202,15 +203,14 @@ class _HistoryScreenState extends State<HistoryScreen>
 
   void _onSearchChanged(String raw) {
     setState(() {});
-    _debounce?.cancel();
-    _debounce = Timer(_searchDebounce, () {
+    _debounce.run(() {
       if (!mounted) return;
       _applyKeyword(raw);
     });
   }
 
   void _onSearchSubmitted(String raw) {
-    _debounce?.cancel();
+    _debounce.cancel();
     _applyKeyword(raw);
   }
 
@@ -222,7 +222,7 @@ class _HistoryScreenState extends State<HistoryScreen>
   }
 
   void _clearSearch() {
-    _debounce?.cancel();
+    _debounce.cancel();
     _search.clear();
     final hadKeyword = _keyword != null;
     setState(() => _keyword = null);
@@ -232,7 +232,7 @@ class _HistoryScreenState extends State<HistoryScreen>
   }
 
   void _resetFilters() {
-    _debounce?.cancel();
+    _debounce.cancel();
     _search.clear();
     final hadFilter = _hasActiveFilter;
     setState(() {

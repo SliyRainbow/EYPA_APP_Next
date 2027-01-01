@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/paging/paged_list_view_model.dart';
+import '../../core/utils/debouncer.dart';
 import '../../design_system/components/paged_list.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../domain/models/user_center.dart';
@@ -20,7 +21,7 @@ class DocsScreen extends StatefulWidget {
 
 class _DocsScreenState extends State<DocsScreen> {
   final _search = TextEditingController();
-  Timer? _debounce;
+  final _debounce = Debouncer(delay: const Duration(milliseconds: 280));
   List<DocCategory> _categories = const [];
   int? _categoryId;
   String? _keyword;
@@ -42,7 +43,7 @@ class _DocsScreenState extends State<DocsScreen> {
 
   @override
   void dispose() {
-    _debounce?.cancel();
+    _debounce.dispose();
     _search.dispose();
     _list.dispose();
     super.dispose();
@@ -64,8 +65,7 @@ class _DocsScreenState extends State<DocsScreen> {
   }
 
   void _onSearchChanged(String raw) {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 280), () {
+    _debounce.run(() {
       if (!mounted) return;
       final next = raw.trim().isEmpty ? null : raw.trim();
       if (_keyword == next) return;
@@ -100,6 +100,7 @@ class _DocsScreenState extends State<DocsScreen> {
                         : IconButton(
                             tooltip: '清除搜索',
                             onPressed: () {
+                              _debounce.cancel();
                               _search.clear();
                               setState(() => _keyword = null);
                               unawaited(_list.refresh(discard: true));

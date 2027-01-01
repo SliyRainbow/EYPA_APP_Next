@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/paging/paged_list_view_model.dart';
+import '../../core/utils/debouncer.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
@@ -80,7 +81,9 @@ class _PublicProfileWorksTabState extends State<PublicProfileWorksTab>
     with AutomaticKeepAliveClientMixin {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
-  Timer? _searchDebounce;
+  final Debouncer _searchDebounce = Debouncer(
+    delay: const Duration(milliseconds: 350),
+  );
   String _lastSyncedKeyword = '';
 
   @override
@@ -97,7 +100,7 @@ class _PublicProfileWorksTabState extends State<PublicProfileWorksTab>
   void didUpdateWidget(covariant PublicProfileWorksTab oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.profileModel != widget.profileModel) {
-      _searchDebounce?.cancel();
+      _searchDebounce.cancel();
       _lastSyncedKeyword = widget.profileModel.worksKeyword;
       _searchController.value = TextEditingValue(
         text: _lastSyncedKeyword,
@@ -108,7 +111,7 @@ class _PublicProfileWorksTabState extends State<PublicProfileWorksTab>
 
   @override
   void dispose() {
-    _searchDebounce?.cancel();
+    _searchDebounce.dispose();
     _searchController.dispose();
     _searchFocus.dispose();
     super.dispose();
@@ -127,8 +130,8 @@ class _PublicProfileWorksTabState extends State<PublicProfileWorksTab>
 
   void _onSearchChanged(String value) {
     setState(() {});
-    _searchDebounce?.cancel();
-    _searchDebounce = Timer(const Duration(milliseconds: 350), () {
+    _searchDebounce.run(() {
+      if (!mounted) return;
       _lastSyncedKeyword = value.trim().length > 100
           ? value.trim().substring(0, 100)
           : value.trim();
@@ -137,7 +140,7 @@ class _PublicProfileWorksTabState extends State<PublicProfileWorksTab>
   }
 
   void _submitSearch(String value) {
-    _searchDebounce?.cancel();
+    _searchDebounce.cancel();
     final trimmed = value.trim();
     _lastSyncedKeyword = trimmed.length > 100
         ? trimmed.substring(0, 100)
@@ -146,7 +149,7 @@ class _PublicProfileWorksTabState extends State<PublicProfileWorksTab>
   }
 
   void _clearSearch() {
-    _searchDebounce?.cancel();
+    _searchDebounce.cancel();
     _lastSyncedKeyword = '';
     _searchController.clear();
     setState(() {});
