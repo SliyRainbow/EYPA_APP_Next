@@ -2,12 +2,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
 import '../../core/auth/session_generation_listener_mixin.dart';
-import '../../design_system/app_theme.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../domain/models/active_session.dart';
 import '../../domain/repositories/account_repository.dart';
 import 'account_security_view_model.dart';
+import 'settings_screen_helpers.dart';
 
 class AccountSecurityScreen extends StatefulWidget {
   const AccountSecurityScreen({
@@ -122,18 +122,6 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen>
     }
   }
 
-  Widget _card(ColorScheme scheme, {required Widget child}) => DecoratedBox(
-    decoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(18),
-      boxShadow: AppTheme.cardShadowOf(scheme),
-    ),
-    child: Card(
-      clipBehavior: Clip.antiAlias,
-      shape: AppTheme.cardShapeOf(scheme, radius: 18),
-      child: child,
-    ),
-  );
-
   static IconData _channelIcon(SessionChannel channel) => switch (channel) {
     SessionChannel.web => Icons.language_rounded,
     SessionChannel.native => Icons.smartphone_rounded,
@@ -224,8 +212,9 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen>
                             ),
                           ),
                           if (_model.sessions.isEmpty)
-                            _card(
-                              scheme,
+                            SettingsSectionCard(
+                              radius: 18,
+                              clipBehavior: Clip.antiAlias,
                               child: Padding(
                                 padding: const EdgeInsets.all(20),
                                 child: Text(
@@ -276,8 +265,9 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen>
   Widget _buildCredentialSecurityCard(ThemeData theme, ColorScheme scheme) {
     final isDark = scheme.brightness == Brightness.dark;
     final busy = _model.openingWebPage;
-    return _card(
-      scheme,
+    return SettingsSectionCard(
+      radius: 18,
+      clipBehavior: Clip.antiAlias,
       child: Column(
         key: const ValueKey('security-credentials-card'),
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -419,8 +409,9 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen>
   Widget _buildSummaryCard(ThemeData theme, ColorScheme scheme) {
     final total = _model.sessions.length;
     final others = _model.otherSessions.length;
-    return _card(
-      scheme,
+    return SettingsSectionCard(
+      radius: 18,
+      clipBehavior: Clip.antiAlias,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -542,8 +533,9 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen>
   ) {
     final isDark = scheme.brightness == Brightness.dark;
     final revoking = _model.isRevoking(item.id);
-    return _card(
-      scheme,
+    return SettingsSectionCard(
+      radius: 18,
+      clipBehavior: Clip.antiAlias,
       child: Padding(
         key: ValueKey('session-card-${item.id}'),
         padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 14),

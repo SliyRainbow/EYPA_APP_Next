@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/brand_emblem_badge.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
+import 'settings_screen_helpers.dart';
 
 class _PackageLicenseGroup {
   _PackageLicenseGroup(this.name);
@@ -105,88 +106,78 @@ class _OpenSourceLicensesScreenState extends State<OpenSourceLicensesScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          DecoratedBox(
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(18),
-                              boxShadow: AppTheme.cardShadowOf(scheme),
-                            ),
-                            child: Card(
-                              shape: AppTheme.cardShapeOf(scheme, radius: 18),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 15,
-                                  vertical: 14,
-                                ),
-                                child: Row(
-                                  children: [
-                                    const BrandEmblemBadge(
-                                      size: 44,
-                                      radius: 12,
-                                    ),
-                                    const SizedBox(width: 13),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Row(
-                                            children: [
-                                              Flexible(
-                                                child: Text(
-                                                  widget.appName,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: theme
-                                                      .textTheme
-                                                      .titleMedium
-                                                      ?.copyWith(
-                                                        fontWeight:
-                                                            FontWeight.w800,
-                                                      ),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 8),
-                                              Container(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                      horizontal: 7.5,
-                                                      vertical: 2,
+                          SettingsSectionCard(
+                            radius: 18,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 15,
+                                vertical: 14,
+                              ),
+                              child: Row(
+                                children: [
+                                  const BrandEmblemBadge(size: 44, radius: 12),
+                                  const SizedBox(width: 13),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Flexible(
+                                              child: Text(
+                                                widget.appName,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: theme
+                                                    .textTheme
+                                                    .titleMedium
+                                                    ?.copyWith(
+                                                      fontWeight:
+                                                          FontWeight.w800,
                                                     ),
-                                                decoration: BoxDecoration(
-                                                  color: scheme
-                                                      .surfaceContainerHigh,
-                                                  borderRadius:
-                                                      BorderRadius.circular(6),
-                                                ),
-                                                child: Text(
-                                                  widget.appVersion,
-                                                  style: TextStyle(
-                                                    fontSize: 11,
-                                                    fontWeight: FontWeight.w600,
-                                                    color:
-                                                        scheme.onSurfaceVariant,
-                                                    fontFeatures: const [
-                                                      FontFeature.tabularFigures(),
-                                                    ],
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 7.5,
+                                                    vertical: 2,
                                                   ),
+                                              decoration: BoxDecoration(
+                                                color:
+                                                    scheme.surfaceContainerHigh,
+                                                borderRadius:
+                                                    BorderRadius.circular(6),
+                                              ),
+                                              child: Text(
+                                                widget.appVersion,
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w600,
+                                                  color:
+                                                      scheme.onSurfaceVariant,
+                                                  fontFeatures: const [
+                                                    FontFeature.tabularFigures(),
+                                                  ],
                                                 ),
                                               ),
-                                            ],
-                                          ),
-                                          const SizedBox(height: 3),
-                                          Text(
-                                            '基于 Flutter 构建',
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              color: scheme.onSurfaceVariant,
                                             ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          '基于 Flutter 构建',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: scheme.onSurfaceVariant,
                                           ),
-                                        ],
-                                      ),
+                                        ),
+                                      ],
                                     ),
-                                  ],
-                                ),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
@@ -453,49 +444,40 @@ class _PackageLicenseDetailPage extends StatelessWidget {
               final paragraphs = group.entries[index].paragraphs.toList(
                 growable: false,
               );
-              return DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(16),
-                  boxShadow: AppTheme.cardShadowOf(scheme),
-                ),
-                child: Card(
-                  shape: AppTheme.cardShapeOf(scheme, radius: 16),
-                  child: Padding(
-                    padding: const EdgeInsets.all(15),
-                    child: SelectionArea(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          for (var i = 0; i < paragraphs.length; i++) ...[
-                            if (i > 0) const SizedBox(height: 10),
-                            Padding(
-                              padding: EdgeInsets.only(
-                                left:
-                                    paragraphs[i].indent ==
-                                        LicenseParagraph.centeredIndent
-                                    ? 0
-                                    : (paragraphs[i].indent * 14.0).clamp(
-                                        0,
-                                        42,
-                                      ),
-                              ),
-                              child: Text(
-                                paragraphs[i].text,
-                                textAlign:
-                                    paragraphs[i].indent ==
-                                        LicenseParagraph.centeredIndent
-                                    ? TextAlign.center
-                                    : TextAlign.start,
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  height: 1.5,
-                                  color: scheme.onSurface,
-                                ),
+              return SettingsSectionCard(
+                radius: 16,
+                child: Padding(
+                  padding: const EdgeInsets.all(15),
+                  child: SelectionArea(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (var i = 0; i < paragraphs.length; i++) ...[
+                          if (i > 0) const SizedBox(height: 10),
+                          Padding(
+                            padding: EdgeInsets.only(
+                              left:
+                                  paragraphs[i].indent ==
+                                      LicenseParagraph.centeredIndent
+                                  ? 0
+                                  : (paragraphs[i].indent * 14.0).clamp(0, 42),
+                            ),
+                            child: Text(
+                              paragraphs[i].text,
+                              textAlign:
+                                  paragraphs[i].indent ==
+                                      LicenseParagraph.centeredIndent
+                                  ? TextAlign.center
+                                  : TextAlign.start,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                height: 1.5,
+                                color: scheme.onSurface,
                               ),
                             ),
-                          ],
+                          ),
                         ],
-                      ),
+                      ],
                     ),
                   ),
                 ),
