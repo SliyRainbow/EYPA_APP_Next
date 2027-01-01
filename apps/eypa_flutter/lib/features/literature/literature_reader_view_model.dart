@@ -85,6 +85,8 @@ class LiteratureReaderViewModel extends SessionViewModel {
       var targetChapterId = selected;
       var targetScrollRatio = 0.0;
       var resolvedFromProgress = false;
+      Future<LiteratureChapter>? prefetchedChapter;
+      int? prefetchedChapterId;
       final chapters =
           book.literature?.chapters ?? const <LiteratureChapterSummary>[];
       bool hasChapter(int id) =>
@@ -96,7 +98,16 @@ class LiteratureReaderViewModel extends SessionViewModel {
           final local = settings?.readingProgressFor(book.id);
           LiteratureReadingProgress? remote;
           if (isLoggedIn) {
-            remote = await _fetchRemoteSafe(session.generation);
+            final predictedChapterId =
+                local != null && hasChapter(local.chapterId)
+                ? local.chapterId
+                : (hasChapter(selected) ? selected : chapters.first.id);
+            final remoteFuture = _fetchRemoteSafe(session.generation);
+            prefetchedChapterId = predictedChapterId;
+            prefetchedChapter = Future<LiteratureChapter>.sync(
+              () => repository.readChapter(book.id, predictedChapterId),
+            )..ignore();
+            remote = await remoteFuture;
             if (disposed || request != revision) return;
           }
           final merged = LiteratureReadingProgress.mergeLatest(
@@ -153,7 +164,11 @@ class LiteratureReaderViewModel extends SessionViewModel {
 
       LiteratureChapter value;
       try {
-        value = await repository.readChapter(book.id, targetChapterId);
+        value =
+            await (prefetchedChapter != null &&
+                    prefetchedChapterId == targetChapterId
+                ? prefetchedChapter
+                : repository.readChapter(book.id, targetChapterId));
       } on ApiException catch (exception) {
         if (exception.statusCode == 404 &&
             chapters.isNotEmpty &&
