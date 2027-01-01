@@ -80,6 +80,13 @@ class _AccessPassScreenState extends State<AccessPassScreen>
       _loading = true;
       _error = null;
     });
+    final profileRefresh = widget.session.isLoggedIn && !widget.demo
+        ? refreshSessionProfile(
+            profiles: widget.profiles,
+            session: widget.session,
+            isValid: () => mounted && owner == widget.session.generation,
+          )
+        : null;
     try {
       final result = await widget.repository.passOverview();
       if (!mounted || owner != widget.session.generation) return;
@@ -94,13 +101,9 @@ class _AccessPassScreenState extends State<AccessPassScreen>
         _loading = false;
       });
     }
-    if (!mounted || owner != widget.session.generation) return;
-    if (!widget.session.isLoggedIn || widget.demo) return;
-    await refreshSessionProfile(
-      profiles: widget.profiles,
-      session: widget.session,
-      isValid: () => mounted && owner == widget.session.generation,
-    );
+    if (profileRefresh != null) {
+      await profileRefresh;
+    }
   }
 
   Future<void> _openPurchaseDialog(AccessPassPlan plan) async {

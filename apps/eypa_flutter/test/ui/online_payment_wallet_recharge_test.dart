@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:eypa/data/demo/demo_repositories.dart';
 import 'package:eypa/domain/models/commerce.dart';
 import 'package:eypa/domain/models/page_slice.dart';
@@ -180,25 +181,48 @@ class _OnlinePaymentCommerce extends DemoCommerceRepository {
 
 class _MutableProfileRepository extends DemoProfileRepository {
   String balance = '12.00';
+  int getMyProfileCalls = 0;
+  Completer<UserProfile>? pendingGetMyProfile;
 
   @override
-  Future<UserProfile> getMyProfile() async =>
-      UserProfile(1, 'first', '', '', '', points: '120', balance: balance);
+  Future<UserProfile> getMyProfile() {
+    getMyProfileCalls++;
+    final pending = pendingGetMyProfile;
+    if (pending != null) {
+      pendingGetMyProfile = null;
+      return pending.future;
+    }
+    return Future<UserProfile>.value(
+      UserProfile(1, 'first', '', '', '', points: '120', balance: balance),
+    );
+  }
 }
 
 class _MutableWalletUserCenter extends DemoUserCenterRepository {
   final balanceRecords = <WalletRecord>[];
+  int balanceRecordCalls = 0;
+  Completer<PageSlice<WalletRecord>>? pendingBalanceRecords;
 
   @override
   Future<PageSlice<WalletRecord>> walletRecords(
     int page, {
     required WalletRecordType type,
-  }) async {
-    if (page > 1) return PageSlice(const [], false);
-    if (type == WalletRecordType.balance) {
-      return PageSlice(List.of(balanceRecords), false);
+  }) {
+    if (page > 1) {
+      return Future<PageSlice<WalletRecord>>.value(PageSlice(const [], false));
     }
-    return PageSlice(const [], false);
+    if (type == WalletRecordType.balance) {
+      balanceRecordCalls++;
+      final pending = pendingBalanceRecords;
+      if (pending != null) {
+        pendingBalanceRecords = null;
+        return pending.future;
+      }
+      return Future<PageSlice<WalletRecord>>.value(
+        PageSlice(List.of(balanceRecords), false),
+      );
+    }
+    return Future<PageSlice<WalletRecord>>.value(PageSlice(const [], false));
   }
 }
 
@@ -689,6 +713,85 @@ void main() {
       expect(commerce.syncedPayNos, ['RCH-100']);
       expect(find.text('¥42'), findsOneWidget);
       expect(find.textContaining('待确认充值'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'WalletScreen._syncPendingRecharge starts balance ledger refresh and getMyProfile concurrently with error isolation',
+    (tester) async {
+      final commerce = _OnlinePaymentCommerce()
+        ..statusAfterRechargeSync = WalletRechargeStatus.pending;
+      final profiles = _MutableProfileRepository();
+      final userCenter = _MutableWalletUserCenter();
+      final oauth = FakeOAuthLauncher();
+      final deps = testDependencies(
+        commerce: commerce,
+        profiles: profiles,
+        userCenter: userCenter,
+      );
+      addTearDown(deps.dispose);
+      addTearDown(oauth.dispose);
+      await deps.session.authorize();
+      deps.session.syncProfile(await profiles.getMyProfile());
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: WalletScreen(
+            repository: userCenter,
+            session: deps.session,
+            onLogin: () {},
+            commerce: commerce,
+            profiles: profiles,
+            oauth: oauth,
+            initialTab: WalletRecordType.balance,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('余额充值'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('使用支付宝充值'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('关闭'));
+      await tester.pumpAndSettle();
+
+      commerce.statusAfterRechargeSync = WalletRechargeStatus.paid;
+      final balanceCallsBefore = userCenter.balanceRecordCalls;
+      final profileCallsBefore = profiles.getMyProfileCalls;
+      final balanceGate = Completer<PageSlice<WalletRecord>>();
+      final profileGate = Completer<UserProfile>();
+      userCenter.pendingBalanceRecords = balanceGate;
+      profiles.pendingGetMyProfile = profileGate;
+
+      await tester.tap(find.text('我已充值 / 刷新状态'));
+      await tester.pump();
+      await tester.pump();
+
+      // Both balance ledger refresh and profile refresh must overlap concurrently.
+      expect(userCenter.balanceRecordCalls, balanceCallsBefore + 1);
+      expect(profiles.getMyProfileCalls, profileCallsBefore + 1);
+
+      // Profile failure must not block clearing the pending banner or refreshing the ledger.
+      profileGate.completeError(Exception('profile unavailable'));
+      balanceGate.complete(
+        PageSlice(const [
+          WalletRecord(
+            id: 'RCH:100',
+            type: WalletRecordType.balance,
+            amountText: '+¥30.00',
+            isPositive: true,
+            description: '在线充值',
+            subtitle: '单号 RCH-100',
+            createdAt: '2026-12-29 10:00',
+          ),
+        ], false),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('待确认充值'), findsNothing);
+      expect(find.text('在线充值'), findsOneWidget);
+      expect(find.text('充值成功，¥30.00 已到账'), findsOneWidget);
     },
   );
 
