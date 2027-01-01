@@ -15,6 +15,7 @@ import '../../domain/models/resource.dart';
 import '../../domain/models/user_center.dart';
 import '../../domain/repositories/resource_repository.dart';
 import '../../domain/repositories/user_center_repository.dart';
+import '../resources/resource_filter_bar.dart';
 
 class HistoryScreen extends StatefulWidget {
   const HistoryScreen({
@@ -42,7 +43,6 @@ class HistoryScreen extends StatefulWidget {
 
 class _HistoryScreenState extends State<HistoryScreen>
     with SessionGenerationListenerMixin {
-  static const _maxKeywordLength = 100;
   static const _searchDebounce = Duration(milliseconds: 300);
   static const _filterKinds = [
     ResourceKind.video,
@@ -89,11 +89,6 @@ class _HistoryScreenState extends State<HistoryScreen>
     _search.dispose();
     _list.dispose();
     super.dispose();
-  }
-
-  String? _normalizeKeyword(String raw) {
-    final trimmed = raw.trim();
-    return trimmed.isEmpty ? null : trimmed;
   }
 
   @override
@@ -192,7 +187,7 @@ class _HistoryScreenState extends State<HistoryScreen>
 
   void _selectType(ResourceKind? type) {
     _debounce.cancel();
-    final nextKeyword = _normalizeKeyword(_search.text);
+    final nextKeyword = normalizeResourceFilterKeyword(_search.text);
     if (_selectedType == type && _keyword == nextKeyword) return;
     setState(() {
       _selectedType = type;
@@ -215,7 +210,7 @@ class _HistoryScreenState extends State<HistoryScreen>
   }
 
   void _applyKeyword(String raw) {
-    final next = _normalizeKeyword(raw);
+    final next = normalizeResourceFilterKeyword(raw);
     if (_keyword == next) return;
     setState(() => _keyword = next);
     unawaited(_list.refresh(discard: true));
@@ -301,7 +296,9 @@ class _HistoryScreenState extends State<HistoryScreen>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final showClearSearch = _search.text.isNotEmpty || _keyword != null;
+    final showClearSearch =
+        normalizeResourceFilterKeyword(_search.text) != null ||
+        _keyword != null;
     return ListenableBuilder(
       listenable: _list,
       builder: (context, _) => Scaffold(
@@ -454,61 +451,21 @@ class _HistoryScreenState extends State<HistoryScreen>
                             ),
                           ),
                         ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                        child: TextField(
-                          key: const ValueKey('history-search-field'),
-                          controller: _search,
-                          maxLength: _maxKeywordLength,
-                          textInputAction: TextInputAction.search,
-                          onChanged: _onSearchChanged,
-                          onSubmitted: _onSearchSubmitted,
-                          decoration: InputDecoration(
-                            isDense: true,
-                            counterText: '',
-                            hintText: '搜索浏览历史标题…',
-                            prefixIcon: const Icon(Icons.search, size: 20),
-                            suffixIcon: showClearSearch
-                                ? IconButton(
-                                    tooltip: '清除搜索',
-                                    onPressed: _clearSearch,
-                                    icon: const Icon(Icons.close, size: 18),
-                                  )
-                                : null,
-                          ),
-                        ),
-                      ),
-                      SizedBox(
-                        width: double.infinity,
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 6,
-                          ),
-                          child: Row(
-                            children: [
-                              Padding(
-                                padding: const EdgeInsets.only(right: 8),
-                                child: ChoiceChip(
-                                  label: const Text('全部'),
-                                  selected: _selectedType == null,
-                                  visualDensity: VisualDensity.compact,
-                                  onSelected: (_) => _selectType(null),
-                                ),
-                              ),
-                              for (final kind in _filterKinds)
-                                Padding(
-                                  padding: const EdgeInsets.only(right: 8),
-                                  child: ChoiceChip(
-                                    label: Text(kind.label),
-                                    selected: _selectedType == kind,
-                                    visualDensity: VisualDensity.compact,
-                                    onSelected: (_) => _selectType(kind),
-                                  ),
-                                ),
-                            ],
-                          ),
+                      ResourceFilterBar(
+                        controller: _search,
+                        hintText: '搜索浏览历史标题…',
+                        showClear: showClearSearch,
+                        selectedType: _selectedType,
+                        kinds: _filterKinds,
+                        onChanged: _onSearchChanged,
+                        onSubmitted: _onSearchSubmitted,
+                        onClear: _clearSearch,
+                        onSelectType: _selectType,
+                        searchFieldKey: const ValueKey('history-search-field'),
+                        searchPadding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                        chipsPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 6,
                         ),
                       ),
                       Expanded(

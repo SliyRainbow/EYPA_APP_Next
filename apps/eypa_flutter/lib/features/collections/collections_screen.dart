@@ -12,6 +12,7 @@ import '../../domain/models/commerce.dart';
 import '../../domain/models/community_post.dart';
 import '../../domain/models/resource.dart';
 import '../resources/resource_feed.dart';
+import '../resources/resource_filter_bar.dart';
 import 'collection_folder_dialog.dart';
 import 'collections_view_model.dart';
 
@@ -40,7 +41,6 @@ class CollectionsScreen extends StatefulWidget {
 }
 
 class _CollectionsScreenState extends State<CollectionsScreen> {
-  static const _maxKeywordLength = 100;
   static const _searchDebounce = Duration(milliseconds: 300);
 
   final _search = TextEditingController();
@@ -388,68 +388,27 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
   Widget _buildFilterControls(BuildContext context) {
     final model = widget.model;
     final scheme = Theme.of(context).colorScheme;
-    final showClearSearch = _search.text.isNotEmpty || model.keyword != null;
-    return Material(
-      color: scheme.surface,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-            child: TextField(
-              key: const ValueKey('collections-search-field'),
-              controller: _search,
-              maxLength: _maxKeywordLength,
-              textInputAction: TextInputAction.search,
-              onChanged: _onSearchChanged,
-              onSubmitted: _onSearchSubmitted,
-              decoration: InputDecoration(
-                isDense: true,
-                counterText: '',
-                hintText: '搜索收藏作品标题或标签…',
-                prefixIcon: const Icon(Icons.search, size: 20),
-                suffixIcon: showClearSearch
-                    ? IconButton(
-                        tooltip: '清除搜索',
-                        onPressed: _clearSearch,
-                        icon: const Icon(Icons.close, size: 18),
-                      )
-                    : null,
-              ),
-            ),
-          ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-            child: Row(
-              children: [
-                ChoiceChip(
-                  key: const ValueKey('collection-type-chip-all'),
-                  label: const Text('全部'),
-                  selected: model.selectedType == null,
-                  visualDensity: VisualDensity.compact,
-                  onSelected: (_) => _selectType(null),
-                ),
-                for (final kind in ResourceKind.values) ...[
-                  const SizedBox(width: 8),
-                  ChoiceChip(
-                    key: ValueKey('collection-type-chip-${kind.name}'),
-                    label: Text(kind.label),
-                    selected: model.selectedType == kind,
-                    visualDensity: VisualDensity.compact,
-                    onSelected: (_) => _selectType(kind),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          Divider(
-            height: 1,
-            color: scheme.outlineVariant.withValues(alpha: 0.4),
-          ),
-        ],
-      ),
+    final showClearSearch =
+        normalizeResourceFilterKeyword(_search.text) != null ||
+        model.keyword != null;
+    return ResourceFilterBar(
+      controller: _search,
+      hintText: '搜索收藏作品标题或标签…',
+      showClear: showClearSearch,
+      selectedType: model.selectedType,
+      kinds: ResourceKind.values,
+      onChanged: _onSearchChanged,
+      onSubmitted: _onSearchSubmitted,
+      onClear: _clearSearch,
+      onSelectType: _selectType,
+      searchFieldKey: const ValueKey('collections-search-field'),
+      allChipKey: const ValueKey('collection-type-chip-all'),
+      kindChipKeyBuilder: (kind) =>
+          ValueKey('collection-type-chip-${kind.name}'),
+      searchPadding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      chipsPadding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+      showDivider: true,
+      backgroundColor: scheme.surface,
     );
   }
 
