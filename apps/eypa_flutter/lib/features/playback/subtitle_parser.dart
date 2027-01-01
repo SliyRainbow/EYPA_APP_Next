@@ -162,11 +162,6 @@ abstract final class SubtitleParser {
   static final RegExp _blankLineSplit = RegExp(r'\n[ \t]*\n+');
   static final RegExp _whitespacePattern = RegExp(r'\s+');
   static final RegExp _htmlTagPattern = RegExp(r'<[^>]*>');
-  static final RegExp _assOverridePattern = RegExp(r'\{[^}]*\}');
-  static final RegExp _assDrawingBlockPattern = RegExp(
-    r'\{[^}]*\\p[1-9][^}]*\}.*?(?:\{[^}]*\\p0[^}]*\}|$)',
-    caseSensitive: false,
-  );
   static final RegExp _vttSrtTimestampPattern = RegExp(
     r'^(?:(\d+):)?(\d{1,2}):(\d{1,2})(?:[.,](\d{1,3}))?$',
   );
@@ -482,7 +477,7 @@ abstract final class SubtitleParser {
     for (final rawLine in lines) {
       var line = rawLine.replaceAll(_htmlTagPattern, '');
       if (stripAssTags) {
-        line = line.replaceAll(_assOverridePattern, '');
+        line = _stripAssTags(line, stripDrawingBlocks: false);
       }
       line = _decodeHtmlEntities(line).trim();
       if (line.isNotEmpty) {
@@ -493,8 +488,7 @@ abstract final class SubtitleParser {
   }
 
   static String _cleanAssText(String raw) {
-    var text = raw.replaceAll(_assDrawingBlockPattern, '');
-    text = text.replaceAll(_assOverridePattern, '');
+    var text = _stripAssTags(raw, stripDrawingBlocks: true);
     text = text
         .replaceAll(r'\N', '\n')
         .replaceAll(r'\n', '\n')
@@ -507,6 +501,85 @@ abstract final class SubtitleParser {
       }
     }
     return lines.join('\n');
+  }
+
+  /// Strips closed `{...}` ASS override blocks (and, when [stripDrawingBlocks]
+  /// is `true`, vector drawing content between `\p[1-9]` and `\p0` or end of
+  /// line) in guaranteed `O(n)` linear time without regex backtracking.
+  static String _stripAssTags(
+    String input, {
+    required bool stripDrawingBlocks,
+  }) {
+    var openIndex = input.indexOf('{');
+    if (openIndex < 0) return input;
+
+    final buffer = StringBuffer();
+    var cursor = 0;
+    var inDrawingMode = false;
+
+    while (openIndex >= 0) {
+      final closeIndex = input.indexOf('}', openIndex + 1);
+      if (closeIndex < 0) {
+        if (!inDrawingMode && cursor < input.length) {
+          buffer.write(input.substring(cursor));
+        }
+        cursor = input.length;
+        break;
+      }
+
+      if (!inDrawingMode && openIndex > cursor) {
+        buffer.write(input.substring(cursor, openIndex));
+      }
+
+      if (stripDrawingBlocks) {
+        inDrawingMode = _updateDrawingMode(
+          input,
+          openIndex + 1,
+          closeIndex,
+          inDrawingMode,
+        );
+      }
+
+      cursor = closeIndex + 1;
+      openIndex = input.indexOf('{', cursor);
+    }
+
+    if (!inDrawingMode && cursor < input.length) {
+      buffer.write(input.substring(cursor));
+    }
+
+    return buffer.toString();
+  }
+
+  /// Scans the interior `[start, end)` of a closed `{...}` ASS override block
+  /// left-to-right for case-insensitive `\p<digits>` tags (`0` disables drawing
+  /// mode, non-zero enables it) without matching longer tags such as `\pos`.
+  static bool _updateDrawingMode(
+    String input,
+    int start,
+    int end,
+    bool currentMode,
+  ) {
+    var inDrawingMode = currentMode;
+    for (var i = start; i + 2 < end; i++) {
+      if (input.codeUnitAt(i) != 0x5C) continue; // '\'
+      final next = input.codeUnitAt(i + 1);
+      if (next != 0x70 && next != 0x50) continue; // 'p' or 'P'
+      final digit = input.codeUnitAt(i + 2);
+      if (digit >= 0x30 && digit <= 0x39) {
+        var nonZero = digit != 0x30;
+        var j = i + 3;
+        while (j < end) {
+          final d = input.codeUnitAt(j);
+          if (d < 0x30 || d > 0x39) break;
+          if (d != 0x30) nonZero = true;
+          j++;
+        }
+        inDrawingMode = nonZero;
+        i = j - 1;
+      }
+    }
+    return inDrawingMode;
   }
 
   static String _decodeHtmlEntities(String input) {
