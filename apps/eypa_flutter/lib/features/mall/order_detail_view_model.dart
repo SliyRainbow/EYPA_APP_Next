@@ -122,7 +122,7 @@ class OrderDetailViewModel extends SessionViewModel {
     if (disposed || invalid || (!demo && !isLoggedIn) || loading || busy) {
       return;
     }
-    final token = revision;
+    final token = ++revision;
     loading = true;
     error = null;
     notifyListeners();
@@ -132,47 +132,74 @@ class OrderDetailViewModel extends SessionViewModel {
       final claimsFuture = _fetchBestEffortAfterSales();
 
       final result = await orderFuture;
-      if (token != revision) return;
+      if (disposed || token != revision) return;
 
       final shouldLoadEvaluations = result.status == OrderStatus.fulfilled;
       final shouldLoadChannels = result.canPay && result.isCashPayable && !demo;
-      final Future<Map<int, MyOrderEvaluation>> evaluationsFuture =
-          shouldLoadEvaluations
-          ? _fetchEvaluationsMap(token)
-          : Future.value(const <int, MyOrderEvaluation>{});
-      final Future<void> channelsFuture = shouldLoadChannels
-          ? _loadChannels(token)
-          : Future<void>.value();
 
-      final loadedProfile = await profileFuture;
-      final loadedClaims = await claimsFuture;
-      final loadedEvaluations = await evaluationsFuture;
-      await channelsFuture;
-      if (token != revision) return;
-
-      if (loadedProfile != null) {
-        profile = loadedProfile;
-      }
       order = result;
-      claims = loadedClaims;
-      evaluationsByLineId = loadedEvaluations;
       if (!result.canPay) {
         awaitingOnlinePayment = false;
+      }
+      if (!shouldLoadEvaluations) {
+        evaluationsByLineId = const {};
       }
       if (!shouldLoadChannels) {
         channels = const [];
         selectedChannel = null;
       }
+      loading = false;
+      notifyListeners();
+      if (disposed || token != revision) return;
+
+      unawaited(_settleProfile(profileFuture, token));
+      unawaited(_settleClaims(claimsFuture, token));
+      if (shouldLoadEvaluations) {
+        unawaited(_settleEvaluations(_fetchEvaluationsMap(token), token));
+      }
+      if (shouldLoadChannels) {
+        unawaited(_loadChannels(token));
+      }
     } catch (e) {
-      if (token == revision) {
+      if (!disposed && token == revision) {
         error = formatUserError(e, fallback: '加载订单详情失败，请稍后重试');
       }
     } finally {
-      if (token == revision) {
+      if (!disposed && token == revision && loading) {
         loading = false;
         notifyListeners();
       }
     }
+  }
+
+  Future<void> _settleProfile(
+    Future<UserProfile?> profileFuture,
+    int token,
+  ) async {
+    final loadedProfile = await profileFuture;
+    if (disposed || token != revision || loadedProfile == null) return;
+    profile = loadedProfile;
+    notifyListeners();
+  }
+
+  Future<void> _settleClaims(
+    Future<List<AfterSaleClaim>> claimsFuture,
+    int token,
+  ) async {
+    final loadedClaims = await claimsFuture;
+    if (disposed || token != revision) return;
+    claims = loadedClaims;
+    notifyListeners();
+  }
+
+  Future<void> _settleEvaluations(
+    Future<Map<int, MyOrderEvaluation>> evaluationsFuture,
+    int token,
+  ) async {
+    final loadedEvaluations = await evaluationsFuture;
+    if (disposed || token != revision) return;
+    evaluationsByLineId = loadedEvaluations;
+    notifyListeners();
   }
 
   Future<UserProfile?> _fetchBestEffortProfile() async {
@@ -200,13 +227,15 @@ class OrderDetailViewModel extends SessionViewModel {
         repository,
         currentSelection: selectedChannel,
       );
-      if (token != revision) return;
+      if (disposed || token != revision) return;
       channels = loaded.channels;
       selectedChannel = loaded.selectedChannel;
+      notifyListeners();
     } catch (_) {
-      if (token != revision) return;
+      if (disposed || token != revision) return;
       channels = const [];
       selectedChannel = null;
+      notifyListeners();
     }
   }
 
@@ -411,7 +440,7 @@ class OrderDetailViewModel extends SessionViewModel {
   Future<Map<int, MyOrderEvaluation>> _fetchEvaluationsMap(int token) async {
     try {
       final rows = await repository.orderEvaluations(orderId);
-      if (token != revision) return evaluationsByLineId;
+      if (disposed || token != revision) return evaluationsByLineId;
       return Map.unmodifiable({for (final row in rows) row.orderLineId: row});
     } catch (_) {
       return evaluationsByLineId;

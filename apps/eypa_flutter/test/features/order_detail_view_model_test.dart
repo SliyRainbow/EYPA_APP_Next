@@ -151,8 +151,9 @@ void main() {
       expect(commerce.evaluationsCalls, 0);
       expect(commerce.channelsCalls, 0);
 
-      // Resolving orderDetail immediately starts the conditional evaluations
-      // fetch even while profile and after-sales are still in flight.
+      // Resolving orderDetail immediately publishes the core order, clears
+      // loading, and starts the conditional evaluations fetch even while
+      // profile and after-sales are still in flight.
       commerce.orderCompleter.complete(
         _makeOrder(status: OrderStatus.fulfilled),
       );
@@ -160,10 +161,24 @@ void main() {
 
       expect(commerce.evaluationsCalls, 1);
       expect(commerce.channelsCalls, 0);
-      expect(vm.loading, isTrue);
+      expect(vm.loading, isFalse);
+      expect(vm.error, isNull);
+      expect(vm.order?.id, 2001);
+      expect(vm.profile, isNull);
+      expect(vm.claims, isEmpty);
+      expect(vm.evaluationsByLineId, isEmpty);
 
       profiles.profileCompleter.complete(_sampleProfile);
+      await _flushMicrotasks();
+      expect(vm.profile?.balance, '188.50');
+      expect(vm.claims, isEmpty);
+      expect(vm.evaluationsByLineId, isEmpty);
+
       commerce.claimsCompleter.complete(const [_sampleClaim]);
+      await _flushMicrotasks();
+      expect(vm.claims, hasLength(1));
+      expect(vm.evaluationsByLineId, isEmpty);
+
       commerce.evaluationsCompleter.complete([
         MyOrderEvaluation(id: 501, orderLineId: 11, score: 5, content: '很精致'),
       ]);
@@ -204,8 +219,12 @@ void main() {
       );
       await _flushMicrotasks();
 
+      expect(vm.loading, isFalse);
+      expect(vm.order?.id, 2002);
       expect(commerce.channelsCalls, 1);
       expect(commerce.evaluationsCalls, 0);
+      expect(vm.channels, isEmpty);
+      expect(vm.selectedChannel, isNull);
 
       profiles.profileCompleter.complete(_sampleProfile);
       commerce.claimsCompleter.complete(const []);
@@ -348,6 +367,8 @@ void main() {
         _makeOrder(id: 2006, status: OrderStatus.pendingPayment),
       );
       await _flushMicrotasks();
+      expect(vm.loading, isFalse);
+      expect(vm.order?.id, 2006);
       expect(commerce.channelsCalls, 1);
 
       vm.dispose();
@@ -359,11 +380,189 @@ void main() {
       await _flushMicrotasks();
 
       expect(vm.disposed, isTrue);
-      expect(vm.order, isNull);
+      expect(vm.order?.id, 2006);
       expect(vm.profile, isNull);
       expect(vm.claims, isEmpty);
       expect(vm.channels, isEmpty);
       expect(notificationsAfterDispose, 0);
+    },
+  );
+
+  test(
+    'progressive secondary hydration notifies listeners as each secondary future settles',
+    () async {
+      final commerce = _ControlledCommerceRepository();
+      final profiles = _ControlledProfileRepository();
+      final session = await _authorizedSession();
+
+      final vm = OrderDetailViewModel(
+        commerce,
+        2007,
+        session,
+        profiles: profiles,
+      );
+      addTearDown(vm.dispose);
+
+      var notifications = 0;
+      vm.addListener(() => notifications++);
+
+      commerce.orderCompleter.complete(
+        _makeOrder(id: 2007, status: OrderStatus.pendingPayment),
+      );
+      await _flushMicrotasks();
+      expect(vm.loading, isFalse);
+      expect(vm.order?.id, 2007);
+      expect(notifications, 1);
+
+      profiles.profileCompleter.complete(_sampleProfile);
+      await _flushMicrotasks();
+      expect(vm.profile?.balance, '188.50');
+      expect(notifications, 2);
+
+      commerce.claimsCompleter.complete(const [_sampleClaim]);
+      await _flushMicrotasks();
+      expect(vm.claims, hasLength(1));
+      expect(notifications, 3);
+
+      commerce.channelsCompleter.complete(const [OnlinePaymentChannel.wechat]);
+      await _flushMicrotasks();
+      expect(vm.channels, const [OnlinePaymentChannel.wechat]);
+      expect(vm.selectedChannel, OnlinePaymentChannel.wechat);
+      expect(notifications, 4);
+    },
+  );
+
+  test(
+    'reload supersedes in-flight secondary fetches from an earlier load revision',
+    () async {
+      final commerce = _ControlledCommerceRepository();
+      final profiles = _ControlledProfileRepository();
+      final session = await _authorizedSession();
+
+      final vm = OrderDetailViewModel(
+        commerce,
+        2008,
+        session,
+        profiles: profiles,
+      );
+      addTearDown(vm.dispose);
+
+      final firstProfile = profiles.profileCompleter;
+      final firstClaims = commerce.claimsCompleter;
+      final firstChannels = commerce.channelsCompleter;
+
+      commerce.orderCompleter.complete(
+        _makeOrder(id: 2008, status: OrderStatus.pendingPayment),
+      );
+      await _flushMicrotasks();
+      expect(vm.loading, isFalse);
+      expect(vm.order?.status, OrderStatus.pendingPayment);
+      expect(commerce.channelsCalls, 1);
+
+      // Simulate stale payment state before reloading to a paid order.
+      vm.awaitingOnlinePayment = true;
+
+      // Start a second load while the first load's secondary futures are still
+      // in flight.
+      commerce.orderCompleter = Completer<ShopOrder>();
+      commerce.claimsCompleter = Completer<List<AfterSaleClaim>>();
+      commerce.evaluationsCompleter = Completer<List<MyOrderEvaluation>>();
+      commerce.channelsCompleter = Completer<List<OnlinePaymentChannel>>();
+      profiles.profileCompleter = Completer<UserProfile>();
+
+      unawaited(vm.load());
+      expect(vm.loading, isTrue);
+
+      commerce.orderCompleter.complete(
+        _makeOrder(id: 2008, status: OrderStatus.paid),
+      );
+      await _flushMicrotasks();
+
+      // Core paid order is published immediately and stale payment state is
+      // cleared.
+      expect(vm.loading, isFalse);
+      expect(vm.order?.status, OrderStatus.paid);
+      expect(vm.awaitingOnlinePayment, isFalse);
+      expect(vm.channels, isEmpty);
+      expect(vm.selectedChannel, isNull);
+
+      var notifications = 0;
+      vm.addListener(() => notifications++);
+
+      // Late responses from the superseded first load must be ignored.
+      firstProfile.complete(
+        const UserProfile(
+          1,
+          '旧资料',
+          '',
+          '',
+          '',
+          balance: '1.00',
+          points: '1',
+          isCurrentUser: true,
+        ),
+      );
+      firstClaims.complete(const [_sampleClaim]);
+      firstChannels.complete(const [OnlinePaymentChannel.alipay]);
+      await _flushMicrotasks();
+
+      expect(vm.profile, isNull);
+      expect(vm.claims, isEmpty);
+      expect(vm.channels, isEmpty);
+      expect(vm.selectedChannel, isNull);
+      expect(notifications, 0);
+
+      // Second load's secondary responses apply normally.
+      profiles.profileCompleter.complete(_sampleProfile);
+      commerce.claimsCompleter.complete(const []);
+      await _flushMicrotasks();
+
+      expect(vm.profile?.balance, '188.50');
+      expect(vm.claims, isEmpty);
+      expect(notifications, 2);
+    },
+  );
+
+  test(
+    'session logout after orderDetail resolves suppresses late secondary responses',
+    () async {
+      final commerce = _ControlledCommerceRepository();
+      final profiles = _ControlledProfileRepository();
+      final session = await _authorizedSession();
+
+      final vm = OrderDetailViewModel(
+        commerce,
+        2009,
+        session,
+        profiles: profiles,
+      );
+      addTearDown(vm.dispose);
+
+      commerce.orderCompleter.complete(
+        _makeOrder(id: 2009, status: OrderStatus.fulfilled),
+      );
+      await _flushMicrotasks();
+      expect(vm.loading, isFalse);
+      expect(vm.order?.id, 2009);
+      expect(commerce.evaluationsCalls, 1);
+
+      await session.logout();
+      var notificationsAfterLogout = 0;
+      vm.addListener(() => notificationsAfterLogout++);
+
+      profiles.profileCompleter.complete(_sampleProfile);
+      commerce.claimsCompleter.complete(const [_sampleClaim]);
+      commerce.evaluationsCompleter.complete([
+        MyOrderEvaluation(id: 502, orderLineId: 11, score: 5, content: '好评'),
+      ]);
+      await _flushMicrotasks();
+
+      expect(vm.invalid, isTrue);
+      expect(vm.order, isNull);
+      expect(vm.profile, isNull);
+      expect(vm.claims, isEmpty);
+      expect(vm.evaluationsByLineId, isEmpty);
+      expect(notificationsAfterLogout, 0);
     },
   );
 }
