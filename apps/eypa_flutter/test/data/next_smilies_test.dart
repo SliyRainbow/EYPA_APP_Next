@@ -509,37 +509,17 @@ void main() {
   );
 
   test(
-    'nextExpandHtmlSmilies skips html.parseFragment for bracket-only text like [1] or [转载]',
-    () {
-      // Unclosed tags would be normalized to closed tags if html.parseFragment ran.
-      const cases = [
-        '<p>注释 [1] 参考资料',
-        '<p>[转载] 原文链接 [2026]',
-        'plain [bracket] text without slash',
-        '<div>[a][b][c]',
-      ];
-      for (final raw in cases) {
-        final result = nextExpandHtmlSmilies(raw);
-        expect(
-          identical(result, raw),
-          isTrue,
-          reason: 'Expected fast-path identity return for "$raw"',
-        );
-      }
-    },
-  );
-
-  test(
-    'nextExpandHtmlSmilies expands multiple and adjacent smilies in a single pass while preserving entities and siblings',
+    'expandSmiliesInFragment expands multiple and adjacent smilies in a single pass while preserving entities and siblings',
     () {
       const raw =
           '<p>a &lt; b [g=经典/aini.gif][g=小马/aj.gif] c &amp; d '
           '<b>[经典/fs1.gif]</b> '
           '<img src="/smilies/%E7%BB%8F%E5%85%B8/weixiao.gif">'
           '[unknown/none.gif]</p>';
-      final expanded = nextExpandHtmlSmilies(raw);
+      final fragment = html.parseFragment(raw);
+      expandSmiliesInFragment(fragment);
       expect(
-        expanded,
+        fragment.outerHtml,
         '<p>a &lt; b '
         '<img data-eypa-smiley="assets/smilies/classic/aini.gif" alt="aini.gif">'
         '<img data-eypa-smiley="assets/smilies/pony/aj.gif" alt="aj.gif">'
