@@ -67,6 +67,9 @@ class AppSettings extends ChangeNotifier {
   PlaybackResumeHistory _resumeHistory = PlaybackResumeHistory();
   SearchHistory _searchHistory = SearchHistory();
   final Map<int, LiteratureReadingProgress> _readingProgress = {};
+  List<MapEntry<int, LiteratureReadingProgress>> _sortedReadingProgress =
+      const [];
+  bool _readingProgressSortDirty = false;
   Timer? _persistTimer;
   bool _persistDirty = false;
   bool _disposed = false;
@@ -107,16 +110,29 @@ class AppSettings extends ChangeNotifier {
   Duration? resumePositionFor(String key, {Duration? duration}) =>
       _resumeHistory.resolve(key, duration: duration);
 
-  void saveResumePosition(String key, Duration position, {Duration? duration}) {
+  void saveResumePosition(
+    String key,
+    Duration position, {
+    Duration? duration,
+    bool immediate = false,
+  }) {
     if (_disposed) return;
     if (!_resumeHistory.record(key, position, duration: duration)) return;
-    _persist();
+    if (immediate) {
+      _persist();
+    } else {
+      _scheduleDebouncedPersist();
+    }
   }
 
-  void clearResumePosition(String key) {
+  void clearResumePosition(String key, {bool immediate = false}) {
     if (_disposed) return;
     if (!_resumeHistory.remove(key)) return;
-    _persist();
+    if (immediate) {
+      _persist();
+    } else {
+      _scheduleDebouncedPersist();
+    }
   }
 
   LiteratureReadingProgress? readingProgressFor(int articleId) =>
@@ -263,7 +279,10 @@ class AppSettings extends ChangeNotifier {
             changed = true;
           }
         }
-        _pruneReadingProgress();
+        if (readingProgressChanged) {
+          _readingProgressSortDirty = true;
+          _pruneReadingProgress();
+        }
       }
       if (readingProgressChanged) _readingProgressNotifier.value++;
       if (changed) notifyListeners();
@@ -281,6 +300,7 @@ class AppSettings extends ChangeNotifier {
     }
     if (existing == progress) return;
     _readingProgress[progress.articleId] = progress;
+    _readingProgressSortDirty = true;
     _pruneReadingProgress();
     _readingProgressNotifier.value++;
     _scheduleDebouncedPersist();
@@ -289,6 +309,7 @@ class AppSettings extends ChangeNotifier {
   void clearReadingProgress(int articleId) {
     if (_disposed) return;
     if (_readingProgress.remove(articleId) == null) return;
+    _readingProgressSortDirty = true;
     _readingProgressNotifier.value++;
     _scheduleDebouncedPersist();
   }
@@ -297,9 +318,21 @@ class AppSettings extends ChangeNotifier {
     if (_readingProgress.length <= maxLocalReadingProgressEntries) return;
     final sorted = _readingProgress.entries.toList()
       ..sort((a, b) => b.value.updatedAt.compareTo(a.value.updatedAt));
+    final retained = sorted.take(maxLocalReadingProgressEntries).toList();
     _readingProgress
       ..clear()
-      ..addEntries(sorted.take(maxLocalReadingProgressEntries));
+      ..addEntries(retained);
+    _sortedReadingProgress = retained;
+    _readingProgressSortDirty = false;
+  }
+
+  List<MapEntry<int, LiteratureReadingProgress>> _getSortedReadingProgress() {
+    if (_readingProgressSortDirty) {
+      _sortedReadingProgress = _readingProgress.entries.toList()
+        ..sort((a, b) => b.value.updatedAt.compareTo(a.value.updatedAt));
+      _readingProgressSortDirty = false;
+    }
+    return _sortedReadingProgress;
   }
 
   static DanmakuSettings _decodeDanmakuSettings(Map<dynamic, dynamic> map) {
@@ -438,28 +471,33 @@ class AppSettings extends ChangeNotifier {
             },
         },
     };
-    var sorted = _readingProgress.entries.toList()
-      ..sort((a, b) => b.value.updatedAt.compareTo(a.value.updatedAt));
+    final sorted = _getSortedReadingProgress();
+    var readingCount = sorted.length;
     var payload = jsonEncode(buildMap(sorted));
     while (payload.length > _maxPayloadBytes &&
-        (sorted.isNotEmpty || !_resumeHistory.isEmpty)) {
-      if (sorted.isNotEmpty &&
-          (_resumeHistory.isEmpty ||
-              sorted.length >= _resumeHistory.entries.length)) {
-        sorted = sorted.sublist(0, sorted.length - 1);
+        (readingCount > 0 || !_resumeHistory.isEmpty)) {
+      if (readingCount > 0 &&
+          (_resumeHistory.isEmpty || readingCount >= _resumeHistory.length)) {
+        readingCount--;
       } else if (!_resumeHistory.evictOldest()) {
-        if (sorted.isNotEmpty) {
-          sorted = sorted.sublist(0, sorted.length - 1);
+        if (readingCount > 0) {
+          readingCount--;
         } else {
           break;
         }
       }
-      payload = jsonEncode(buildMap(sorted));
+      payload = jsonEncode(
+        buildMap(
+          readingCount == sorted.length ? sorted : sorted.take(readingCount),
+        ),
+      );
     }
-    if (sorted.length < _readingProgress.length) {
+    if (readingCount < sorted.length) {
+      final retained = sorted.sublist(0, readingCount);
+      _sortedReadingProgress = retained;
       _readingProgress
         ..clear()
-        ..addEntries(sorted);
+        ..addEntries(retained);
     }
     return payload;
   }
