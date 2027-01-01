@@ -3,6 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:eypa/core/auth/session.dart';
 import 'package:eypa/data/demo/demo_repositories.dart';
 import 'package:eypa/data/demo/memory_token_store.dart';
+import 'package:eypa/domain/models/community_post.dart';
+import 'package:eypa/domain/models/page_slice.dart';
+import 'package:eypa/domain/models/resource.dart';
 import 'package:eypa/domain/models/user_center.dart';
 import 'package:eypa/domain/models/user_profile.dart';
 import 'package:eypa/features/profile/profile_view_model.dart';
@@ -10,6 +13,37 @@ import '../support/account_fixture.dart';
 
 const _ownProfile = UserProfile(1, 'first', '', '', '自己的简介');
 const _otherProfile = UserProfile(2, 'second', '', '', '他人简介');
+const _restrictedProfile = UserProfile(
+  2,
+  'restricted',
+  '',
+  '',
+  '',
+  standing: 'BANNED',
+);
+
+final _sampleWork = Resource(
+  id: 101,
+  title: '公开作品',
+  cover: '',
+  author: 'second',
+  authorId: 2,
+  avatar: '',
+  kind: ResourceKind.video,
+);
+
+const _sampleTopic = CommunityPost(
+  id: 201,
+  title: '公开帖子',
+  author: 'second',
+  authorId: 2,
+  avatar: '',
+  body: '帖子正文',
+  plate: '交流讨论',
+  date: '2026-12-28 12:00',
+  replies: 2,
+  views: 15,
+);
 
 final _growth = UserGrowthSummary(
   currentLevel: 4,
@@ -108,6 +142,56 @@ class DelayedUserCenterRepo extends DemoUserCenterRepository {
   Future<UserGrowthSummary> growthSummary() async {
     await Future<void>.delayed(delay);
     return _growth;
+  }
+}
+
+class GatedResourceRepo extends DemoResourceRepository {
+  final authorPostsGates = <Completer<PageSlice<Resource>>>[];
+  final authorPostsPages = <int>[];
+
+  @override
+  Future<PageSlice<Resource>> authorPosts(
+    int authorId,
+    int page, {
+    ResourceKind? type,
+    AuthorWorkSort sort = AuthorWorkSort.latest,
+    String? keyword,
+  }) {
+    authorPostsPages.add(page);
+    final gate = Completer<PageSlice<Resource>>();
+    authorPostsGates.add(gate);
+    return gate.future;
+  }
+}
+
+class DelayedResourceRepo extends DemoResourceRepository {
+  DelayedResourceRepo(this.delay);
+
+  final Duration delay;
+  int authorPostsCalls = 0;
+
+  @override
+  Future<PageSlice<Resource>> authorPosts(
+    int authorId,
+    int page, {
+    ResourceKind? type,
+    AuthorWorkSort sort = AuthorWorkSort.latest,
+    String? keyword,
+  }) async {
+    authorPostsCalls++;
+    await Future<void>.delayed(delay);
+    return PageSlice<Resource>([_sampleWork], false);
+  }
+}
+
+class GatedCommunityRepo extends DemoCommunityRepository {
+  final userTopicsGates = <Completer<PageSlice<CommunityPost>>>[];
+
+  @override
+  Future<PageSlice<CommunityPost>> userTopics(int userId, int page) {
+    final gate = Completer<PageSlice<CommunityPost>>();
+    userTopicsGates.add(gate);
+    return gate.future;
   }
 }
 
@@ -395,6 +479,251 @@ void main() {
 
       expect(model.profile, isNull);
       expect(model.growth, isNull);
+    },
+  );
+
+  test(
+    'public profile starts authorPosts before repository.get completes without duplicate page-1 requests',
+    () async {
+      final session = Session(AccountFixture(), MemoryTokenStore());
+      final profiles = GatedProfileRepo();
+      final resources = GatedResourceRepo();
+      final model = ProfileViewModel(
+        profiles,
+        session,
+        userId: 2,
+        resources: resources,
+      );
+      addTearDown(() {
+        model.dispose();
+        session.dispose();
+      });
+
+      final loadFuture = model.load();
+
+      expect(profiles.getGates, hasLength(1));
+      expect(resources.authorPostsGates, hasLength(1));
+      expect(resources.authorPostsPages, [1]);
+      expect(model.showPublicTabs, isFalse);
+
+      // Prefetched tab finishes before profile metadata returns.
+      resources.authorPostsGates.single.complete(
+        PageSlice<Resource>([_sampleWork], false),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(model.works.items.map((e) => e.id).toList(), [101]);
+
+      // Completing repository.get enables public tabs without firing a second page-1 request.
+      profiles.getGates.single.complete(_otherProfile);
+      await loadFuture;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(model.showPublicTabs, isTrue);
+      expect(resources.authorPostsGates, hasLength(1));
+      expect(model.works.items.map((e) => e.id).toList(), [101]);
+    },
+  );
+
+  test(
+    'restricted public profile clears already-resolved and in-flight prefetched tab state',
+    () async {
+      final session = Session(AccountFixture(), MemoryTokenStore());
+      final profiles = GatedProfileRepo();
+      final resources = GatedResourceRepo();
+      final model = ProfileViewModel(
+        profiles,
+        session,
+        userId: 2,
+        resources: resources,
+      );
+      addTearDown(() {
+        model.dispose();
+        session.dispose();
+      });
+
+      // Case 1: prefetched works resolve before restricted profile returns.
+      final firstLoad = model.load();
+      expect(resources.authorPostsGates, hasLength(1));
+      resources.authorPostsGates.single.complete(
+        PageSlice<Resource>([_sampleWork], false),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(model.works.items, hasLength(1));
+
+      profiles.getGates.single.complete(_restrictedProfile);
+      await firstLoad;
+
+      expect(model.isRestrictedProfile, isTrue);
+      expect(model.showPublicTabs, isFalse);
+      expect(model.works.items, isEmpty);
+      expect(model.works.started, isFalse);
+
+      // Case 2: restricted profile returns while prefetched works are still in flight.
+      final secondLoad = model.load();
+      expect(resources.authorPostsGates, hasLength(2));
+      profiles.getGates.last.complete(_restrictedProfile);
+      await secondLoad;
+
+      resources.authorPostsGates.last.complete(
+        PageSlice<Resource>([_sampleWork], false),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(model.works.items, isEmpty);
+      expect(model.works.started, isFalse);
+    },
+  );
+
+  test(
+    'failed public profile load clears already-resolved and in-flight prefetched tab state',
+    () async {
+      final session = Session(AccountFixture(), MemoryTokenStore());
+      final profiles = GatedProfileRepo();
+      final resources = GatedResourceRepo();
+      final model = ProfileViewModel(
+        profiles,
+        session,
+        userId: 2,
+        resources: resources,
+      );
+      addTearDown(() {
+        model.dispose();
+        session.dispose();
+      });
+
+      // Case 1: prefetched works resolve before profile load throws.
+      final firstLoad = model.load();
+      resources.authorPostsGates.single.complete(
+        PageSlice<Resource>([_sampleWork], false),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(model.works.items, hasLength(1));
+
+      profiles.getGates.single.completeError(Exception('profile unavailable'));
+      await firstLoad;
+
+      expect(model.error, isNotNull);
+      expect(model.works.items, isEmpty);
+      expect(model.works.started, isFalse);
+
+      // Case 2: profile load throws while prefetched works are still in flight.
+      final secondLoad = model.load();
+      expect(resources.authorPostsGates, hasLength(2));
+      profiles.getGates.last.completeError(Exception('still down'));
+      await secondLoad;
+
+      resources.authorPostsGates.last.complete(
+        PageSlice<Resource>([_sampleWork], false),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(model.error, isNotNull);
+      expect(model.works.items, isEmpty);
+      expect(model.works.started, isFalse);
+    },
+  );
+
+  test(
+    'reloading or switching tabs while prefetch is in flight respects revision guards and avoids duplicate page-1 requests',
+    () async {
+      final session = Session(AccountFixture(), MemoryTokenStore());
+      final profiles = GatedProfileRepo();
+      final resources = GatedResourceRepo();
+      final community = GatedCommunityRepo();
+      final model = ProfileViewModel(
+        profiles,
+        session,
+        userId: 2,
+        resources: resources,
+        community: community,
+      );
+      addTearDown(() {
+        model.dispose();
+        session.dispose();
+      });
+
+      final firstLoad = model.load();
+      expect(profiles.getGates, hasLength(1));
+      expect(resources.authorPostsGates, hasLength(1));
+
+      // Trigger a second load (refresh) while initial prefetch is still in flight.
+      final secondLoad = model.load();
+      expect(profiles.getGates, hasLength(2));
+      expect(resources.authorPostsGates, hasLength(1));
+
+      // Switch active tab before repository.get finishes.
+      model.selectTab(PublicProfileTab.posts);
+      expect(community.userTopicsGates, isEmpty);
+
+      // Stale first load resolving as restricted must be ignored by revision guard.
+      profiles.getGates.first.complete(_restrictedProfile);
+      await firstLoad;
+      expect(model.profile, isNull);
+      expect(model.works.started, isTrue);
+
+      // Active second load resolves -> ensures newly selected Posts tab loads.
+      profiles.getGates.last.complete(_otherProfile);
+      await secondLoad;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(model.showPublicTabs, isTrue);
+      expect(resources.authorPostsGates, hasLength(1));
+      expect(community.userTopicsGates, hasLength(1));
+
+      resources.authorPostsGates.single.complete(
+        PageSlice<Resource>([_sampleWork], false),
+      );
+      community.userTopicsGates.single.complete(
+        PageSlice<CommunityPost>(const [_sampleTopic], false),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(model.works.items.map((e) => e.id).toList(), [101]);
+      expect(model.forumTopics.items.map((e) => e.id).toList(), [201]);
+    },
+  );
+
+  test(
+    'parallelized public profile and active works tab complete in roughly one RTT',
+    () async {
+      const rtt = Duration(milliseconds: 120);
+      final session = Session(AccountFixture(), MemoryTokenStore());
+      final resources = DelayedResourceRepo(rtt);
+      final model = ProfileViewModel(
+        DelayedProfileRepo(rtt),
+        session,
+        userId: 2,
+        resources: resources,
+      );
+      addTearDown(() {
+        model.dispose();
+        session.dispose();
+      });
+
+      final ready = Completer<void>();
+      void checkReady() {
+        if (!ready.isCompleted &&
+            !model.loading &&
+            model.showPublicTabs &&
+            model.works.items.isNotEmpty) {
+          ready.complete();
+        }
+      }
+
+      model.addListener(checkReady);
+      model.works.addListener(checkReady);
+      final watch = Stopwatch()..start();
+      await model.load();
+      checkReady();
+      await ready.future;
+      watch.stop();
+      model.removeListener(checkReady);
+      model.works.removeListener(checkReady);
+
+      expect(model.profile?.id, 2);
+      expect(model.works.items.map((e) => e.id).toList(), [101]);
+      expect(resources.authorPostsCalls, 1);
+      expect(watch.elapsedMilliseconds, lessThan(210));
     },
   );
 }
