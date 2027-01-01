@@ -6,6 +6,7 @@ import 'next_literature_mapper.dart';
 
 const nextContentTypes = ['VIDEO', 'MUSIC', 'GALLERY', 'GAME', 'LITERATURE'];
 const _playableSubtitleFormats = {'VTT', 'SRT', 'ASS', 'SSA'};
+final RegExp _danmakuColorPattern = RegExp(r'^#[0-9A-F]{6}$');
 
 ResourceKind contentKind(dynamic value) {
   final index = nextContentTypes.indexOf('$value');
@@ -594,3 +595,26 @@ Resource decodeResource(
 }
 
 int _nonNegativeSize(int value) => value < 0 ? 0 : value;
+
+VideoDanmakuItem? parseVideoDanmakuItem(JsonMap raw) {
+  final text = plainText(raw['text']).trim();
+  if (text.isEmpty) return null;
+  final rawTime = raw['time'];
+  final timeSeconds = rawTime is num
+      ? rawTime.toDouble()
+      : (double.tryParse('$rawTime') ?? 0.0);
+  if (!timeSeconds.isFinite) return null;
+  final rawColor = '${raw['color'] ?? ''}'.trim().toUpperCase();
+  final colorHex = _danmakuColorPattern.hasMatch(rawColor)
+      ? rawColor
+      : '#FFFFFF';
+  final rawMode = number(raw['mode']);
+  final mode = rawMode == 1 ? 1 : (rawMode == 2 ? 2 : 0);
+  return VideoDanmakuItem(
+    messageId: raw['messageId']?.toString(),
+    text: text,
+    timeSeconds: timeSeconds < 0 ? 0 : timeSeconds,
+    colorHex: colorHex,
+    mode: mode,
+  );
+}

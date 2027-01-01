@@ -10,6 +10,7 @@ import 'next_client.dart';
 import 'next_response.dart';
 import 'next_socket_transport.dart';
 import 'next_stomp.dart';
+import 'resource_mapper.dart';
 
 class NextVideoRoomGateway implements VideoEpisodeRoomGateway {
   NextVideoRoomGateway(
@@ -54,8 +55,6 @@ class _NextVideoEpisodeRoomSession implements VideoEpisodeRoomSession {
       unawaited(_ensureConnected().then<void>((_) {}, onError: (Object _) {}));
     }
   }
-
-  static final RegExp _danmakuColorPattern = RegExp(r'^#[0-9A-F]{6}$');
 
   final NextClient client;
   final int episodeId;
@@ -232,29 +231,9 @@ class _NextVideoEpisodeRoomSession implements VideoEpisodeRoomSession {
           return;
         }
         if (subId == 'dm-$episodeId') {
-          final text = plainText(payload['text']).trim();
-          if (text.isEmpty) return;
-          final rawTime = payload['time'];
-          final sec = rawTime is num
-              ? rawTime.toDouble()
-              : (double.tryParse('$rawTime') ?? 0.0);
-          if (!sec.isFinite) return;
-          final rawColor = '${payload['color'] ?? ''}'.trim().toUpperCase();
-          final color = _danmakuColorPattern.hasMatch(rawColor)
-              ? rawColor
-              : '#FFFFFF';
-          final rawMode = number(payload['mode']);
-          final mode = rawMode == 1 ? 1 : (rawMode == 2 ? 2 : 0);
-          if (!_disposed) {
-            _danmaku.add(
-              VideoDanmakuItem(
-                messageId: payload['messageId']?.toString(),
-                text: text,
-                timeSeconds: sec < 0 ? 0 : sec,
-                colorHex: color,
-                mode: mode,
-              ),
-            );
+          final item = parseVideoDanmakuItem(payload);
+          if (item != null && !_disposed) {
+            _danmaku.add(item);
           }
         } else if (subId == 'st-$episodeId') {
           if (!_disposed) {

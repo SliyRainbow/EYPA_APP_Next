@@ -21,8 +21,6 @@ class NextResourceRepository
     implements ResourceRepository, ResourceReactionRepository {
   NextResourceRepository(this.client, {this.media});
 
-  static final RegExp _danmakuColorPattern = RegExp(r'^#[0-9A-F]{6}$');
-
   final NextClient client;
   final MediaAccessCoordinator? media;
   final _cursor = NextCursorPager<Resource>();
@@ -984,28 +982,8 @@ class NextResourceRepository
       for (final entry in objects(
         raw['items'] ?? const [],
       ).take(2000 - items.length)) {
-        final text = plainText(entry['text']).trim();
-        if (text.isEmpty) continue;
-        final rawTime = entry['time'];
-        final timeSec = rawTime is num
-            ? rawTime.toDouble()
-            : (double.tryParse('$rawTime') ?? 0.0);
-        if (!timeSec.isFinite) continue;
-        final rawColor = '${entry['color'] ?? ''}'.trim().toUpperCase();
-        final color = _danmakuColorPattern.hasMatch(rawColor)
-            ? rawColor
-            : '#FFFFFF';
-        final rawMode = number(entry['mode']);
-        final mode = rawMode == 1 ? 1 : (rawMode == 2 ? 2 : 0);
-        items.add(
-          VideoDanmakuItem(
-            messageId: entry['messageId']?.toString(),
-            text: text,
-            timeSeconds: timeSec < 0 ? 0 : timeSec,
-            colorHex: color,
-            mode: mode,
-          ),
-        );
+        final item = parseVideoDanmakuItem(entry);
+        if (item != null) items.add(item);
       }
       final nextCursor = '${raw['nextCursor'] ?? ''}'.trim();
       if (raw['hasMore'] != true ||

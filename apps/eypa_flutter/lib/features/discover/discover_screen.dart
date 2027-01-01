@@ -174,135 +174,82 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     Resource source,
     RecommendationFeedbackAction action,
   ) async {
-    final owner = widget.model.session?.generation ?? -1;
-    final messenger = ScaffoldMessenger.of(context);
     switch (action) {
       case DismissArticleAction(:final resource):
         final snapshot = widget.model.removeArticleLocally(resource.id);
-        _showUndoSnackBar(
-          messenger,
+        await _runOptimisticFeedback(
+          snapshot: snapshot,
           message: '已隐藏该内容并减少同类推荐',
-          onUndo: () async {
-            if (owner != (widget.model.session?.generation ?? -1)) return;
-            try {
-              await widget.model.restoreRecommendationArticle(
-                resource.id,
-                snapshot,
-              );
-            } catch (exception) {
-              if (!mounted ||
-                  owner != (widget.model.session?.generation ?? -1)) {
-                return;
-              }
-              messenger.showSnackBar(
-                SnackBar(
-                  content: Text(
-                    formatUserError(exception, fallback: '撤销隐藏失败，请稍后重试'),
-                  ),
-                ),
-              );
-            }
-          },
+          undoFallback: '撤销隐藏失败，请稍后重试',
+          onUndo: () =>
+              widget.model.restoreRecommendationArticle(resource.id, snapshot),
+          onCommit: () =>
+              widget.model.dismissRecommendationArticle(resource.id),
         );
-        try {
-          await widget.model.dismissRecommendationArticle(resource.id);
-        } catch (exception) {
-          if (!mounted || owner != (widget.model.session?.generation ?? -1)) {
-            return;
-          }
-          widget.model.restoreItems(snapshot);
-          messenger
-            ..hideCurrentSnackBar()
-            ..showSnackBar(
-              SnackBar(
-                content: Text(
-                  formatUserError(exception, fallback: '操作失败，请稍后重试'),
-                ),
-              ),
-            );
-        }
       case MuteAuthorAction(:final authorId, :final authorName):
         final snapshot = widget.model.removeAuthorLocally(authorId);
-        _showUndoSnackBar(
-          messenger,
+        await _runOptimisticFeedback(
+          snapshot: snapshot,
           message: '已减少推荐作者「$authorName」的作品',
-          onUndo: () async {
-            if (owner != (widget.model.session?.generation ?? -1)) return;
-            try {
-              await widget.model.unmuteRecommendationAuthor(authorId, snapshot);
-            } catch (exception) {
-              if (!mounted ||
-                  owner != (widget.model.session?.generation ?? -1)) {
-                return;
-              }
-              messenger.showSnackBar(
-                SnackBar(
-                  content: Text(
-                    formatUserError(exception, fallback: '撤销操作失败，请稍后重试'),
-                  ),
-                ),
-              );
-            }
-          },
+          undoFallback: '撤销操作失败，请稍后重试',
+          onUndo: () =>
+              widget.model.unmuteRecommendationAuthor(authorId, snapshot),
+          onCommit: () => widget.model.muteRecommendationAuthor(authorId),
         );
-        try {
-          await widget.model.muteRecommendationAuthor(authorId);
-        } catch (exception) {
-          if (!mounted || owner != (widget.model.session?.generation ?? -1)) {
-            return;
-          }
-          widget.model.restoreItems(snapshot);
-          messenger
-            ..hideCurrentSnackBar()
-            ..showSnackBar(
-              SnackBar(
-                content: Text(
-                  formatUserError(exception, fallback: '操作失败，请稍后重试'),
-                ),
-              ),
-            );
-        }
       case MuteTagAction(:final tag):
         final snapshot = widget.model.removeTagLocally(source.id, tag.name);
-        _showUndoSnackBar(
-          messenger,
+        await _runOptimisticFeedback(
+          snapshot: snapshot,
           message: '已减少推荐「${tag.name}」相关内容',
-          onUndo: () async {
-            if (owner != (widget.model.session?.generation ?? -1)) return;
-            try {
-              await widget.model.unmuteRecommendationTag(tag.id, snapshot);
-            } catch (exception) {
-              if (!mounted ||
-                  owner != (widget.model.session?.generation ?? -1)) {
-                return;
-              }
-              messenger.showSnackBar(
-                SnackBar(
-                  content: Text(
-                    formatUserError(exception, fallback: '撤销操作失败，请稍后重试'),
-                  ),
-                ),
-              );
-            }
-          },
+          undoFallback: '撤销操作失败，请稍后重试',
+          onUndo: () => widget.model.unmuteRecommendationTag(tag.id, snapshot),
+          onCommit: () => widget.model.muteRecommendationTag(tag.id),
         );
+    }
+  }
+
+  Future<void> _runOptimisticFeedback({
+    required List<({int index, Resource item})> snapshot,
+    required String message,
+    required String undoFallback,
+    required Future<void> Function() onUndo,
+    required Future<void> Function() onCommit,
+  }) async {
+    final owner = widget.model.session?.generation ?? -1;
+    final messenger = ScaffoldMessenger.of(context);
+    _showUndoSnackBar(
+      messenger,
+      message: message,
+      onUndo: () async {
+        if (owner != (widget.model.session?.generation ?? -1)) return;
         try {
-          await widget.model.muteRecommendationTag(tag.id);
+          await onUndo();
         } catch (exception) {
           if (!mounted || owner != (widget.model.session?.generation ?? -1)) {
             return;
           }
-          widget.model.restoreItems(snapshot);
-          messenger
-            ..hideCurrentSnackBar()
-            ..showSnackBar(
-              SnackBar(
-                content: Text(
-                  formatUserError(exception, fallback: '操作失败，请稍后重试'),
-                ),
-              ),
-            );
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text(formatUserError(exception, fallback: undoFallback)),
+            ),
+          );
         }
+      },
+    );
+    try {
+      await onCommit();
+    } catch (exception) {
+      if (!mounted || owner != (widget.model.session?.generation ?? -1)) {
+        return;
+      }
+      widget.model.restoreItems(snapshot);
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(formatUserError(exception, fallback: '操作失败，请稍后重试')),
+          ),
+        );
     }
   }
 
