@@ -30,18 +30,7 @@ class NextCommerceRepository implements CommerceRepository {
 
   static DateTime _defaultClock() => DateTime.now().toUtc();
 
-  static String? _nullableMoney(dynamic raw) {
-    if (raw == null) return null;
-    final text = '$raw'.trim();
-    if (text.isEmpty || text == 'null') return null;
-    final parsed = double.tryParse(text);
-    return parsed != null && parsed.isFinite ? parsed.toStringAsFixed(2) : text;
-  }
-
-  static String _moneyOrZero(dynamic raw) => _nullableMoney(raw) ?? '0.00';
-
-  static int? _nullableInt(dynamic raw) =>
-      raw == null ? null : int.tryParse('$raw');
+  static String _moneyOrZero(dynamic raw) => nullableMoney(raw) ?? '0.00';
 
   StorefrontProduct _decodeProduct(JsonMap item, {bool favorited = false}) {
     final id = identifier(item['id']);
@@ -78,8 +67,8 @@ class NextCommerceRepository implements CommerceRepository {
       for (final rawSku in objects(item['skus'])) {
         final skuId = int.tryParse('${rawSku['id']}') ?? 0;
         if (skuId <= 0) continue;
-        final priceAmount = _nullableMoney(rawSku['priceAmount']);
-        final pricePoints = _nullableInt(rawSku['pricePoints']);
+        final priceAmount = nullableMoney(rawSku['priceAmount']);
+        final pricePoints = nullableInt(rawSku['pricePoints']);
         skus.add(
           ProductSku(
             id: skuId,
@@ -87,10 +76,10 @@ class NextCommerceRepository implements CommerceRepository {
             imageUrl: '${rawSku['imageUrl'] ?? ''}'.trim(),
             priceAmount: priceAmount,
             pricePoints: pricePoints,
-            originalAmount: _nullableMoney(rawSku['originalAmount']),
-            regularPriceAmount: _nullableMoney(rawSku['regularPriceAmount']),
-            regularPricePoints: _nullableInt(rawSku['regularPricePoints']),
-            stockQuantity: _nullableInt(rawSku['stockQuantity']),
+            originalAmount: nullableMoney(rawSku['originalAmount']),
+            regularPriceAmount: nullableMoney(rawSku['regularPriceAmount']),
+            regularPricePoints: nullableInt(rawSku['regularPricePoints']),
+            stockQuantity: nullableInt(rawSku['stockQuantity']),
             position: number(rawSku['position']),
             active: rawSku['active'] != false,
             acceptsMoney:
@@ -118,10 +107,10 @@ class NextCommerceRepository implements CommerceRepository {
       merchantId: number(item['merchantId']),
       merchantName: plainText(item['merchantName'] ?? '官方小店').trim(),
       merchantAvatarUrl: '${item['merchantAvatarUrl'] ?? ''}'.trim(),
-      minPriceAmount: _nullableMoney(item['minPriceAmount']),
-      minPricePoints: _nullableInt(item['minPricePoints']),
-      originalAmount: _nullableMoney(item['originalAmount']),
-      originalPoints: _nullableInt(item['originalPoints']),
+      minPriceAmount: nullableMoney(item['minPriceAmount']),
+      minPricePoints: nullableInt(item['minPricePoints']),
+      originalAmount: nullableMoney(item['originalAmount']),
+      originalPoints: nullableInt(item['originalPoints']),
       skuCount: number(item['skuCount']),
       soldOut: item['soldOut'] == true,
       isFavorited: favorited,
@@ -142,8 +131,8 @@ class NextCommerceRepository implements CommerceRepository {
       productTitle: plainText(item['productTitle'] ?? '失效商品').trim(),
       coverUrl: '${item['coverUrl'] ?? ''}'.trim(),
       skuName: plainText(item['skuName']).trim(),
-      priceAmount: _nullableMoney(item['priceAmount']),
-      pricePoints: _nullableInt(item['pricePoints']),
+      priceAmount: nullableMoney(item['priceAmount']),
+      pricePoints: nullableInt(item['pricePoints']),
       quantity: number(item['quantity']).clamp(1, 999),
       maxQuantity: (int.tryParse('${item['maxQuantity']}') ?? 99).clamp(1, 999),
       merchantId: merchId != null && merchId > 0 ? merchId : null,
@@ -171,10 +160,10 @@ class NextCommerceRepository implements CommerceRepository {
         if (identifier(rawLine['skuId']) > 0)
           OrderQuoteLine(
             skuId: identifier(rawLine['skuId']),
-            unitPriceAmount: _nullableMoney(
+            unitPriceAmount: nullableMoney(
               rawLine['unitPriceAmount'] ?? rawLine['unitAmount'],
             ),
-            unitPricePoints: _nullableInt(
+            unitPricePoints: nullableInt(
               rawLine['unitPricePoints'] ?? rawLine['unitPoints'],
             ),
             quantity: number(rawLine['quantity']).clamp(1, 999),
@@ -191,8 +180,8 @@ class NextCommerceRepository implements CommerceRepository {
       shippingPoints: number(item['shippingPoints']),
       totalAmount: _moneyOrZero(item['totalAmount']),
       totalPoints: number(item['totalPoints']),
-      freeShippingOverAmount: _nullableMoney(item['freeShippingOverAmount']),
-      freeShippingOverPoints: _nullableInt(item['freeShippingOverPoints']),
+      freeShippingOverAmount: nullableMoney(item['freeShippingOverAmount']),
+      freeShippingOverPoints: nullableInt(item['freeShippingOverPoints']),
       lines: lines,
     );
   }
@@ -210,8 +199,8 @@ class NextCommerceRepository implements CommerceRepository {
           productTitle: plainText(line['productTitle']).trim(),
           skuName: plainText(line['skuName']).trim(),
           imageUrl: '${line['imageUrl'] ?? ''}'.trim(),
-          unitPriceAmount: _nullableMoney(line['unitPriceAmount']),
-          unitPricePoints: _nullableInt(line['unitPricePoints']),
+          unitPriceAmount: nullableMoney(line['unitPriceAmount']),
+          unitPricePoints: nullableInt(line['unitPricePoints']),
           quantity: number(line['quantity']).clamp(1, 999),
           lineTotalAmount: _moneyOrZero(line['lineTotalAmount']),
           lineTotalPoints: number(line['lineTotalPoints']),
@@ -438,8 +427,8 @@ class NextCommerceRepository implements CommerceRepository {
     final spend = objectOrEmpty(raw['spendDiscount']);
     final tiers = <SpendDiscountTier>[];
     for (final tier in objects(spend['tiers'] ?? const [])) {
-      final threshold = _nullableMoney(tier['threshold']);
-      final discount = _nullableMoney(tier['discount']);
+      final threshold = nullableMoney(tier['threshold']);
+      final discount = nullableMoney(tier['discount']);
       if (threshold != null && discount != null) {
         tiers.add(SpendDiscountTier(threshold: threshold, discount: discount));
       }
@@ -447,8 +436,8 @@ class NextCommerceRepository implements CommerceRepository {
     return ShopOffers(
       feeAmount: _moneyOrZero(shipping['feeAmount']),
       feePoints: number(shipping['feePoints']),
-      freeOverAmount: _nullableMoney(shipping['freeOverAmount']),
-      freeOverPoints: _nullableInt(shipping['freeOverPoints']),
+      freeOverAmount: nullableMoney(shipping['freeOverAmount']),
+      freeOverPoints: nullableInt(shipping['freeOverPoints']),
       spendDiscountEndsAt: nextTimestamp(spend['endsAt']),
       spendTiers: tiers,
     );
@@ -1229,8 +1218,8 @@ class NextCommerceRepository implements CommerceRepository {
       url: rawUrl.isEmpty ? '/api/v1/media/$assetId/content' : rawUrl,
       mimeType: '${item['mimeType'] ?? ''}'.trim(),
       byteSize: number(item['byteSize']),
-      width: _nullableInt(item['width']),
-      height: _nullableInt(item['height']),
+      width: nullableInt(item['width']),
+      height: nullableInt(item['height']),
     );
   }
 
@@ -1243,7 +1232,7 @@ class NextCommerceRepository implements CommerceRepository {
       fromStatus: rawFrom.isEmpty ? null : decodeAfterSaleStatus(rawFrom),
       toStatus: decodeAfterSaleStatus('${item['to'] ?? ''}'),
       actor: decodeAfterSaleActor('${item['actor'] ?? ''}'),
-      actorId: _nullableInt(item['actorId']),
+      actorId: nullableInt(item['actorId']),
       note: plainText(item['note']).trim(),
       refundProgress: '${item['refundProgress'] ?? ''}'.trim(),
       createdAt: nextTimestamp(item['createdAt']),
@@ -1255,8 +1244,8 @@ class NextCommerceRepository implements CommerceRepository {
     id: identifier(item['id']),
     refundNo: '${item['refundNo'] ?? ''}'.trim(),
     method: '${item['method'] ?? ''}'.trim(),
-    amount: _nullableMoney(item['amount']),
-    points: _nullableInt(item['points']),
+    amount: nullableMoney(item['amount']),
+    points: nullableInt(item['points']),
     status: decodeAfterSaleRefundStatus('${item['status'] ?? ''}'),
     failureReason: plainText(item['failureReason']).trim(),
     createdAt: nextTimestamp(item['createdAt']),
@@ -1282,7 +1271,7 @@ class NextCommerceRepository implements CommerceRepository {
     returnTrackingNo: plainText(item['returnTrackingNo']).trim(),
     returnShippedAt: nextTimestamp(item['returnShippedAt']),
     paymentMethod: '${item['paymentMethod'] ?? ''}'.trim(),
-    refundAmount: _nullableMoney(item['refundAmount']),
+    refundAmount: nullableMoney(item['refundAmount']),
     refundPoints: number(item['refundPoints']),
     createdAt: nextTimestamp(item['createdAt']),
     closedAt: nextTimestamp(item['closedAt']),
