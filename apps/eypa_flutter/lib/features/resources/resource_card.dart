@@ -1,4 +1,3 @@
-import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/formatters.dart';
@@ -429,126 +428,104 @@ class ResourceCard extends StatelessWidget {
     final hasCover = resource.cover.trim().isNotEmpty;
     const sleeveSize = 84.0;
 
-    return Container(
+    return DecoratedBox(
+      key: const ValueKey('music-card-wide-capsule'),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh.withValues(
-          alpha: isDark ? 0.65 : 0.55,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            scheme.surfaceContainerHigh.withValues(alpha: isDark ? 0.72 : 0.68),
+            scheme.primaryContainer.withValues(alpha: isDark ? 0.28 : 0.36),
+          ],
         ),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
           color: scheme.outlineVariant.withValues(alpha: 0.22),
         ),
       ),
-      clipBehavior: Clip.antiAlias,
-      child: Stack(
-        children: [
-          if (hasCover)
-            Positioned.fill(
-              child: IgnorePointer(
-                child: ImageFiltered(
-                  imageFilter: ui.ImageFilter.blur(
-                    sigmaX: 22,
-                    sigmaY: 22,
-                    tileMode: TileMode.clamp,
+      child: Padding(
+        padding: const EdgeInsets.all(8),
+        child: Row(
+          children: [
+            SizedBox(
+              width: sleeveSize,
+              height: sleeveSize,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: scheme.outlineVariant.withValues(alpha: 0.24),
                   ),
-                  child: Opacity(
-                    opacity: isDark ? 0.18 : 0.20,
-                    child: MediaImage(
-                      source: resource.cover,
-                      cache: images,
-                      decodeWidth: 180,
-                      priority: coverPriority,
-                    ),
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (hasCover)
+                        MediaImage(
+                          source: resource.cover,
+                          cache: images,
+                          decodeWidth: decodeWidth,
+                          priority: coverPriority,
+                        )
+                      else
+                        _buildNeutralCoverPlaceholder(
+                          scheme,
+                          Icons.music_note_rounded,
+                        ),
+                      if (durationLabel != null)
+                        Positioned(
+                          left: 4,
+                          bottom: 4,
+                          child: _buildDarkCornerBadge(label: durationLabel),
+                        ),
+                      Positioned(
+                        right: 4,
+                        bottom: 4,
+                        child: _buildM3PlaySquircle(scheme, size: 24),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
-          Padding(
-            padding: const EdgeInsets.all(8),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: sleeveSize,
-                  height: sleeveSize,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: scheme.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: scheme.outlineVariant.withValues(alpha: 0.24),
-                      ),
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          if (hasCover)
-                            MediaImage(
-                              source: resource.cover,
-                              cache: images,
-                              decodeWidth: decodeWidth,
-                              priority: coverPriority,
-                            )
-                          else
-                            _buildNeutralCoverPlaceholder(
-                              scheme,
-                              Icons.music_note_rounded,
-                            ),
-                          if (durationLabel != null)
-                            Positioned(
-                              left: 4,
-                              bottom: 4,
-                              child: _buildDarkCornerBadge(
-                                label: durationLabel,
-                              ),
-                            ),
-                          Positioned(
-                            right: 4,
-                            bottom: 4,
-                            child: _buildM3PlaySquircle(scheme, size: 24),
-                          ),
-                        ],
-                      ),
+            const SizedBox(width: 11),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    resource.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontSize: 13.8,
+                      height: 1.32,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-                ),
-                const SizedBox(width: 11),
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        resource.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontSize: 13.8,
-                          height: 1.32,
-                          fontWeight: FontWeight.w700,
-                        ),
+                  if (musicSubtitle.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      musicSubtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.primary,
                       ),
-                      if (musicSubtitle.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          musicSubtitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            color: scheme.primary,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
+                    ),
+                  ],
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
