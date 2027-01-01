@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/components/paged_list.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
@@ -87,9 +88,7 @@ class _MessagesScreenState extends State<MessagesScreen>
       removeLocally: false,
     );
     if (!ok && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(widget.model.error ?? '隐藏会话失败，请稍后重试')),
-      );
+      showAppSnackBar(context, widget.model.error ?? '隐藏会话失败，请稍后重试');
     }
     return ok;
   }
@@ -111,9 +110,7 @@ class _MessagesScreenState extends State<MessagesScreen>
     if (!await _confirmHideDialog(message)) return;
     final ok = await widget.model.hideConversation(message);
     if (!ok && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(widget.model.error ?? '隐藏会话失败，请稍后重试')),
-      );
+      showAppSnackBar(context, widget.model.error ?? '隐藏会话失败，请稍后重试');
     }
   }
 
