@@ -189,45 +189,41 @@ class _TopicComposerScreenState extends State<TopicComposerScreen> {
   }
 
   void _syncActiveMention() {
-    final next = _canMention ? detectActiveMentionQuery(_body.value) : null;
-    if (next?.start == _activeMention?.start &&
-        next?.end == _activeMention?.end &&
-        next?.query == _activeMention?.query) {
-      return;
-    }
+    final next = resolveActiveMentionQuery(_body.value, enabled: _canMention);
+    if (activeMentionQueryEquals(next, _activeMention)) return;
     if (mounted) {
       setState(() => _activeMention = next);
     }
   }
 
+  void _onMentionInserted(CommentMention mention) {
+    _mentions.add(mention);
+    setState(() => _activeMention = null);
+  }
+
   void _insertMention(CommentMention mention, {ActiveMentionQuery? replacing}) {
-    final inserted = insertMentionIntoController(
+    insertMentionIntoController(
       _body,
       mention,
       replacing: replacing,
+      onInserted: _onMentionInserted,
     );
-    if (!inserted) return;
-    _mentions.add(CommentMention(id: mention.id, name: mention.name.trim()));
-    setState(() => _activeMention = null);
   }
 
   Future<void> _openMentionPicker() async {
     final searchUsers = widget.onSearchMentionUsers;
     if (searchUsers == null || _submitting) return;
-    final replacing = _activeMention;
-    if (_showSmileys) {
-      setState(() => _showSmileys = false);
-    }
-    final picked = await showMentionPickerSheet(
+    await pickAndInsertMention(
       context,
+      controller: _body,
+      focusNode: _bodyFocus,
       searchUsers: searchUsers,
-      initialQuery: replacing?.query ?? '',
+      replacing: _activeMention,
+      onBeforeOpen: () {
+        if (_showSmileys) setState(() => _showSmileys = false);
+      },
+      onInserted: _onMentionInserted,
     );
-    if (!mounted) return;
-    if (picked != null) {
-      _insertMention(picked, replacing: replacing);
-    }
-    _bodyFocus.requestFocus();
   }
 
   List<CommentMention> _resolvedMentions(String body) {
