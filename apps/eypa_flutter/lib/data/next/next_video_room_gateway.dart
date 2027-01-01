@@ -8,6 +8,7 @@ import '../../platform/messaging/message_socket.dart';
 import '../../platform/messaging/message_socket_factory.dart';
 import 'next_client.dart';
 import 'next_response.dart';
+import 'next_socket_transport.dart';
 import 'next_stomp.dart';
 
 class NextVideoRoomGateway implements VideoEpisodeRoomGateway {
@@ -78,13 +79,7 @@ class _NextVideoEpisodeRoomSession implements VideoEpisodeRoomSession {
     });
   }
 
-  Future<void> _close(MessageSocket socket) async {
-    try {
-      await socket.close();
-    } catch (_) {
-      /* Already disconnected. */
-    }
-  }
+  Future<void> _close(MessageSocket socket) => closeMessageSocketSafely(socket);
 
   MessageSocket? _socket;
   StreamSubscription<List<int>>? _sub;
@@ -137,40 +132,22 @@ class _NextVideoEpisodeRoomSession implements VideoEpisodeRoomSession {
     final owner = client.session.generation;
     String? ticket;
     if (client.session.isLoggedIn) {
-      final raw = jsonObject(
-        await client
-            .request('POST', '/api/v1/auth/socket/ticket', requireLogin: true)
-            .timeout(timeout),
+      ticket = await fetchNextSocketTicket(
+        client,
+        timeout: timeout,
+        invalidTicketMessage: '弹幕房间凭据无效',
       );
-      final issued = raw['ticket'];
-      if (issued is String &&
-          issued.isNotEmpty &&
-          issued.length <= 8192 &&
-          !RegExp(r'[\r\n\x00]').hasMatch(issued)) {
-        ticket = issued;
-      } else {
-        throw const ApiException('弹幕房间凭据无效');
-      }
     }
     if (_disposed ||
         token != _connection ||
         owner != client.session.generation) {
       throw const ApiException('登录状态已改变');
     }
-    final uri = client.api.baseUri.replace(
-      scheme: 'wss',
-      path: '/api/ws/websocket',
-      query: null,
-      fragment: null,
+    final socket = await openNextWebSocket(
+      nextWebSocketUri(client.api.baseUri),
+      connect: connect,
+      timeout: timeout,
     );
-    final opening = connect(uri);
-    late final MessageSocket socket;
-    try {
-      socket = await opening.timeout(timeout);
-    } catch (_) {
-      unawaited(opening.then<void>(_close, onError: (Object _) {}));
-      rethrow;
-    }
     if (_disposed ||
         token != _connection ||
         owner != client.session.generation) {
