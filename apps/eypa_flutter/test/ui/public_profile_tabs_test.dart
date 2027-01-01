@@ -1,5 +1,6 @@
 import 'package:eypa/app/app_router.dart';
 import 'package:eypa/data/demo/demo_repositories.dart';
+import 'package:eypa/design_system/components/sliver_masonry_grid.dart';
 import 'package:eypa/domain/models/collection_folder.dart';
 import 'package:eypa/domain/models/comment.dart';
 import 'package:eypa/domain/models/community_post.dart';
@@ -9,6 +10,7 @@ import 'package:eypa/domain/models/user_profile.dart';
 import 'package:eypa/features/mall/shopfront_screen.dart';
 import 'package:eypa/features/profile/profile_screen.dart';
 import 'package:eypa/features/profile/profile_view_model.dart';
+import 'package:eypa/features/resources/resource_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import '../support/ui_dependencies.dart';
@@ -702,6 +704,167 @@ void main() {
       ]);
       expect(find.text('视频作品甲'), findsOneWidget);
       expect(find.text('音乐作品丙'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'works search input toggles clear button without rebuilding masonry grid per keystroke and clears cleanly',
+    (tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final deps = testDependencies();
+      addTearDown(deps.dispose);
+
+      final profiles = _StubProfileRepo({
+        2: const UserProfile(
+          2,
+          '创作者A',
+          '',
+          '',
+          '多类型创作者',
+          posts: 2,
+          videoCount: 1,
+          musicCount: 1,
+        ),
+      });
+      final resources = _StubResourceRepo()
+        ..works = [
+          _resource(101, '视频作品甲', kind: ResourceKind.video),
+          _resource(102, '音乐作品丙', kind: ResourceKind.music),
+        ];
+
+      final model = ProfileViewModel(
+        profiles,
+        deps.session,
+        userId: 2,
+        resources: resources,
+        community: _StubCommunityRepo(),
+        comments: _StubCommentRepo(),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ProfileScreen(
+            model: model,
+            images: deps.images,
+            onLogin: () {},
+            onPosts: (_, _) {},
+            onRelation: (_, _) {},
+            onChat: (_, _, _) {},
+            onSettings: () {},
+            onCollections: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final searchInput = find.byKey(
+        const ValueKey('profile-works-search-input'),
+      );
+      final clearButton = find.byKey(
+        const ValueKey('profile-works-search-clear'),
+      );
+      final firstCardFinder = find.byKey(
+        const ValueKey('profile-resource-101'),
+      );
+
+      expect(searchInput, findsOneWidget);
+      expect(clearButton, findsNothing);
+      expect(resources.authorPostsCalls, 1);
+
+      final initialGrid = tester.widget<SliverMasonryGrid>(
+        find.byType(SliverMasonryGrid),
+      );
+      final initialCard = tester.widget<ResourceCard>(firstCardFinder);
+
+      // Typing characters toggles clear button without rebuilding the works masonry grid.
+      await tester.enterText(searchInput, '音');
+      await tester.pump();
+
+      expect(clearButton, findsOneWidget);
+      expect(resources.authorPostsCalls, 1);
+      expect(
+        identical(
+          tester.widget<SliverMasonryGrid>(find.byType(SliverMasonryGrid)),
+          initialGrid,
+        ),
+        isTrue,
+      );
+      expect(
+        identical(tester.widget<ResourceCard>(firstCardFinder), initialCard),
+        isTrue,
+      );
+
+      await tester.enterText(searchInput, '音乐');
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(clearButton, findsOneWidget);
+      expect(resources.authorPostsCalls, 1);
+      expect(
+        identical(
+          tester.widget<SliverMasonryGrid>(find.byType(SliverMasonryGrid)),
+          initialGrid,
+        ),
+        isTrue,
+      );
+      expect(
+        identical(tester.widget<ResourceCard>(firstCardFinder), initialCard),
+        isTrue,
+      );
+
+      // Clearing before debounce hides clear button, cancels pending search, and avoids grid rebuild.
+      await tester.tap(clearButton);
+      await tester.pump();
+
+      expect(clearButton, findsNothing);
+      expect(tester.widget<TextField>(searchInput).controller?.text, isEmpty);
+      expect(
+        identical(
+          tester.widget<SliverMasonryGrid>(find.byType(SliverMasonryGrid)),
+          initialGrid,
+        ),
+        isTrue,
+      );
+
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(resources.authorPostsCalls, 1);
+
+      // Typing and letting debounce complete filters works cleanly.
+      await tester.enterText(searchInput, '音乐');
+      await tester.pump();
+      expect(clearButton, findsOneWidget);
+
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+
+      expect(resources.authorPostsCalls, 2);
+      expect(resources.authorPostsKeywords.last, '音乐');
+      expect(find.text('音乐作品丙'), findsOneWidget);
+      expect(find.text('视频作品甲'), findsNothing);
+
+      // Tapping clear resets input, hides clear button, and restores full works list.
+      await tester.tap(clearButton);
+      await tester.pumpAndSettle();
+
+      expect(clearButton, findsNothing);
+      expect(tester.widget<TextField>(searchInput).controller?.text, isEmpty);
+      expect(resources.authorPostsKeywords.last, isNull);
+      expect(find.text('视频作品甲'), findsOneWidget);
+      expect(find.text('音乐作品丙'), findsOneWidget);
+
+      // External keyword reset (e.g. programmatic clearWorksKeyword) syncs cleanly without build errors.
+      await tester.enterText(searchInput, '视频');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(clearButton, findsOneWidget);
+
+      await model.clearWorksKeyword();
+      await tester.pumpAndSettle();
+      expect(clearButton, findsNothing);
+      expect(tester.widget<TextField>(searchInput).controller?.text, isEmpty);
+      expect(tester.takeException(), isNull);
     },
   );
 }

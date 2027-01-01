@@ -129,7 +129,6 @@ class _PublicProfileWorksTabState extends State<PublicProfileWorksTab>
   }
 
   void _onSearchChanged(String value) {
-    setState(() {});
     _searchDebounce.run(() {
       if (!mounted) return;
       _lastSyncedKeyword = value.trim().length > 100
@@ -152,7 +151,6 @@ class _PublicProfileWorksTabState extends State<PublicProfileWorksTab>
     _searchDebounce.cancel();
     _lastSyncedKeyword = '';
     _searchController.clear();
-    setState(() {});
     unawaited(widget.profileModel.clearWorksKeyword());
   }
 
@@ -230,14 +228,17 @@ class _PublicProfileWorksTabState extends State<PublicProfileWorksTab>
               counterText: '',
               hintText: '搜索该创作者的作品标题或标签',
               prefixIcon: const Icon(Icons.search, size: 20),
-              suffixIcon: _searchController.text.isNotEmpty
-                  ? IconButton(
-                      key: const ValueKey('profile-works-search-clear'),
-                      tooltip: '清空搜索',
-                      icon: const Icon(Icons.close, size: 18),
-                      onPressed: _clearSearch,
-                    )
-                  : null,
+              suffixIcon: ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _searchController,
+                builder: (context, value, _) => value.text.isNotEmpty
+                    ? IconButton(
+                        key: const ValueKey('profile-works-search-clear'),
+                        tooltip: '清空搜索',
+                        icon: const Icon(Icons.close, size: 18),
+                        onPressed: _clearSearch,
+                      )
+                    : const SizedBox.shrink(),
+              ),
             ),
           ),
         ],
