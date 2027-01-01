@@ -672,7 +672,7 @@ class _StagePlayerSnapshot {
     required this.buffering,
     required this.error,
     required this.aspectRatio,
-    required this.volume,
+    required this.muted,
     required this.playbackSpeed,
     required this.looping,
   });
@@ -684,7 +684,7 @@ class _StagePlayerSnapshot {
         buffering: player.buffering,
         error: player.error,
         aspectRatio: player.aspectRatio,
-        volume: player.volume,
+        muted: player.volume <= 0.01,
         playbackSpeed: player.playbackSpeed,
         looping: player.looping,
       );
@@ -694,7 +694,7 @@ class _StagePlayerSnapshot {
   final bool buffering;
   final String? error;
   final double aspectRatio;
-  final double volume;
+  final bool muted;
   final double playbackSpeed;
   final bool looping;
 
@@ -708,7 +708,7 @@ class _StagePlayerSnapshot {
           error == other.error &&
           (aspectRatio == other.aspectRatio ||
               (aspectRatio.isNaN && other.aspectRatio.isNaN)) &&
-          volume == other.volume &&
+          muted == other.muted &&
           playbackSpeed == other.playbackSpeed &&
           looping == other.looping;
 
@@ -719,7 +719,7 @@ class _StagePlayerSnapshot {
     buffering,
     error,
     aspectRatio.isNaN ? double.nan.hashCode : aspectRatio,
-    volume,
+    muted,
     playbackSpeed,
     looping,
   );
@@ -791,8 +791,8 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
   Offset? _lastDoubleTapLocal;
   _SideDrawerKind _drawer = _SideDrawerKind.none;
 
-  String? _hudText;
-  IconData? _hudIcon;
+  final ValueNotifier<({IconData? icon, String text, bool topAligned})?> _hud =
+      ValueNotifier<({IconData? icon, String text, bool topAligned})?>(null);
   String? _visibleSubtitleNotice;
   String? _lastSubtitleNotice;
   Timer? _hideControls;
@@ -841,6 +841,7 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
     widget.liveProps.removeListener(_livePropsChanged);
     _stageSnapshot.dispose();
     _dragPositionMs.dispose();
+    _hud.dispose();
     super.dispose();
   }
 
@@ -907,22 +908,34 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
     });
   }
 
-  void _showHud(IconData icon, String text, {bool autoClear = true}) {
+  void _showHud(
+    IconData icon,
+    String text, {
+    bool autoClear = true,
+    bool topAligned = false,
+  }) {
+    if (!mounted) return;
     _hudTimer?.cancel();
-    setState(() {
-      _hudIcon = icon;
-      _hudText = text;
-    });
+    _hud.value = (icon: icon, text: text, topAligned: topAligned);
     if (autoClear) {
-      _hudTimer = Timer(const Duration(milliseconds: 950), () {
-        if (mounted) {
-          setState(() {
-            _hudText = null;
-            _hudIcon = null;
-          });
-        }
-      });
+      _scheduleHudClear();
     }
+  }
+
+  void _scheduleHudClear() {
+    _hudTimer?.cancel();
+    if (!mounted || _hud.value == null) return;
+    _hudTimer = Timer(const Duration(milliseconds: 950), () {
+      if (mounted) {
+        _hud.value = null;
+      }
+    });
+  }
+
+  void _clearHud() {
+    _hudTimer?.cancel();
+    if (!mounted) return;
+    _hud.value = null;
   }
 
   static String _time(Duration time) {
@@ -1324,25 +1337,24 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
           _preBoostSpeed = widget.player.playbackSpeed;
           _speedBoosting = true;
           unawaited(widget.player.setPlaybackSpeed(2.0));
-          _showHud(Icons.fast_forward_rounded, '2.0x 倍速播放中', autoClear: false);
+          _showHud(
+            Icons.fast_forward_rounded,
+            '2.0x 倍速播放中',
+            autoClear: false,
+            topAligned: true,
+          );
         },
         onLongPressEnd: (_) {
           if (!_speedBoosting) return;
           _speedBoosting = false;
           unawaited(widget.player.setPlaybackSpeed(_preBoostSpeed));
-          setState(() {
-            _hudText = null;
-            _hudIcon = null;
-          });
+          _clearHud();
         },
         onLongPressCancel: () {
           if (!_speedBoosting) return;
           _speedBoosting = false;
           unawaited(widget.player.setPlaybackSpeed(_preBoostSpeed));
-          setState(() {
-            _hudText = null;
-            _hudIcon = null;
-          });
+          _clearHud();
         },
         onHorizontalDragStart: (details) {
           if (widget.player.duration <= Duration.zero) return;
@@ -1362,13 +1374,15 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
           final deltaSec = ((previewMs - startMs) / 1000).round();
           final sign = deltaSec >= 0 ? '+$deltaSec' : '$deltaSec';
           _dragPositionMs.value = previewMs;
-          setState(() {
-            _hudIcon = deltaSec >= 0
+          _hudTimer?.cancel();
+          _hud.value = (
+            icon: deltaSec >= 0
                 ? Icons.fast_forward_rounded
-                : Icons.fast_rewind_rounded;
-            _hudText =
-                '${_time(Duration(milliseconds: previewMs.round()))} / ${_time(widget.player.duration)} (${sign}s)';
-          });
+                : Icons.fast_rewind_rounded,
+            text:
+                '${_time(Duration(milliseconds: previewMs.round()))} / ${_time(widget.player.duration)} (${sign}s)',
+            topAligned: false,
+          );
         },
         onHorizontalDragEnd: (_) {
           final targetMs = _dragPositionMs.value;
@@ -1380,10 +1394,14 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
             );
           }
           _dragPositionMs.value = null;
-          setState(() {
-            _hudText = null;
-            _hudIcon = null;
-          });
+          _clearHud();
+          _scheduleHide();
+        },
+        onHorizontalDragCancel: () {
+          _gestureSeekStartMs = null;
+          _gestureSeekDeltaMs = 0;
+          _dragPositionMs.value = null;
+          _clearHud();
           _scheduleHide();
         },
         onVerticalDragStart: (details) {
@@ -1405,9 +1423,19 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                 ? Icons.volume_off_rounded
                 : Icons.volume_up_rounded,
             nextVol <= 0.01 ? '已静音' : '音量 ${(nextVol * 100).round()}%',
+            autoClear: false,
           );
         },
-        onVerticalDragEnd: (_) => _gestureVolumeStart = null,
+        onVerticalDragEnd: (_) {
+          final wasDraggingVolume = _gestureVolumeStart != null;
+          _gestureVolumeStart = null;
+          if (wasDraggingVolume) _scheduleHudClear();
+        },
+        onVerticalDragCancel: () {
+          final wasDraggingVolume = _gestureVolumeStart != null;
+          _gestureVolumeStart = null;
+          if (wasDraggingVolume) _scheduleHudClear();
+        },
       );
     },
   );
@@ -1497,7 +1525,7 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
               const Spacer(),
             if (snapshot.initialized && !widget.audioOnly) ...[
               IconButton(
-                tooltip: snapshot.volume <= 0.01 ? '取消静音' : '静音',
+                tooltip: snapshot.muted ? '取消静音' : '静音',
                 color: Colors.white,
                 visualDensity: VisualDensity.compact,
                 style: widget.isFullscreen
@@ -1505,7 +1533,7 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                     : IconButton.styleFrom(backgroundColor: Colors.black38),
                 onPressed: _toggleMute,
                 icon: Icon(
-                  snapshot.volume <= 0.01
+                  snapshot.muted
                       ? Icons.volume_off_rounded
                       : Icons.volume_up_rounded,
                   size: 19,
@@ -2444,46 +2472,54 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                 ),
             ],
             // Center HUD toast for seek / volume / 2.0x boost / double-tap
-            if (_hudText != null)
-              IgnorePointer(
-                child: Align(
-                  alignment: _speedBoosting
-                      ? const Alignment(0, -0.78)
-                      : Alignment.center,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xCC141218),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (_hudIcon != null) ...[
-                          Icon(
-                            _hudIcon,
-                            size: 17,
-                            color: const Color(0xFFD0BCFF),
+            ValueListenableBuilder<
+              ({IconData? icon, String text, bool topAligned})?
+            >(
+              valueListenable: _hud,
+              builder: (context, hud, _) {
+                if (hud == null) return const SizedBox.shrink();
+                return IgnorePointer(
+                  child: Align(
+                    alignment: hud.topAligned
+                        ? const Alignment(0, -0.78)
+                        : Alignment.center,
+                    child: Container(
+                      key: const ValueKey('player-gesture-hud'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xCC141218),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (hud.icon != null) ...[
+                            Icon(
+                              hud.icon,
+                              size: 17,
+                              color: const Color(0xFFD0BCFF),
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+                          Text(
+                            hud.text,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
                           ),
-                          const SizedBox(width: 6),
                         ],
-                        Text(
-                          _hudText!,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                            fontFeatures: [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
-                ),
-              ),
+                );
+              },
+            ),
             // Top & Bottom Scrims + Controls (hidden when screen-locked!)
             if (!_locked &&
                 (showControls ||
