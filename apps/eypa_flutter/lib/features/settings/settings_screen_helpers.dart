@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
 import '../../core/utils/error_formatter.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/app_theme.dart';
 
 /// Shared rounded section card used across settings screens.
@@ -59,10 +60,9 @@ Future<void> runOptimisticSettingUpdate<T>({
   } catch (exception) {
     if (!context.mounted || owner != session.generation) return;
     updateState(() => assignValue(previous));
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(formatUserError(exception, fallback: errorFallback)),
-      ),
+    showAppSnackBar(
+      context,
+      formatUserError(exception, fallback: errorFallback),
     );
   } finally {
     if (context.mounted && owner == session.generation) {
@@ -92,15 +92,12 @@ Future<void> runSessionGuardedItemAction<T>({
     await action();
     if (!context.mounted || owner != session.generation) return;
     updateState(onSuccessState);
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(successMessage)));
+    showAppSnackBar(context, successMessage);
   } catch (exception) {
     if (!context.mounted || owner != session.generation) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(formatUserError(exception, fallback: errorFallback)),
-      ),
+    showAppSnackBar(
+      context,
+      formatUserError(exception, fallback: errorFallback),
     );
   } finally {
     if (context.mounted && owner == session.generation) {
