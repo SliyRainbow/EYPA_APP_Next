@@ -173,23 +173,7 @@ class BackgroundMusic extends ChangeNotifier {
     final shuffleEnabled = _shuffleQueue.enabled;
     final shuffleOrder = _shuffleQueue.order;
     final shuffleCursor = _shuffleQueue.cursor;
-    _revision++;
-    _completionTracker.reset();
-    _selecting = false;
-    _repeatMode = MusicRepeatMode.off;
-    _autoPlayNext = false;
-    _shuffleQueue.reset();
-    _player = null;
-    _resource = null;
-    _metadata = null;
-    _tracks = const [];
-    _index = 0;
-    _error = null;
-    _lastState = null;
-    _clock.stop();
-    _service.detachOwner(this);
-    player.removeListener(_sync);
-    _changed();
+    _detachAndReset(player, disposePlayer: false);
     return (
       player: player,
       episode: episodeIndex,
@@ -383,9 +367,7 @@ class BackgroundMusic extends ChangeNotifier {
     );
   }
 
-  void stop() {
-    final player = _player;
-    if (player == null) return;
+  void _detachAndReset(PlaybackAdapter player, {required bool disposePlayer}) {
     _revision++;
     _completionTracker.reset();
     _selecting = false;
@@ -402,8 +384,14 @@ class BackgroundMusic extends ChangeNotifier {
     _clock.stop();
     _service.detachOwner(this);
     player.removeListener(_sync);
-    player.dispose();
+    if (disposePlayer) player.dispose();
     _changed();
+  }
+
+  void stop() {
+    final player = _player;
+    if (player == null) return;
+    _detachAndReset(player, disposePlayer: true);
   }
 
   @override
