@@ -954,4 +954,94 @@ void main() {
       expect(requests, 2);
     },
   );
+
+  test(
+    'fetchLyricsText and fetchSubtitleText keep separate 24-entry FIFO caches and distinct error messages',
+    () async {
+      final fixture = NextFixture((request) => const {});
+      final transport = _TrackingLyricsClient();
+      final coordinator = MediaAccessCoordinator(
+        _StubMediaGateway(),
+        fixture.session,
+        transport: transport,
+      );
+      addTearDown(() {
+        coordinator.dispose();
+        fixture.dispose();
+      });
+
+      final repository = NextResourceRepository(
+        fixture.client,
+        media: coordinator,
+      );
+
+      // Empty source or missing media coordinator returns empty text without network calls.
+      expect(await repository.fetchLyricsText(''), '');
+      expect(await repository.fetchSubtitleText(''), '');
+      expect(
+        await NextResourceRepository(
+          fixture.client,
+        ).fetchLyricsText('https://media.example/lyrics/no-media.lrc'),
+        '',
+      );
+      expect(transport.requests, isEmpty);
+
+      // Populate lyrics cache, then load 25 distinct subtitles to trigger FIFO eviction
+      // in _subtitleCache without evicting _lyricsCache.
+      await repository.fetchLyricsText('https://media.example/lyrics/keep.lrc');
+      for (var i = 0; i < 25; i++) {
+        await repository.fetchSubtitleText(
+          'https://media.example/subs/ep$i.vtt',
+        );
+      }
+      expect(transport.requests, hasLength(26));
+
+      // Cached lyric is still present (no extra request).
+      await repository.fetchLyricsText('https://media.example/lyrics/keep.lrc');
+      expect(transport.requests, hasLength(26));
+
+      // Oldest subtitle (ep0) was evicted; newer subtitle (ep24) remains cached.
+      await repository.fetchSubtitleText('https://media.example/subs/ep24.vtt');
+      expect(transport.requests, hasLength(26));
+      await repository.fetchSubtitleText('https://media.example/subs/ep0.vtt');
+      expect(transport.requests, hasLength(27));
+
+      // Non-200 status preserves distinct lyrics vs subtitle error messages and status codes.
+      final failingTransport = MockClient.streaming(
+        (request, bodyStream) async =>
+            http.StreamedResponse(const Stream<List<int>>.empty(), 503),
+      );
+      final failingCoordinator = MediaAccessCoordinator(
+        _StubMediaGateway(),
+        fixture.session,
+        transport: failingTransport,
+      );
+      addTearDown(failingCoordinator.dispose);
+      final failingRepository = NextResourceRepository(
+        fixture.client,
+        media: failingCoordinator,
+      );
+
+      await expectLater(
+        failingRepository.fetchLyricsText(
+          'https://media.example/lyrics/fail.lrc',
+        ),
+        throwsA(
+          isA<ApiException>()
+              .having((e) => e.message, 'message', '歌词暂时无法加载')
+              .having((e) => e.statusCode, 'statusCode', 503),
+        ),
+      );
+      await expectLater(
+        failingRepository.fetchSubtitleText(
+          'https://media.example/subs/fail.vtt',
+        ),
+        throwsA(
+          isA<ApiException>()
+              .having((e) => e.message, 'message', '字幕暂时无法加载')
+              .having((e) => e.statusCode, 'statusCode', 503),
+        ),
+      );
+    },
+  );
 }
