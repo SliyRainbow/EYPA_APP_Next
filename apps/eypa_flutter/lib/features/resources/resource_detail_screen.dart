@@ -111,6 +111,10 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
   List<int>? _pendingReattachShuffleOrder;
   int? _pendingReattachShuffleCursor;
   String _shuffleQueueKey = '';
+  int? _lastQueueResourceId;
+  List<Episode>? _lastQueueEpisodes;
+  int _lastQueueEpisodesLength = -1;
+  String _lastQueueSignature = '';
   bool _expanded = false,
       _commentsVisited = false,
       _sessionAttached = false,
@@ -119,6 +123,7 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
   MediaSessionMetadata? _lastSentMeta;
   bool? _lastSentPlaying, _lastSentBuffering;
   int _lastSentPosMs = -1, _lastSentDurMs = -1, _lastStatePushEpochMs = 0;
+  Duration _lastPlayerDuration = Duration.zero;
   String _artworkSource = '';
   Uint8List? _artworkBytes;
 
@@ -139,7 +144,7 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
     _tabs = TabController(length: 2, initialIndex: _tabIndex, vsync: this)
       ..addListener(_tabChanged);
     widget.model.addListener(_syncMediaSession);
-    widget.player.addListener(_syncMediaSession);
+    widget.player.addListener(_onPlayerTick);
     _settings.addListener(_onSettingsChanged);
     widget.comments.setArticleAuthorId(
       widget.model.resource.authorId,
@@ -181,8 +186,8 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
       _lastSentMeta = null;
     }
     if (oldWidget.player != widget.player) {
-      oldWidget.player.removeListener(_syncMediaSession);
-      widget.player.addListener(_syncMediaSession);
+      oldWidget.player.removeListener(_onPlayerTick);
+      widget.player.addListener(_onPlayerTick);
     }
     if (oldWidget.model != widget.model) {
       oldWidget.model.removeListener(_syncMediaSession);
@@ -190,7 +195,12 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
       _expanded = false;
       _commentsVisited = false;
       _lastSentMeta = null;
+      _lastPlayerDuration = Duration.zero;
       _shuffleQueueKey = '';
+      _lastQueueResourceId = null;
+      _lastQueueEpisodes = null;
+      _lastQueueEpisodesLength = -1;
+      _lastQueueSignature = '';
       _shuffleQueue.reset();
       widget.model.load();
     }
@@ -211,15 +221,26 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
   }
 
   String _queueSignature(Resource resource) {
-    final buffer = StringBuffer('${resource.id}:${resource.episodes.length}');
-    for (final ep in resource.episodes) {
+    final episodes = resource.episodes;
+    if (_lastQueueResourceId == resource.id &&
+        identical(episodes, _lastQueueEpisodes) &&
+        episodes.length == _lastQueueEpisodesLength) {
+      return _lastQueueSignature;
+    }
+    final buffer = StringBuffer('${resource.id}:${episodes.length}');
+    for (final ep in episodes) {
       buffer
         ..write('|')
         ..write(ep.id)
         ..write(':')
         ..write(ep.url);
     }
-    return buffer.toString();
+    final signature = buffer.toString();
+    _lastQueueResourceId = resource.id;
+    _lastQueueEpisodes = episodes;
+    _lastQueueEpisodesLength = episodes.length;
+    _lastQueueSignature = signature;
+    return signature;
   }
 
   void _syncShuffleQueue() {
@@ -352,11 +373,17 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
     }
   }
 
-  void _syncMediaSession() {
+  int _effectiveDurationMs(Resource resource, Episode activeTrack) {
+    final playerDurMs = widget.player.duration.inMilliseconds;
+    return playerDurMs > 0
+        ? playerDurMs
+        : (activeTrack.durationMs ?? resource.durationMs ?? 0);
+  }
+
+  void _onPlayerTick() {
     if (!mounted) return;
     final model = widget.model;
     final resource = model.resource;
-    widget.comments.setArticleAuthorId(resource.authorId);
     final isVideo = resource.kind == ResourceKind.video;
     final isMusic = resource.kind == ResourceKind.music;
     if (isVideo && !model.loading && widget.player.initialized) {
@@ -369,66 +396,19 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
         model.episode < 0 ||
         model.episode >= resource.episodes.length) {
       if (_sessionAttached) {
-        _sessionAttached = false;
-        _lastSentMeta = null;
-        _lastSentPosMs = -1;
-        _artworkSource = '';
-        _artworkBytes = null;
-        widget.mediaSession.detachOwner(_sessionOwner);
+        _syncMediaSession();
       }
       return;
     }
-
-    _ensureSessionAttached();
-
-    final cover = resource.cover.trim();
-    if (cover != _artworkSource) {
-      unawaited(_loadSessionArtwork(cover));
+    if (!_sessionAttached || widget.player.duration != _lastPlayerDuration) {
+      _syncMediaSession();
+      return;
     }
-
-    if (isMusic) {
-      _syncShuffleQueue();
-    }
-
     final activeTrack = resource.episodes[model.episode];
-    final resolvedTitle = activeTrack.title.trim().isNotEmpty
-        ? activeTrack.title.trim()
-        : resource.title.trim();
-    final resolvedArtist = activeTrack.artist.trim().isNotEmpty
-        ? activeTrack.artist.trim()
-        : (resource.music?.albumArtist ?? '').trim().isNotEmpty
-        ? resource.music!.albumArtist.trim()
-        : resource.author.trim();
-    final resolvedAlbum = (resource.music?.albumTitle ?? '').trim();
-    final playerDurMs = widget.player.duration.inMilliseconds;
-    final effectiveDurMs = playerDurMs > 0
-        ? playerDurMs
-        : (activeTrack.durationMs ?? resource.durationMs ?? 0);
+    _pushPlaybackState(_effectiveDurationMs(resource, activeTrack));
+  }
 
-    final meta = MediaSessionMetadata(
-      assetId:
-          '${resource.id}:${activeTrack.id > 0 ? activeTrack.id : model.episode}',
-      title: resolvedTitle.isEmpty ? 'EYPA' : resolvedTitle,
-      artist: resolvedArtist,
-      album: resolvedAlbum,
-      durationMs: effectiveDurMs,
-      lyric: isMusic && model.lrcLines.isNotEmpty ? model.lyricsText : null,
-      artworkBytes: _artworkBytes,
-      isVideo: isVideo,
-      canSkipPrevious: isMusic
-          ? _shuffleQueue.hasPrevious(model.episode)
-          : resource.episodes.length > 1 && model.episode > 0,
-      canSkipNext: isMusic
-          ? _shuffleQueue.hasNext(model.episode)
-          : resource.episodes.length > 1 &&
-                model.episode + 1 < resource.episodes.length,
-    );
-    if (!meta.sameContentAs(_lastSentMeta)) {
-      if (meta.assetId != _lastSentMeta?.assetId) _lastSentPosMs = -1;
-      _lastSentMeta = meta;
-      unawaited(widget.mediaSession.updateMetadata(_sessionOwner, meta));
-    }
-
+  void _pushPlaybackState(int effectiveDurMs) {
     final playing = widget.player.playing;
     final buffering = widget.player.buffering;
     final posMs = widget.player.position.inMilliseconds;
@@ -467,6 +447,85 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
     }
   }
 
+  void _syncMediaSession() {
+    if (!mounted) return;
+    final model = widget.model;
+    final resource = model.resource;
+    widget.comments.setArticleAuthorId(resource.authorId);
+    final isVideo = resource.kind == ResourceKind.video;
+    final isMusic = resource.kind == ResourceKind.music;
+    if (isVideo && !model.loading && widget.player.initialized) {
+      model.updateDanmakuPosition(widget.player.position);
+    }
+    if (model.loading ||
+        (!isVideo && !isMusic) ||
+        model.error != null ||
+        resource.episodes.isEmpty ||
+        model.episode < 0 ||
+        model.episode >= resource.episodes.length) {
+      if (_sessionAttached) {
+        _sessionAttached = false;
+        _lastSentMeta = null;
+        _lastSentPosMs = -1;
+        _lastPlayerDuration = Duration.zero;
+        _artworkSource = '';
+        _artworkBytes = null;
+        widget.mediaSession.detachOwner(_sessionOwner);
+      }
+      return;
+    }
+
+    _ensureSessionAttached();
+    _lastPlayerDuration = widget.player.duration;
+
+    final cover = resource.cover.trim();
+    if (cover != _artworkSource) {
+      unawaited(_loadSessionArtwork(cover));
+    }
+
+    if (isMusic) {
+      _syncShuffleQueue();
+    }
+
+    final activeTrack = resource.episodes[model.episode];
+    final resolvedTitle = activeTrack.title.trim().isNotEmpty
+        ? activeTrack.title.trim()
+        : resource.title.trim();
+    final resolvedArtist = activeTrack.artist.trim().isNotEmpty
+        ? activeTrack.artist.trim()
+        : (resource.music?.albumArtist ?? '').trim().isNotEmpty
+        ? resource.music!.albumArtist.trim()
+        : resource.author.trim();
+    final resolvedAlbum = (resource.music?.albumTitle ?? '').trim();
+    final effectiveDurMs = _effectiveDurationMs(resource, activeTrack);
+
+    final meta = MediaSessionMetadata(
+      assetId:
+          '${resource.id}:${activeTrack.id > 0 ? activeTrack.id : model.episode}',
+      title: resolvedTitle.isEmpty ? 'EYPA' : resolvedTitle,
+      artist: resolvedArtist,
+      album: resolvedAlbum,
+      durationMs: effectiveDurMs,
+      lyric: isMusic && model.lrcLines.isNotEmpty ? model.lyricsText : null,
+      artworkBytes: _artworkBytes,
+      isVideo: isVideo,
+      canSkipPrevious: isMusic
+          ? _shuffleQueue.hasPrevious(model.episode)
+          : resource.episodes.length > 1 && model.episode > 0,
+      canSkipNext: isMusic
+          ? _shuffleQueue.hasNext(model.episode)
+          : resource.episodes.length > 1 &&
+                model.episode + 1 < resource.episodes.length,
+    );
+    if (!meta.sameContentAs(_lastSentMeta)) {
+      if (meta.assetId != _lastSentMeta?.assetId) _lastSentPosMs = -1;
+      _lastSentMeta = meta;
+      unawaited(widget.mediaSession.updateMetadata(_sessionOwner, meta));
+    }
+
+    _pushPlaybackState(effectiveDurMs);
+  }
+
   void _tabChanged() {
     if (_tabs.index != _tabIndex) {
       setState(() {
@@ -479,7 +538,7 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
   @override
   void dispose() {
     widget.model.removeListener(_syncMediaSession);
-    widget.player.removeListener(_syncMediaSession);
+    widget.player.removeListener(_onPlayerTick);
     _settings.removeListener(_onSettingsChanged);
     _syncShuffleQueue();
     final meta = _lastSentMeta;
