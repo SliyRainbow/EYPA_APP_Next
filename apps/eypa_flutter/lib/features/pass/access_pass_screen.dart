@@ -9,6 +9,7 @@ import '../../core/utils/error_formatter.dart';
 import '../../core/utils/formatters.dart';
 import '../../domain/models/purchase_rejected.dart';
 import '../../design_system/app_theme.dart';
+import '../../design_system/components/points_balance_card.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../domain/models/user_center.dart';
@@ -194,7 +195,18 @@ class _AccessPassScreenState extends State<AccessPassScreen>
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.all(20),
                     children: [
-                      _buildPointsBalanceHeader(theme, scheme),
+                      PointsBalanceCard(
+                        points: widget.session.profile?.points,
+                        onEarnPointsPressed: widget.onOpenGrowth,
+                        balanceKey: const ValueKey('pass-points-balance'),
+                        earnPointsCtaKey: const ValueKey(
+                          'pass-earn-points-cta',
+                        ),
+                        padding: const EdgeInsets.all(16),
+                        borderRadius: 20,
+                        iconSize: 44,
+                        labelStyle: theme.textTheme.labelMedium,
+                      ),
                       const SizedBox(height: 14),
                       _buildCurrentPassBanner(theme, scheme, overview?.pass),
                       const SizedBox(height: 24),
@@ -213,70 +225,6 @@ class _AccessPassScreenState extends State<AccessPassScreen>
                 ),
               ),
             ),
-    );
-  }
-
-  Widget _buildPointsBalanceHeader(ThemeData theme, ColorScheme scheme) {
-    final rawPoints = (widget.session.profile?.points ?? '').trim();
-    final pointsText = rawPoints.isEmpty ? '0' : rawPoints;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: AppTheme.cardShadowOf(scheme),
-      ),
-      child: Card(
-        shape: AppTheme.cardShapeOf(scheme, radius: 20),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: [
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: scheme.secondaryContainer,
-                  shape: BoxShape.circle,
-                ),
-                child: SizedBox.square(
-                  dimension: 44,
-                  child: Icon(
-                    Icons.stars_rounded,
-                    color: scheme.onSecondaryContainer,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '当前可用积分',
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '$pointsText 积分',
-                      key: const ValueKey('pass-points-balance'),
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        color: scheme.primary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (widget.onOpenGrowth != null)
-                FilledButton.tonalIcon(
-                  key: const ValueKey('pass-earn-points-cta'),
-                  onPressed: widget.onOpenGrowth,
-                  icon: const Icon(Icons.event_available_outlined, size: 18),
-                  label: const Text('去签到赚积分'),
-                ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 

@@ -11,6 +11,7 @@ import '../../core/utils/formatters.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/paged_list.dart';
+import '../../design_system/components/points_balance_card.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../domain/models/user_center.dart';
@@ -308,73 +309,6 @@ class _DecorationsScreenState extends State<DecorationsScreen>
     }
   }
 
-  Widget _buildPointsBalanceHeader(ThemeData theme, ColorScheme scheme) {
-    final rawPoints = (widget.session.profile?.points ?? '').trim();
-    final pointsText = rawPoints.isEmpty ? '0' : rawPoints;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
-          boxShadow: AppTheme.cardShadowOf(scheme),
-        ),
-        child: Card(
-          shape: AppTheme.cardShapeOf(scheme, radius: 18),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            child: Row(
-              children: [
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: scheme.secondaryContainer,
-                    shape: BoxShape.circle,
-                  ),
-                  child: SizedBox.square(
-                    dimension: 40,
-                    child: Icon(
-                      Icons.stars_rounded,
-                      color: scheme.onSecondaryContainer,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '当前可用积分',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '$pointsText 积分',
-                        key: const ValueKey('decorations-points-balance'),
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          color: scheme.primary,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (widget.onOpenGrowth != null)
-                  FilledButton.tonalIcon(
-                    key: const ValueKey('decorations-earn-points-cta'),
-                    onPressed: widget.onOpenGrowth,
-                    icon: const Icon(Icons.event_available_outlined, size: 18),
-                    label: const Text('去签到赚积分'),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _buildPreview(ColorScheme scheme, DecorationItem item) {
     if (item.kind == DecorationKind.avatarFrame && item.imageUrl.isNotEmpty) {
       return SizedBox.square(
@@ -423,7 +357,17 @@ class _DecorationsScreenState extends State<DecorationsScreen>
         body: Column(
           children: [
             if (widget.session.isLoggedIn || widget.demo)
-              _buildPointsBalanceHeader(theme, scheme),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: PointsBalanceCard(
+                  points: widget.session.profile?.points,
+                  onEarnPointsPressed: widget.onOpenGrowth,
+                  balanceKey: const ValueKey('decorations-points-balance'),
+                  earnPointsCtaKey: const ValueKey(
+                    'decorations-earn-points-cta',
+                  ),
+                ),
+              ),
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
