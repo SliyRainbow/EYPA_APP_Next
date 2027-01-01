@@ -1,3 +1,4 @@
+import 'list_equality.dart';
 import 'resource.dart';
 
 class ContentSection {
@@ -181,8 +182,8 @@ class SearchFilter {
       other is SearchFilter &&
           sort == other.sort &&
           publishedWithin == other.publishedWithin &&
-          _listEquals(tags, other.tags) &&
-          _listEquals(excludeTags, other.excludeTags);
+          listEquals(tags, other.tags) &&
+          listEquals(excludeTags, other.excludeTags);
 
   @override
   int get hashCode => Object.hash(
@@ -191,12 +192,4 @@ class SearchFilter {
     Object.hashAll(tags),
     Object.hashAll(excludeTags),
   );
-
-  static bool _listEquals(List<String> a, List<String> b) {
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (a[i] != b[i]) return false;
-    }
-    return true;
-  }
 }

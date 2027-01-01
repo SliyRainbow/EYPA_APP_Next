@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math';
+import 'package:flutter/foundation.dart';
 import '../../app/app_settings.dart';
 import '../../core/auth/session.dart';
 import '../../core/paging/paged_list_view_model.dart';
@@ -361,7 +362,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
   void _onSettingsChanged() {
     if (_closed || _settings == null) return;
     final next = _settings.recentSearches;
-    if (_listEquals(_lastSettingsHistory, next)) return;
+    if (listEquals(_lastSettingsHistory, next)) return;
     _lastSettingsHistory = next;
     notifyListeners();
   }
@@ -652,14 +653,6 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     if (_fallbackHistory.clear()) {
       notifyListeners();
     }
-  }
-
-  static bool _listEquals(List<String> a, List<String> b) {
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (a[i] != b[i]) return false;
-    }
-    return true;
   }
 
   Future<void> initialize({

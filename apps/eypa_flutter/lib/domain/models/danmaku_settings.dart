@@ -1,3 +1,4 @@
+import 'list_equality.dart';
 import 'resource.dart';
 
 /// User-configurable danmaku display and client-side shield rules.
@@ -169,8 +170,8 @@ class DanmakuSettings {
         allowScroll == other.allowScroll &&
         allowTop == other.allowTop &&
         allowBottom == other.allowBottom &&
-        _listEquals(blockedKeywords, other.blockedKeywords) &&
-        _listEquals(blockedRegexes, other.blockedRegexes);
+        listEquals(blockedKeywords, other.blockedKeywords) &&
+        listEquals(blockedRegexes, other.blockedRegexes);
   }
 
   @override
@@ -185,15 +186,6 @@ class DanmakuSettings {
     Object.hashAll(blockedKeywords),
     Object.hashAll(blockedRegexes),
   );
-
-  static bool _listEquals(List<String> a, List<String> b) {
-    if (identical(a, b)) return true;
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (a[i] != b[i]) return false;
-    }
-    return true;
-  }
 }
 
 /// Pre-compiled shield filter for fast per-frame danmaku matching.
