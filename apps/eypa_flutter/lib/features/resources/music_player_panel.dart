@@ -7,6 +7,7 @@ import '../../app/app_settings.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../design_system/components/media_image.dart';
 import '../../platform/playback/playback_adapter.dart';
+import '../playback/music_track_completion.dart';
 import 'resource_detail_view_model.dart';
 
 /// Mainstream Flutter Material 3 Expressive music stage (inspired by Spotube,
@@ -88,7 +89,8 @@ class _MusicPlayerPanelState extends State<MusicPlayerPanel> {
   Timer? _resumeFollowTimer;
   String? _pendingReattachSource;
   int _trackRevision = 0;
-  int _completedRevision = -1;
+  final MusicTrackCompletionTracker _completionTracker =
+      MusicTrackCompletionTracker();
   bool _pendingAutoPlayAfterOpen = false;
 
   bool _isAlreadyOpenFor(String source) {
@@ -143,7 +145,7 @@ class _MusicPlayerPanelState extends State<MusicPlayerPanel> {
       final autoPlay = _pendingAutoPlayAfterOpen;
       _pendingAutoPlayAfterOpen = false;
       _trackRevision++;
-      _completedRevision = -1;
+      _completionTracker.reset();
       _dragPosition = null;
       _lastScrolledLine = -2;
       _pendingInstantCenter = true;
@@ -178,18 +180,14 @@ class _MusicPlayerPanelState extends State<MusicPlayerPanel> {
     );
   }
 
-  Future<void> _restartCurrentTrack() async {
+  Future<void> _restartCurrentTrack() {
     final rev = _trackRevision;
     final player = widget.player;
-    await player.seek(Duration.zero);
-    if (!mounted ||
-        rev != _trackRevision ||
-        !identical(widget.player, player)) {
-      return;
-    }
-    if (player.initialized && player.error == null && !player.playing) {
-      await player.play();
-    }
+    return restartMusicTrack(
+      player,
+      isStillActive: () =>
+          mounted && rev == _trackRevision && identical(widget.player, player),
+    );
   }
 
   void _cycleRepeatMode() {
@@ -199,35 +197,25 @@ class _MusicPlayerPanelState extends State<MusicPlayerPanel> {
   }
 
   void _checkTrackCompletion() {
-    final player = widget.player;
-    if (!player.isAtTrackEnd) {
-      if (player.isBeforeCompletionResetWindow) {
-        _completedRevision = -1;
-      }
-      return;
-    }
-
-    if (_completedRevision == _trackRevision) return;
-
-    switch (widget.repeatMode) {
-      case MusicRepeatMode.one:
+    final action = _completionTracker.check(
+      widget.player,
+      revision: _trackRevision,
+      repeatMode: widget.repeatMode,
+      autoPlayNext: widget.autoPlayNext,
+      hasNext: widget.onNext != null,
+      canWrapToFirst: widget.onWrapToFirst != null,
+    );
+    switch (action) {
+      case MusicTrackCompletionAction.none:
         return;
-      case MusicRepeatMode.all:
-        _completedRevision = _trackRevision;
-        if (widget.onNext != null) {
-          _pendingAutoPlayAfterOpen = true;
-          widget.onNext!();
-        } else if (widget.onWrapToFirst != null) {
-          _pendingAutoPlayAfterOpen = true;
-          widget.onWrapToFirst!();
-        } else {
-          unawaited(_restartCurrentTrack());
-        }
-      case MusicRepeatMode.off:
-        if (!widget.autoPlayNext || widget.onNext == null) return;
-        _completedRevision = _trackRevision;
+      case MusicTrackCompletionAction.next:
         _pendingAutoPlayAfterOpen = true;
-        widget.onNext!();
+        widget.onNext?.call();
+      case MusicTrackCompletionAction.wrapToFirst:
+        _pendingAutoPlayAfterOpen = true;
+        widget.onWrapToFirst?.call();
+      case MusicTrackCompletionAction.restartCurrent:
+        unawaited(_restartCurrentTrack());
     }
   }
 
