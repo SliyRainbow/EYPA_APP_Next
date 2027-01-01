@@ -7,6 +7,7 @@ import '../../platform/messaging/message_socket.dart';
 import '../../platform/messaging/message_socket_factory.dart';
 import 'next_client.dart';
 import 'next_response.dart';
+import 'next_socket_transport.dart';
 import 'next_stomp.dart';
 
 sealed class NextMessageEvent {}
@@ -118,37 +119,18 @@ class NextMessageConnection {
 
   Future<void> _open(_Connection connection) async {
     try {
-      final ticket = jsonObject(
-        await client
-            .request('POST', '/api/v1/auth/socket/ticket', requireLogin: true)
-            .timeout(timeout),
-      )['ticket'];
-      if (!_current(connection)) throw const ApiException('登录状态已改变');
-      if (ticket is! String ||
-          ticket.isEmpty ||
-          ticket.length > 8192 ||
-          RegExp(r'[\r\n\x00]').hasMatch(ticket)) {
-        throw const ApiException('私信连接凭据无效');
-      }
-      final uri = client.api.baseUri.replace(
-        scheme: 'wss',
-        path: '/api/ws/websocket',
-        query: null,
-        fragment: null,
+      final ticket = await fetchNextSocketTicket(
+        client,
+        timeout: timeout,
+        invalidTicketMessage: '私信连接凭据无效',
       );
-      final socketFuture = _connect(uri);
-      MessageSocket socket;
-      try {
-        socket = await socketFuture.timeout(timeout);
-      } catch (_) {
-        unawaited(
-          socketFuture.then<void>(
-            (lateSocket) => _close(lateSocket),
-            onError: (Object _) {},
-          ),
-        );
-        rethrow;
-      }
+      if (!_current(connection)) throw const ApiException('登录状态已改变');
+      final socket = await openNextWebSocket(
+        nextWebSocketUri(client.api.baseUri),
+        connect: _connect,
+        timeout: timeout,
+        closeTimeout: _closeTimeout,
+      );
       if (!_current(connection)) {
         unawaited(_close(socket));
         throw const ApiException('登录状态已改变');
@@ -448,11 +430,10 @@ class NextMessageConnection {
     if (connection.socket != null) await _close(connection.socket!);
   }
 
-  Future<void> _close(MessageSocket socket) async {
-    try {
-      await socket.close().timeout(const Duration(seconds: 2));
-    } catch (_) {}
-  }
+  static const _closeTimeout = Duration(seconds: 2);
+
+  Future<void> _close(MessageSocket socket) =>
+      closeMessageSocketSafely(socket, timeout: _closeTimeout);
 
   void dispose() {
     if (_disposed) return;

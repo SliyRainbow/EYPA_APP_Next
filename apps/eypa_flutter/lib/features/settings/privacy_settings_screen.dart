@@ -4,7 +4,6 @@ import '../../core/auth/session.dart';
 import '../../core/auth/session_generation_listener_mixin.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/error_formatter.dart';
-import '../../design_system/app_theme.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../design_system/components/user_avatar.dart';
@@ -13,6 +12,7 @@ import '../../domain/models/user_profile.dart';
 import '../../domain/repositories/profile_repository.dart';
 import '../../domain/repositories/resource_repository.dart';
 import 'feed_preferences_screen.dart';
+import 'settings_screen_helpers.dart';
 
 class PrivacySettingsScreen extends StatefulWidget {
   const PrivacySettingsScreen({
@@ -105,97 +105,49 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen>
 
   Future<void> _updatePrivacy(UserPrivacySettings next) async {
     if (_saving || !widget.session.isLoggedIn) return;
-    final owner = widget.session.generation;
-    final previous = _privacy;
-    setState(() {
-      _privacy = next;
-      _saving = true;
-    });
-    try {
-      final saved = await widget.profiles.updatePrivacySettings(next);
-      if (!mounted || owner != widget.session.generation) return;
-      setState(() => _privacy = saved);
-    } catch (exception) {
-      if (!mounted || owner != widget.session.generation) return;
-      setState(() => _privacy = previous);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(formatUserError(exception, fallback: '更新隐私设置失败，请稍后重试')),
-        ),
-      );
-    } finally {
-      if (mounted && owner == widget.session.generation) {
-        setState(() => _saving = false);
-      }
-    }
+    await runOptimisticSettingUpdate<UserPrivacySettings>(
+      context: context,
+      session: widget.session,
+      updateState: setState,
+      previous: _privacy,
+      next: next,
+      assignValue: (value) => _privacy = value,
+      assignSaving: (saving) => _saving = saving,
+      persist: () => widget.profiles.updatePrivacySettings(next),
+      errorFallback: '更新隐私设置失败，请稍后重试',
+    );
   }
 
   Future<void> _updateCollectionVisibility(CollectionVisibility next) async {
     if (_saving || next == _collectionVisibility) return;
-    final owner = widget.session.generation;
-    final previous = _collectionVisibility;
-    setState(() {
-      _collectionVisibility = next;
-      _saving = true;
-    });
-    try {
-      final saved = await widget.resources.setDefaultCollectionVisibility(next);
-      if (!mounted || owner != widget.session.generation) return;
-      setState(() => _collectionVisibility = saved);
-    } catch (exception) {
-      if (!mounted || owner != widget.session.generation) return;
-      setState(() => _collectionVisibility = previous);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            formatUserError(exception, fallback: '更新收藏可见性失败，请稍后重试'),
-          ),
-        ),
-      );
-    } finally {
-      if (mounted && owner == widget.session.generation) {
-        setState(() => _saving = false);
-      }
-    }
+    await runOptimisticSettingUpdate<CollectionVisibility>(
+      context: context,
+      session: widget.session,
+      updateState: setState,
+      previous: _collectionVisibility,
+      next: next,
+      assignValue: (value) => _collectionVisibility = value,
+      assignSaving: (saving) => _saving = saving,
+      persist: () => widget.resources.setDefaultCollectionVisibility(next),
+      errorFallback: '更新收藏可见性失败，请稍后重试',
+    );
   }
 
-  Future<void> _unblock(BlockedUser item) async {
-    if (_unblockingIds.contains(item.userId)) return;
-    final owner = widget.session.generation;
-    setState(() => _unblockingIds = {..._unblockingIds, item.userId});
-    try {
-      await widget.profiles.setBlocked(item.userId, false);
-      if (!mounted || owner != widget.session.generation) return;
-      setState(() {
-        _blocked = _blocked
-            .where((u) => u.userId != item.userId)
-            .toList(growable: false);
-      });
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('已将 ${item.nickname} 移出黑名单')));
-    } catch (exception) {
-      if (!mounted || owner != widget.session.generation) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(formatUserError(exception, fallback: '移出黑名单失败，请稍后重试')),
-        ),
-      );
-    } finally {
-      if (mounted && owner == widget.session.generation) {
-        setState(
-          () => _unblockingIds = {..._unblockingIds}..remove(item.userId),
-        );
-      }
-    }
-  }
-
-  Widget _card(ColorScheme scheme, {required Widget child}) => DecoratedBox(
-    decoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(20),
-      boxShadow: AppTheme.cardShadowOf(scheme),
-    ),
-    child: Card(shape: AppTheme.cardShapeOf(scheme, radius: 20), child: child),
+  Future<void> _unblock(BlockedUser item) => runSessionGuardedItemAction<int>(
+    context: context,
+    session: widget.session,
+    updateState: setState,
+    itemId: item.userId,
+    readBusyIds: () => _unblockingIds,
+    assignBusyIds: (next) => _unblockingIds = next,
+    action: () => widget.profiles.setBlocked(item.userId, false),
+    onSuccessState: () {
+      _blocked = _blocked
+          .where((u) => u.userId != item.userId)
+          .toList(growable: false);
+    },
+    successMessage: '已将 ${item.nickname} 移出黑名单',
+    errorFallback: '移出黑名单失败，请稍后重试',
   );
 
   @override
@@ -244,8 +196,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen>
                     children: [
                       Text('私信接收权限', style: theme.textTheme.titleLarge),
                       const SizedBox(height: 12),
-                      _card(
-                        scheme,
+                      SettingsSectionCard(
                         child: Column(
                           children: [
                             for (final policy in DirectMessagePolicy.values)
@@ -270,8 +221,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen>
                       const SizedBox(height: 24),
                       Text('主页与资料可见性', style: theme.textTheme.titleLarge),
                       const SizedBox(height: 12),
-                      _card(
-                        scheme,
+                      SettingsSectionCard(
                         child: Column(
                           children: [
                             for (final level in ProfileVisibilityLevel.values)
@@ -342,8 +292,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen>
                       const SizedBox(height: 24),
                       Text('推荐与兴趣偏好', style: theme.textTheme.titleLarge),
                       const SizedBox(height: 12),
-                      _card(
-                        scheme,
+                      SettingsSectionCard(
                         child: ListTile(
                           key: const ValueKey('privacy-feed-preferences-entry'),
                           leading: const Icon(Icons.tune_outlined),
@@ -368,8 +317,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen>
                         style: theme.textTheme.titleLarge,
                       ),
                       const SizedBox(height: 12),
-                      _card(
-                        scheme,
+                      SettingsSectionCard(
                         child: _blocked.isEmpty
                             ? Padding(
                                 padding: const EdgeInsets.all(20),

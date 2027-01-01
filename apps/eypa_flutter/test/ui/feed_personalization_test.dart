@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'package:eypa/data/demo/demo_repositories.dart';
 import 'package:eypa/domain/models/page_slice.dart';
 import 'package:eypa/domain/models/recommendation_preferences.dart';
 import 'package:eypa/domain/models/resource.dart';
 import 'package:eypa/features/discover/discover_screen.dart';
 import 'package:eypa/features/discover/discover_view_model.dart';
+import 'package:eypa/features/settings/feed_preferences_screen.dart';
 import 'package:eypa/features/settings/privacy_settings_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,6 +28,11 @@ class _TrackingFeedRepository extends DemoResourceRepository {
   final unmutedAuthorIds = <int>[];
   final mutedTagIds = <int>[];
   final unmutedTagIds = <int>[];
+  Completer<void>? pendingRestoreArticle;
+  Future<RecommendationPrivacySettings> Function(
+    RecommendationPrivacySettings next,
+  )?
+  onUpdatePrivacy;
 
   @override
   Future<PageSlice<Resource>> recommendations(
@@ -64,9 +71,25 @@ class _TrackingFeedRepository extends DemoResourceRepository {
   }
 
   @override
-  Future<void> restoreRecommendationArticle(int articleId) {
+  Future<void> restoreRecommendationArticle(int articleId) async {
     restoredArticleIds.add(articleId);
-    return super.restoreRecommendationArticle(articleId);
+    final pending = pendingRestoreArticle;
+    if (pending != null) {
+      await pending.future;
+      return;
+    }
+    await super.restoreRecommendationArticle(articleId);
+  }
+
+  @override
+  Future<RecommendationPrivacySettings> updateRecommendationPrivacy(
+    RecommendationPrivacySettings next,
+  ) {
+    final handler = onUpdatePrivacy;
+    if (handler != null) {
+      return handler(next);
+    }
+    return super.updateRecommendationPrivacy(next);
   }
 
   @override
@@ -411,6 +434,130 @@ void main() {
       await deps.session.logout();
       await tester.pumpAndSettle();
       expect(find.text('登录后管理兴趣与推荐偏好'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'FeedPreferencesScreen ignores stale in-flight item mutation after session generation changes',
+    (tester) async {
+      _setPhoneSize(tester);
+      final pending = Completer<void>();
+      final repo = _TrackingFeedRepository()..pendingRestoreArticle = pending;
+      await repo.dismissRecommendationArticle(1);
+
+      final deps = testDependencies(resources: repo);
+      addTearDown(deps.dispose);
+      await deps.session.authorize();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: FeedPreferencesScreen(
+            resources: repo,
+            session: deps.session,
+            images: deps.images,
+            onLogin: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('feed-pref-tab-muted')));
+      await tester.pumpAndSettle();
+
+      final restoreButton = find.byKey(const ValueKey('restore-article-1'));
+      expect(restoreButton, findsOneWidget);
+
+      // Start in-flight restore mutation; button becomes disabled while busy.
+      await tester.tap(restoreButton);
+      await tester.pump();
+      expect(tester.widget<OutlinedButton>(restoreButton).onPressed, isNull);
+
+      // Switch session generation while the mutation is still in flight.
+      await deps.session.logout();
+      await deps.session.authorize();
+      await tester.pumpAndSettle();
+
+      // Switch back to the muted tab for the new session.
+      await tester.tap(find.byKey(const ValueKey('feed-pref-tab-muted')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('dismissed-article-tile-1')),
+        findsOneWidget,
+      );
+      expect(tester.widget<OutlinedButton>(restoreButton).onPressed, isNotNull);
+
+      // Completing the stale mutation must not mutate the new session or show a stale SnackBar.
+      pending.complete();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('dismissed-article-tile-1')),
+        findsOneWidget,
+      );
+      expect(find.byType(SnackBar), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'FeedPreferencesScreen rolls back optimistic privacy update on error and discards stale completion',
+    (tester) async {
+      _setPhoneSize(tester);
+      final repo = _TrackingFeedRepository();
+      repo.onUpdatePrivacy = (_) => Future<RecommendationPrivacySettings>.error(
+        Exception('network down'),
+      );
+
+      final deps = testDependencies(resources: repo);
+      addTearDown(deps.dispose);
+      await deps.session.authorize();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: FeedPreferencesScreen(
+            resources: repo,
+            session: deps.session,
+            images: deps.images,
+            onLogin: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final switchFinder = find.byKey(
+        const ValueKey('feed-pref-personalized-switch'),
+      );
+      expect(tester.widget<SwitchListTile>(switchFinder).value, isTrue);
+
+      await tester.tap(switchFinder);
+      await tester.pumpAndSettle();
+
+      // Value rolled back and fallback error SnackBar displayed.
+      expect(tester.widget<SwitchListTile>(switchFinder).value, isTrue);
+      expect(find.text('更新推荐设置失败，请稍后重试'), findsOneWidget);
+
+      // Now verify stale in-flight optimistic update is discarded across session switch.
+      final pending = Completer<RecommendationPrivacySettings>();
+      repo.onUpdatePrivacy = (_) => pending.future;
+      await tester.tap(switchFinder);
+      await tester.pump();
+      expect(tester.widget<SwitchListTile>(switchFinder).value, isFalse);
+
+      await deps.session.logout();
+      await deps.session.authorize();
+      await tester.pumpAndSettle();
+      expect(tester.widget<SwitchListTile>(switchFinder).value, isTrue);
+
+      pending.complete(
+        const RecommendationPrivacySettings(
+          historyEnabled: true,
+          personalizedEnabled: false,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<SwitchListTile>(switchFinder).value, isTrue);
       expect(tester.takeException(), isNull);
     },
   );

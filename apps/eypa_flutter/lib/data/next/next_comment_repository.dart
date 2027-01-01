@@ -309,13 +309,8 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
   }
 
   @override
-  Future<String> uploadCommentImage(UploadableImage image) async {
-    final url = await _uploader.uploadPublicImage(image);
-    if (!isSafeNextImageUrl(url)) {
-      throw const ApiException('服务器返回了无效的图片地址');
-    }
-    return url;
-  }
+  Future<String> uploadCommentImage(UploadableImage image) =>
+      uploadSafeNextPublicImage(_uploader, image);
 
   static List<int> _normalizeMentionUserIds(
     List<int> explicitIds,
@@ -347,18 +342,11 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
   }) async {
     _checkGeneration();
     final owner = client.session.generation;
-    if (images.length > maxCommentImages) {
-      throw const ApiException('单条评论最多上传 6 张图片');
-    }
-    final validImages = <String>[];
-    for (final raw in images) {
-      final url = raw.trim();
-      if (url.isEmpty) continue;
-      if (!isSafeNextImageUrl(url)) {
-        throw const ApiException('包含无效的图片地址');
-      }
-      validImages.add(url);
-    }
+    final validImages = validateNextImageUrls(
+      images,
+      maxCount: maxCommentImages,
+      maxCountMessage: '单条评论最多上传 6 张图片',
+    );
     final trimmed = content.trim();
     if (trimmed.isEmpty && validImages.isEmpty) {
       throw const ApiException('请填写评论内容');

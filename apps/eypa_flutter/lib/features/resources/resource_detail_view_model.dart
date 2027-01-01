@@ -35,6 +35,8 @@ class LrcLine {
 typedef SubtitleCueParser =
     Future<List<SubtitleCue>> Function(String raw, {required String format});
 
+typedef LrcParser = Future<List<LrcLine>> Function(String raw, {int offsetMs});
+
 class ResourceDetailViewModel extends SessionViewModel {
   ResourceDetailViewModel(
     this.repository,
@@ -46,10 +48,12 @@ class ResourceDetailViewModel extends SessionViewModel {
     this.userCenter,
     this.videoRoomGateway,
     SubtitleCueParser? parseSubtitle,
+    LrcParser? parseLrc,
     bool initialDanmakuEnabled = true,
     int initialEpisode = 0,
   }) : _summary = resource,
        _parseSubtitle = parseSubtitle ?? SubtitleParser.parseAsync,
+       _parseLrc = parseLrc ?? parseLrcAsync,
        _danmakuEnabledNotifier = ValueNotifier<bool>(initialDanmakuEnabled),
        episode = initialEpisode < 0 ? 0 : initialEpisode,
        _pendingInitialEpisode = initialEpisode > 0 ? initialEpisode : null,
@@ -62,6 +66,7 @@ class ResourceDetailViewModel extends SessionViewModel {
   final UserCenterRepository? userCenter;
   final VideoEpisodeRoomGateway? videoRoomGateway;
   final SubtitleCueParser _parseSubtitle;
+  final LrcParser _parseLrc;
 
   LiteratureChapter? inlineChapter;
   LiteratureReadingProgress? readingProgress;
@@ -329,13 +334,8 @@ class ResourceDetailViewModel extends SessionViewModel {
       return;
     }
     final inlineText = current.contentText;
-    if (inlineText != null && inlineText.trim().isNotEmpty) {
-      _applyLyrics(inlineText, offsetMs: current.offsetMs);
-      lyricsLoading = false;
-      notifyListeners();
-      return;
-    }
-    if (current.source.trim().isEmpty) {
+    final hasInline = inlineText != null && inlineText.trim().isNotEmpty;
+    if (!hasInline && current.source.trim().isEmpty) {
       lyricsText = null;
       lyricsLoading = false;
       lrcLines = const [];
@@ -347,9 +347,11 @@ class ResourceDetailViewModel extends SessionViewModel {
     lrcLines = const [];
     notifyListeners();
     try {
-      final fetched = await repository.fetchLyricsText(current.source);
+      final raw = hasInline
+          ? inlineText
+          : await repository.fetchLyricsText(current.source);
       if (disposed || token != _lyricsRevision) return;
-      _applyLyrics(fetched, offsetMs: current.offsetMs);
+      await _applyLyrics(raw, token, offsetMs: current.offsetMs);
     } catch (_) {
       if (!disposed && token == _lyricsRevision) {
         lyricsText = null;
@@ -363,9 +365,9 @@ class ResourceDetailViewModel extends SessionViewModel {
     }
   }
 
-  void _applyLyrics(String raw, {int offsetMs = 0}) {
+  Future<void> _applyLyrics(String raw, int token, {int offsetMs = 0}) async {
     final normalized = raw
-        .replaceFirst(RegExp(r'^\uFEFF'), '')
+        .replaceFirst(_bomPattern, '')
         .replaceAll('\r\n', '\n')
         .replaceAll('\r', '\n')
         .trim();
@@ -374,13 +376,17 @@ class ResourceDetailViewModel extends SessionViewModel {
       lrcLines = const [];
       return;
     }
-    final parsed = parseLrc(normalized, offsetMs: offsetMs);
+    final parsed = await _parseLrc(normalized, offsetMs: offsetMs);
+    if (disposed || token != _lyricsRevision) return;
     lyricsText = normalized;
     lrcLines = parsed;
   }
 
   static const int _interludeMinDurationMs = 10000;
+  static const int lrcIsolateThreshold = 4096;
 
+  static final RegExp _bomPattern = RegExp(r'^\uFEFF');
+  static final RegExp _whitespacePattern = RegExp(r'\s+');
   static final RegExp _lrcTagPattern = RegExp(
     r'\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]',
   );
@@ -419,7 +425,7 @@ class ResourceDetailViewModel extends SessionViewModel {
       }
       final creditText = buffer
           .toString()
-          .replaceAll(RegExp(r'\s+'), ' ')
+          .replaceAll(_whitespacePattern, ' ')
           .trim();
       if (creditText.isEmpty) return null;
       return _RawLrcEntry(
@@ -433,9 +439,25 @@ class ResourceDetailViewModel extends SessionViewModel {
     }
   }
 
+  static Future<List<LrcLine>> parseLrcAsync(
+    String raw, {
+    int offsetMs = 0,
+  }) async {
+    if (raw.length < lrcIsolateThreshold) {
+      return parseLrc(raw, offsetMs: offsetMs);
+    }
+    if (offsetMs == 0) {
+      return compute(parseLrc, raw);
+    }
+    return compute(_parseLrcWithOffset, (raw, offsetMs));
+  }
+
+  static List<LrcLine> _parseLrcWithOffset((String, int) args) =>
+      parseLrc(args.$1, offsetMs: args.$2);
+
   static List<LrcLine> parseLrc(String text, {int offsetMs = 0}) {
     final normalized = text
-        .replaceFirst(RegExp(r'^\uFEFF'), '')
+        .replaceFirst(_bomPattern, '')
         .replaceAll('\r\n', '\n')
         .replaceAll('\r', '\n');
     final offsetMatch = _lrcOffsetPattern.firstMatch(normalized);
@@ -498,6 +520,16 @@ class ResourceDetailViewModel extends SessionViewModel {
     final hasVocal = rawEntries.any((e) => e.text.isNotEmpty);
     if (!hasVocal) return const [];
 
+    // Precompute the next vocal timestamp for each index in a single O(N) reverse pass.
+    final nextVocalMsByIndex = List<int?>.filled(rawEntries.length, null);
+    int? upcomingVocalMs;
+    for (var i = rawEntries.length - 1; i >= 0; i--) {
+      nextVocalMsByIndex[i] = upcomingVocalMs;
+      if (rawEntries[i].text.isNotEmpty) {
+        upcomingVocalMs = rawEntries[i].timeMs;
+      }
+    }
+
     // Strip short phrase-ending blank timestamps, keeping only >=10s instrumental gaps.
     final cleaned = <LrcLine>[];
     for (var i = 0; i < rawEntries.length; i++) {
@@ -537,13 +569,7 @@ class ResourceDetailViewModel extends SessionViewModel {
         );
         continue;
       }
-      int? nextVocalMs;
-      for (var cursor = i + 1; cursor < rawEntries.length; cursor++) {
-        if (rawEntries[cursor].text.isNotEmpty) {
-          nextVocalMs = rawEntries[cursor].timeMs;
-          break;
-        }
-      }
+      final nextVocalMs = nextVocalMsByIndex[i];
       if (nextVocalMs != null &&
           nextVocalMs - current.timeMs >= _interludeMinDurationMs) {
         cleaned.add(
@@ -1190,6 +1216,7 @@ class ResourceDetailViewModel extends SessionViewModel {
 
   @override
   void dispose() {
+    _lyricsRevision++;
     _subtitleRevision++;
     _disposeEpisodeRoom();
     inlineChapter = null;

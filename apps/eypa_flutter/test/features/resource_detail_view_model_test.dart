@@ -951,6 +951,296 @@ Stale episode 2 caption
       expect(model.following, isTrue);
     },
   );
+
+  test(
+    'parseLrc and parseLrcAsync produce identical output for interludes, bilingual merging, [offset] headers, and JSON credit lines',
+    () async {
+      void expectSameLrcLines(List<LrcLine> actual, List<LrcLine> expected) {
+        expect(actual.length, expected.length);
+        for (var i = 0; i < expected.length; i++) {
+          expect(actual[i].time, expected[i].time, reason: 'time mismatch #$i');
+          expect(actual[i].text, expected[i].text, reason: 'text mismatch #$i');
+          expect(
+            actual[i].isCredit,
+            expected[i].isCredit,
+            reason: 'isCredit mismatch #$i',
+          );
+          expect(
+            actual[i].isInterlude,
+            expected[i].isInterlude,
+            reason: 'isInterlude mismatch #$i',
+          );
+        }
+      }
+
+      const sample =
+          '\uFEFF[offset:500]\r\n'
+          '{"t":0,"c":[{"tx":"作词:\\t  "},{"tx":"Alice   Bob"}]}\r\n'
+          '{"t":0,"c":[{"tx":"作曲:  Charlie"}]}\r\n'
+          '{"bad":true}\r\n'
+          '[00:01.00]\r\n'
+          '[00:05.00]First line\r\n'
+          '[00:05.00]First line\r\n'
+          '[00:05.00]第一行\r\n'
+          '[00:07.00]\r\n'
+          '[00:12.00]Short gap stripped\r\n'
+          '[00:15.00]\r\n'
+          '[00:18.00]\r\n'
+          '[00:26.00]After >=10s interlude\r\n'
+          '[00:28.00]---\r\n'
+          '[00:30.00]After explicit interlude\r\n'
+          '[00:35.00]\r\n';
+
+      final syncSmall = ResourceDetailViewModel.parseLrc(sample, offsetMs: 250);
+      final asyncSmall = await ResourceDetailViewModel.parseLrcAsync(
+        sample,
+        offsetMs: 250,
+      );
+      expectSameLrcLines(asyncSmall, syncSmall);
+
+      // Verify semantics explicitly.
+      // totalOffsetMs = 500 + 250 = 750ms.
+      // Leading blank at 00:01.00 is after credit line at 0ms (gap to 5s is 4s < 10s, stripped).
+      expect(syncSmall[0].time, const Duration(milliseconds: 750));
+      expect(syncSmall[0].text, '作词: Alice Bob\n作曲: Charlie');
+      expect(syncSmall[0].isCredit, isTrue);
+
+      // Bilingual merge at 00:05.00 (5750ms); identical duplicate not merged twice.
+      expect(syncSmall[1].time, const Duration(milliseconds: 5750));
+      expect(syncSmall[1].text, 'First line\n第一行');
+      expect(syncSmall[1].isCredit, isFalse);
+
+      // Short 5s blank gap at 00:07.00 stripped; next is 00:12.00 (12750ms).
+      expect(syncSmall[2].time, const Duration(milliseconds: 12750));
+      expect(syncSmall[2].text, 'Short gap stripped');
+
+      // Blank at 00:15.00 -> next vocal at 00:26.00 (11s >= 10s) => interlude;
+      // consecutive blank at 00:18.00 is suppressed because previous is already interlude.
+      expect(syncSmall[3].time, const Duration(milliseconds: 15750));
+      expect(syncSmall[3].text, '• • •');
+      expect(syncSmall[3].isInterlude, isTrue);
+
+      expect(syncSmall[4].time, const Duration(milliseconds: 26750));
+      expect(syncSmall[4].text, 'After >=10s interlude');
+
+      // Explicit interlude symbol at 00:28.00.
+      expect(syncSmall[5].time, const Duration(milliseconds: 28750));
+      expect(syncSmall[5].isInterlude, isTrue);
+
+      expect(syncSmall[6].time, const Duration(milliseconds: 30750));
+      expect(syncSmall[6].text, 'After explicit interlude');
+
+      // Trailing blank at 00:35.00 has no following vocal and is stripped.
+      expect(syncSmall, hasLength(7));
+
+      // Build a large (>= 4096 chars) LRC payload exercising compute() offload
+      // both with offsetMs == 0 and offsetMs != 0, plus many consecutive blank timestamps.
+      final largeBuffer = StringBuffer('\uFEFF[offset:200]\n');
+      largeBuffer.writeln(
+        '{"t":0,"c":[{"tx":"Lyricist:   "},{"tx":"Large\\tTrack"}]}',
+      );
+      for (var i = 0; i < 120; i++) {
+        final sec = i * 15;
+        final mm = (sec ~/ 60).toString().padLeft(2, '0');
+        final ss = (sec % 60).toString().padLeft(2, '0');
+        largeBuffer.writeln('[$mm:$ss.00]Line $i original lyric text');
+        largeBuffer.writeln('[$mm:$ss.00]第 $i 行翻译歌词内容');
+        // Insert a 12s gap (interlude) every 10 lines, otherwise a 3s gap (stripped).
+        final blankSec = sec + (i % 10 == 0 ? 2 : 12);
+        final bmm = (blankSec ~/ 60).toString().padLeft(2, '0');
+        final bss = (blankSec % 60).toString().padLeft(2, '0');
+        largeBuffer.writeln('[$bmm:$bss.00]');
+      }
+      final largeRaw = largeBuffer.toString();
+      expect(
+        largeRaw.length,
+        greaterThanOrEqualTo(ResourceDetailViewModel.lrcIsolateThreshold),
+      );
+
+      final syncLargeDefault = ResourceDetailViewModel.parseLrc(largeRaw);
+      final asyncLargeDefault = await ResourceDetailViewModel.parseLrcAsync(
+        largeRaw,
+      );
+      expectSameLrcLines(asyncLargeDefault, syncLargeDefault);
+
+      final syncLargeOffset = ResourceDetailViewModel.parseLrc(
+        largeRaw,
+        offsetMs: -150,
+      );
+      final asyncLargeOffset = await ResourceDetailViewModel.parseLrcAsync(
+        largeRaw,
+        offsetMs: -150,
+      );
+      expectSameLrcLines(asyncLargeOffset, syncLargeOffset);
+    },
+  );
+
+  test(
+    'loadLyrics offloads large (>=4096 chars) LRC payloads and cancels stale revisions mid-parse and on dispose',
+    () async {
+      final repo = _LyricsTestRepo();
+      final session = Session(AccountFixture(), MemoryTokenStore());
+      final summary = Resource(
+        id: 95,
+        title: '歌词异步解析测试',
+        cover: '',
+        author: '音乐人',
+        authorId: 5,
+        avatar: '',
+        kind: ResourceKind.music,
+      );
+      final parseGates = <String, Completer<List<LrcLine>>>{};
+      final model = ResourceDetailViewModel(
+        repo,
+        summary,
+        session,
+        profiles: DemoProfileRepository(),
+        parseLrc: (raw, {offsetMs = 0}) {
+          for (final entry in parseGates.entries) {
+            if (raw.contains(entry.key)) {
+              return entry.value.future;
+            }
+          }
+          return ResourceDetailViewModel.parseLrcAsync(raw, offsetMs: offsetMs);
+        },
+      );
+      addTearDown(() {
+        if (!model.disposed) model.dispose();
+        session.dispose();
+      });
+
+      final staleEp1Parse = Completer<List<LrcLine>>();
+      parseGates['EP1_STALE_MARKER'] = staleEp1Parse;
+
+      await model.load();
+      expect(model.lyricsLoading, isTrue);
+
+      repo.lyricsGates['eypa-asset:501']!.complete(
+        '[00:01.00]EP1_STALE_MARKER\n',
+      );
+      await Future<void>.delayed(Duration.zero);
+      // Fetch completed, still awaiting async LRC parse.
+      expect(model.lyricsLoading, isTrue);
+      expect(model.lrcLines, isEmpty);
+
+      // Build a large (>= 4096 chars) LRC payload for episode 2 and switch mid-parse.
+      final largeLrcBuffer = StringBuffer();
+      for (var i = 0; i < 120; i++) {
+        final sec = i * 3;
+        final mm = (sec ~/ 60).toString().padLeft(2, '0');
+        final ss = (sec % 60).toString().padLeft(2, '0');
+        largeLrcBuffer.writeln('[$mm:$ss.00]Track 2 large lyric line #$i text');
+      }
+      final largeLrc = largeLrcBuffer.toString();
+      expect(
+        largeLrc.length,
+        greaterThanOrEqualTo(ResourceDetailViewModel.lrcIsolateThreshold),
+      );
+
+      model.selectEpisode(1);
+      repo.lyricsGates['eypa-asset:502']!.complete(largeLrc);
+      // Wait for real compute() isolate parse to finish.
+      final done = Completer<void>();
+      void onUpdate() {
+        if (!done.isCompleted &&
+            !model.lyricsLoading &&
+            model.lrcLines.isNotEmpty) {
+          done.complete();
+        }
+      }
+
+      model.addListener(onUpdate);
+      onUpdate();
+      await done.future;
+      model.removeListener(onUpdate);
+
+      expect(model.lyricsLoading, isFalse);
+      expect(model.lrcLines, hasLength(120));
+      expect(model.lrcLines.first.text, 'Track 2 large lyric line #0 text');
+      expect(model.lrcLines.last.text, 'Track 2 large lyric line #119 text');
+
+      // Now complete the stale episode 1 parse -> must be discarded via _lyricsRevision.
+      staleEp1Parse.complete(const [
+        LrcLine(Duration(seconds: 1), 'EP1_STALE_MARKER'),
+      ]);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(model.lrcLines, hasLength(120));
+      expect(
+        model.lrcLines.where((l) => l.text.contains('EP1_STALE_MARKER')),
+        isEmpty,
+      );
+
+      // Start another parse on episode 0, then dispose mid-parse -> must not throw or apply.
+      final disposedParse = Completer<List<LrcLine>>();
+      parseGates['EP1_DISPOSE_MARKER'] = disposedParse;
+      model.selectEpisode(0);
+      repo.lyricsGates['eypa-asset:501']!.complete(
+        '[00:01.00]EP1_DISPOSE_MARKER\n',
+      );
+      await Future<void>.delayed(Duration.zero);
+      model.dispose();
+
+      disposedParse.complete(const [
+        LrcLine(Duration(seconds: 1), 'EP1_DISPOSE_MARKER'),
+      ]);
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        model.lrcLines.where((l) => l.text.contains('EP1_DISPOSE_MARKER')),
+        isEmpty,
+      );
+    },
+  );
+}
+
+class _LyricsTestRepo extends DemoResourceRepository {
+  final Map<String, Completer<String>> lyricsGates = {};
+
+  @override
+  Future<Resource> detail(int id) async => Resource(
+    id: id,
+    title: '歌词异步解析测试',
+    cover: '',
+    author: '音乐人',
+    authorId: 5,
+    avatar: '',
+    kind: ResourceKind.music,
+    episodes: [
+      Episode(
+        '音轨 1',
+        'https://media.example/track1.mp3',
+        id: 1,
+        lyrics: const [
+          MusicLyrics(
+            id: 501,
+            languageTag: 'zh-CN',
+            source: 'eypa-asset:501',
+            isDefault: true,
+          ),
+        ],
+      ),
+      Episode(
+        '音轨 2',
+        'https://media.example/track2.mp3',
+        id: 2,
+        lyrics: const [
+          MusicLyrics(
+            id: 502,
+            languageTag: 'zh-CN',
+            source: 'eypa-asset:502',
+            isDefault: true,
+          ),
+        ],
+      ),
+    ],
+  );
+
+  @override
+  Future<String> fetchLyricsText(String source) {
+    final gate = Completer<String>();
+    lyricsGates[source] = gate;
+    return gate.future;
+  }
 }
 
 class _MockVideoRoomSession implements VideoEpisodeRoomSession {

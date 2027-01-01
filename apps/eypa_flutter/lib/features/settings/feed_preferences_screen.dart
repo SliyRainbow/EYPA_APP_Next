@@ -4,13 +4,13 @@ import '../../core/auth/session.dart';
 import '../../core/auth/session_generation_listener_mixin.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/error_formatter.dart';
-import '../../design_system/app_theme.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../design_system/components/user_avatar.dart';
 import '../../domain/models/page_slice.dart';
 import '../../domain/models/recommendation_preferences.dart';
 import '../../domain/repositories/resource_repository.dart';
+import 'settings_screen_helpers.dart';
 
 class FeedPreferencesScreen extends StatefulWidget {
   const FeedPreferencesScreen({
@@ -174,29 +174,17 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen>
 
   Future<void> _updatePrivacy(RecommendationPrivacySettings next) async {
     if (_savingPrivacy || !widget.session.isLoggedIn) return;
-    final owner = widget.session.generation;
-    final previous = _privacy;
-    setState(() {
-      _privacy = next;
-      _savingPrivacy = true;
-    });
-    try {
-      final saved = await widget.resources.updateRecommendationPrivacy(next);
-      if (!mounted || owner != widget.session.generation) return;
-      setState(() => _privacy = saved);
-    } catch (exception) {
-      if (!mounted || owner != widget.session.generation) return;
-      setState(() => _privacy = previous);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(formatUserError(exception, fallback: '更新推荐设置失败，请稍后重试')),
-        ),
-      );
-    } finally {
-      if (mounted && owner == widget.session.generation) {
-        setState(() => _savingPrivacy = false);
-      }
-    }
+    await runOptimisticSettingUpdate<RecommendationPrivacySettings>(
+      context: context,
+      session: widget.session,
+      updateState: setState,
+      previous: _privacy,
+      next: next,
+      assignValue: (value) => _privacy = value,
+      assignSaving: (saving) => _savingPrivacy = saving,
+      persist: () => widget.resources.updateRecommendationPrivacy(next),
+      errorFallback: '更新推荐设置失败，请稍后重试',
+    );
   }
 
   Future<void> _saveInterests() async {
@@ -245,16 +233,17 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen>
   }
 
   Future<void> _removeDeclaredInterest(RecommendationTagRef tag) async {
-    if (_removingDeclaredIds.contains(tag.id) || !widget.session.isLoggedIn) {
-      return;
-    }
-    final owner = widget.session.generation;
-    setState(() => _removingDeclaredIds = {..._removingDeclaredIds, tag.id});
-    try {
-      await widget.resources.removeDeclaredInterest(tag.id);
-      if (!mounted || owner != widget.session.generation) return;
-      final current = _overview;
-      setState(() {
+    if (!widget.session.isLoggedIn) return;
+    await runSessionGuardedItemAction<int>(
+      context: context,
+      session: widget.session,
+      updateState: setState,
+      itemId: tag.id,
+      readBusyIds: () => _removingDeclaredIds,
+      assignBusyIds: (next) => _removingDeclaredIds = next,
+      action: () => widget.resources.removeDeclaredInterest(tag.id),
+      onSuccessState: () {
+        final current = _overview;
         _selectedInterestIds = {..._selectedInterestIds}..remove(tag.id);
         if (current != null) {
           _overview = InterestOverview(
@@ -270,55 +259,30 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen>
             onboardingPending: current.onboardingPending,
           );
         }
-      });
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('已移除兴趣「${tag.name}」')));
-    } catch (exception) {
-      if (!mounted || owner != widget.session.generation) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(formatUserError(exception, fallback: '移除兴趣失败，请稍后重试')),
-        ),
-      );
-    } finally {
-      if (mounted && owner == widget.session.generation) {
-        setState(
-          () =>
-              _removingDeclaredIds = {..._removingDeclaredIds}..remove(tag.id),
-        );
-      }
-    }
+      },
+      successMessage: '已移除兴趣「${tag.name}」',
+      errorFallback: '移除兴趣失败，请稍后重试',
+    );
   }
 
-  Future<void> _restoreArticle(DismissedRecommendationArticle entry) async {
+  Future<void> _restoreArticle(DismissedRecommendationArticle entry) {
     final id = entry.content.id;
-    if (_busyArticleIds.contains(id)) return;
-    final owner = widget.session.generation;
-    setState(() => _busyArticleIds = {..._busyArticleIds, id});
-    try {
-      await widget.resources.restoreRecommendationArticle(id);
-      if (!mounted || owner != widget.session.generation) return;
-      setState(() {
+    return runSessionGuardedItemAction<int>(
+      context: context,
+      session: widget.session,
+      updateState: setState,
+      itemId: id,
+      readBusyIds: () => _busyArticleIds,
+      assignBusyIds: (next) => _busyArticleIds = next,
+      action: () => widget.resources.restoreRecommendationArticle(id),
+      onSuccessState: () {
         _dismissedArticles = _dismissedArticles
             .where((item) => item.content.id != id)
             .toList(growable: false);
-      });
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('已恢复《${entry.content.title}》')));
-    } catch (exception) {
-      if (!mounted || owner != widget.session.generation) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(formatUserError(exception, fallback: '恢复内容失败，请稍后重试')),
-        ),
-      );
-    } finally {
-      if (mounted && owner == widget.session.generation) {
-        setState(() => _busyArticleIds = {..._busyArticleIds}..remove(id));
-      }
-    }
+      },
+      successMessage: '已恢复《${entry.content.title}》',
+      errorFallback: '恢复内容失败，请稍后重试',
+    );
   }
 
   Future<void> _restoreAllArticles() async {
@@ -351,71 +315,41 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen>
     }
   }
 
-  Future<void> _unmuteAuthor(MutedRecommendationAuthor author) async {
-    if (_busyAuthorIds.contains(author.id)) return;
-    final owner = widget.session.generation;
-    setState(() => _busyAuthorIds = {..._busyAuthorIds, author.id});
-    try {
-      await widget.resources.unmuteRecommendationAuthor(author.id);
-      if (!mounted || owner != widget.session.generation) return;
-      setState(() {
-        _mutedAuthors = _mutedAuthors
-            .where((item) => item.id != author.id)
-            .toList(growable: false);
-      });
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('已恢复推荐作者「${author.displayName}」')));
-    } catch (exception) {
-      if (!mounted || owner != widget.session.generation) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(formatUserError(exception, fallback: '恢复推荐作者失败，请稍后重试')),
-        ),
+  Future<void> _unmuteAuthor(MutedRecommendationAuthor author) =>
+      runSessionGuardedItemAction<int>(
+        context: context,
+        session: widget.session,
+        updateState: setState,
+        itemId: author.id,
+        readBusyIds: () => _busyAuthorIds,
+        assignBusyIds: (next) => _busyAuthorIds = next,
+        action: () => widget.resources.unmuteRecommendationAuthor(author.id),
+        onSuccessState: () {
+          _mutedAuthors = _mutedAuthors
+              .where((item) => item.id != author.id)
+              .toList(growable: false);
+        },
+        successMessage: '已恢复推荐作者「${author.displayName}」',
+        errorFallback: '恢复推荐作者失败，请稍后重试',
       );
-    } finally {
-      if (mounted && owner == widget.session.generation) {
-        setState(() => _busyAuthorIds = {..._busyAuthorIds}..remove(author.id));
-      }
-    }
-  }
 
-  Future<void> _unmuteTag(MutedRecommendationTag tag) async {
-    if (_busyTagIds.contains(tag.id)) return;
-    final owner = widget.session.generation;
-    setState(() => _busyTagIds = {..._busyTagIds, tag.id});
-    try {
-      await widget.resources.unmuteRecommendationTag(tag.id);
-      if (!mounted || owner != widget.session.generation) return;
-      setState(() {
-        _mutedTags = _mutedTags
-            .where((item) => item.id != tag.id)
-            .toList(growable: false);
-      });
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('已恢复推荐标签「${tag.name}」')));
-    } catch (exception) {
-      if (!mounted || owner != widget.session.generation) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(formatUserError(exception, fallback: '恢复推荐标签失败，请稍后重试')),
-        ),
+  Future<void> _unmuteTag(MutedRecommendationTag tag) =>
+      runSessionGuardedItemAction<int>(
+        context: context,
+        session: widget.session,
+        updateState: setState,
+        itemId: tag.id,
+        readBusyIds: () => _busyTagIds,
+        assignBusyIds: (next) => _busyTagIds = next,
+        action: () => widget.resources.unmuteRecommendationTag(tag.id),
+        onSuccessState: () {
+          _mutedTags = _mutedTags
+              .where((item) => item.id != tag.id)
+              .toList(growable: false);
+        },
+        successMessage: '已恢复推荐标签「${tag.name}」',
+        errorFallback: '恢复推荐标签失败，请稍后重试',
       );
-    } finally {
-      if (mounted && owner == widget.session.generation) {
-        setState(() => _busyTagIds = {..._busyTagIds}..remove(tag.id));
-      }
-    }
-  }
-
-  Widget _card(ColorScheme scheme, {required Widget child}) => DecoratedBox(
-    decoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(20),
-      boxShadow: AppTheme.cardShadowOf(scheme),
-    ),
-    child: Card(shape: AppTheme.cardShapeOf(scheme, radius: 20), child: child),
-  );
 
   Widget _buildInterestsTab(ThemeData theme, ColorScheme scheme) {
     final overview = _overview;
@@ -438,8 +372,7 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen>
             children: [
               Text('推荐开关', style: theme.textTheme.titleLarge),
               const SizedBox(height: 12),
-              _card(
-                scheme,
+              SettingsSectionCard(
                 child: Column(
                   children: [
                     SwitchListTile(
@@ -488,8 +421,7 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen>
                 ],
               ),
               const SizedBox(height: 12),
-              _card(
-                scheme,
+              SettingsSectionCard(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
                   child: (overview == null || overview.options.isEmpty)
@@ -536,8 +468,7 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen>
                 const SizedBox(height: 24),
                 Text('其他已选标签', style: theme.textTheme.titleMedium),
                 const SizedBox(height: 10),
-                _card(
-                  scheme,
+                SettingsSectionCard(
                   child: Padding(
                     padding: const EdgeInsets.all(16),
                     child: Wrap(
@@ -591,8 +522,7 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen>
               ],
             ),
             const SizedBox(height: 12),
-            _card(
-              scheme,
+            SettingsSectionCard(
               child: _dismissedArticles.isEmpty
                   ? Padding(
                       padding: const EdgeInsets.all(20),
@@ -654,8 +584,7 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen>
               style: theme.textTheme.titleLarge,
             ),
             const SizedBox(height: 12),
-            _card(
-              scheme,
+            SettingsSectionCard(
               child: _mutedAuthors.isEmpty
                   ? Padding(
                       padding: const EdgeInsets.all(20),
@@ -696,8 +625,7 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen>
               style: theme.textTheme.titleLarge,
             ),
             const SizedBox(height: 12),
-            _card(
-              scheme,
+            SettingsSectionCard(
               child: _mutedTags.isEmpty
                   ? Padding(
                       padding: const EdgeInsets.all(20),

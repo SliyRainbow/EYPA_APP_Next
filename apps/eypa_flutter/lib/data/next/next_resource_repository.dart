@@ -904,7 +904,8 @@ class NextResourceRepository
       throw ApiException('歌词暂时无法加载', statusCode: response.statusCode);
     }
     _checkOwner(owner);
-    final decoded = utf8.decode(bytes, allowMalformed: true);
+    final decoded = await runJsonDecode(bytes, _decodeSubtitleUtf8);
+    _checkOwner(owner);
     _lyricsCache[key] = decoded;
     while (_lyricsCache.length > 24) {
       _lyricsCache.remove(_lyricsCache.keys.first);
