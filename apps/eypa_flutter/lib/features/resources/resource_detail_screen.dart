@@ -10,6 +10,7 @@ import '../../design_system/components/content_report_dialog.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
+import '../../domain/models/danmaku_settings.dart';
 import '../../domain/models/download_request.dart';
 import '../../domain/models/resource.dart';
 import '../../domain/models/user_profile.dart';
@@ -108,6 +109,7 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
   final Object _sessionOwner = Object();
 
   AppSettings get _settings => widget.settings ?? _localSettings;
+  late (MusicRepeatMode, bool, bool) _lastPlaybackSettings;
   List<int>? _pendingReattachShuffleOrder;
   int? _pendingReattachShuffleCursor;
   String _shuffleQueueKey = '';
@@ -145,6 +147,7 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
       ..addListener(_tabChanged);
     widget.model.addListener(_syncMediaSession);
     widget.player.addListener(_onPlayerTick);
+    _lastPlaybackSettings = _playbackSettingsSlice();
     _settings.addListener(_onSettingsChanged);
     widget.comments.setArticleAuthorId(
       widget.model.resource.authorId,
@@ -173,6 +176,7 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
     final oldSettings = oldWidget.settings ?? _localSettings;
     if (!identical(oldSettings, _settings)) {
       oldSettings.removeListener(_onSettingsChanged);
+      _lastPlaybackSettings = _playbackSettingsSlice();
       _settings.addListener(_onSettingsChanged);
     }
     if (oldWidget.reattachedShuffleOrder != widget.reattachedShuffleOrder ||
@@ -215,7 +219,16 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
     _syncMediaSession();
   }
 
+  (MusicRepeatMode, bool, bool) _playbackSettingsSlice() => (
+    _settings.musicRepeatMode,
+    _settings.autoPlayNextEpisode,
+    _settings.musicShuffleEnabled,
+  );
+
   void _onSettingsChanged() {
+    final next = _playbackSettingsSlice();
+    if (next == _lastPlaybackSettings) return;
+    _lastPlaybackSettings = next;
     _syncShuffleQueue();
     _syncMediaSession();
   }
@@ -1109,49 +1122,57 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
             rawAlbum,
         ];
 
-        if (isMusic) {
-          _syncShuffleQueue();
-        }
         return Column(
           children: [
             if (isMusic)
-              MusicPlayerPanel(
-                key: _playerKey,
-                player: widget.player,
-                source:
-                    activeTrack != null && !model.loading && model.error == null
-                    ? activeTrack.url
-                    : '',
-                cover: resource.cover,
-                trackTitle: resolvedTrackTitle,
-                artistLabel: artistParts.join(' · '),
-                fallbackDurationMs:
-                    activeTrack?.durationMs ?? resource.durationMs,
-                images: widget.images,
-                lrcLines: model.lrcLines,
-                lyricsText: model.lyricsText,
-                lyricsLoading: model.lyricsLoading,
-                repeatMode: _settings.musicRepeatMode,
-                autoPlayNext: _settings.autoPlayNextEpisode,
-                onRepeatModeChanged: _settings.setMusicRepeatMode,
-                shuffleEnabled: _settings.musicShuffleEnabled,
-                onShuffleChanged: resource.episodes.length > 1
-                    ? _settings.setMusicShuffleEnabled
-                    : null,
-                onPrevious: _shuffleQueue.hasPrevious(model.episode)
-                    ? _previousTrack
-                    : null,
-                onNext: _shuffleQueue.hasNext(model.episode)
-                    ? _nextTrack
-                    : null,
-                onWrapToFirst: resource.episodes.length > 1
-                    ? _wrapMusicTrack
-                    : null,
-                onOpenQueue: resource.episodes.length > 1
-                    ? _selectEpisode
-                    : null,
-                onReport: model.isOwnAuthor ? null : _reportResource,
-                reattachedSource: widget.reattachedSource,
+              _SettingsSliceBuilder<(MusicRepeatMode, bool, bool)>(
+                listenable: _settings,
+                selector: _playbackSettingsSlice,
+                builder: (context, playbackSettings) {
+                  _syncShuffleQueue();
+                  final (repeatMode, autoPlayNext, shuffleEnabled) =
+                      playbackSettings;
+                  return MusicPlayerPanel(
+                    key: _playerKey,
+                    player: widget.player,
+                    source:
+                        activeTrack != null &&
+                            !model.loading &&
+                            model.error == null
+                        ? activeTrack.url
+                        : '',
+                    cover: resource.cover,
+                    trackTitle: resolvedTrackTitle,
+                    artistLabel: artistParts.join(' · '),
+                    fallbackDurationMs:
+                        activeTrack?.durationMs ?? resource.durationMs,
+                    images: widget.images,
+                    lrcLines: model.lrcLines,
+                    lyricsText: model.lyricsText,
+                    lyricsLoading: model.lyricsLoading,
+                    repeatMode: repeatMode,
+                    autoPlayNext: autoPlayNext,
+                    onRepeatModeChanged: _settings.setMusicRepeatMode,
+                    shuffleEnabled: shuffleEnabled,
+                    onShuffleChanged: resource.episodes.length > 1
+                        ? _settings.setMusicShuffleEnabled
+                        : null,
+                    onPrevious: _shuffleQueue.hasPrevious(model.episode)
+                        ? _previousTrack
+                        : null,
+                    onNext: _shuffleQueue.hasNext(model.episode)
+                        ? _nextTrack
+                        : null,
+                    onWrapToFirst: resource.episodes.length > 1
+                        ? _wrapMusicTrack
+                        : null,
+                    onOpenQueue: resource.episodes.length > 1
+                        ? _selectEpisode
+                        : null,
+                    onReport: model.isOwnAuthor ? null : _reportResource,
+                    reattachedSource: widget.reattachedSource,
+                  );
+                },
               )
             else
               SizedBox(
@@ -1161,56 +1182,71 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
                     resource.episodes.isNotEmpty &&
                         !model.loading &&
                         model.error == null
-                    ? PlayerPanel(
-                        key: _playerKey,
-                        player: widget.player,
-                        source: resource.episodes[model.episode].url,
-                        title: resource.title,
-                        episodes: resource.episodes,
-                        activeEpisodeIndex: model.episode,
-                        onSelectEpisode: model.selectEpisode,
-                        autoPlayNext: _settings.autoPlayNextEpisode,
-                        onToggleAutoPlayNext: _settings.setAutoPlayNextEpisode,
-                        danmakuItemsListenable: model.danmakuItemsListenable,
-                        danmakuEnabledListenable:
-                            model.danmakuEnabledListenable,
-                        danmakuSettings: _settings.danmakuSettings,
-                        onToggleDanmaku: model.toggleDanmakuEnabled,
-                        onComposeDanmaku: _openDanmakuComposer,
-                        onOpenDanmakuList: _openDanmakuList,
-                        onOpenDanmakuSettings: _openDanmakuSettings,
-                        subtitleTracks: model.activeSubtitleTracks,
-                        activeSubtitleTrackId: model.activeSubtitleTrackId,
-                        subtitleCues: model.subtitleCues,
-                        subtitleOffset: model.subtitleOffset,
-                        subtitleLoading: model.subtitleLoading,
-                        subtitleNotice: model.subtitleNotice,
-                        onSelectSubtitleTrack: (trackId) =>
-                            unawaited(model.selectSubtitleTrack(trackId)),
-                        onChangeSubtitleOffset: model.setSubtitleOffset,
-                        resumeKey: _resumeKeyFor(resource, model.episode),
-                        resolveResumePosition: (duration) =>
-                            _settings.resumePositionFor(
-                              _resumeKeyFor(resource, model.episode),
-                              duration: duration,
-                            ),
-                        onSaveResumePosition: (position, duration) =>
-                            _settings.saveResumePosition(
-                              _resumeKeyFor(resource, model.episode),
-                              position,
-                              duration: duration,
-                            ),
-                        onClearResumePosition: () =>
-                            _settings.clearResumePosition(
-                              _resumeKeyFor(resource, model.episode),
-                            ),
-                        watchingCountListenable: model.watchingCountListenable,
-                        showTopBar: true,
-                        onReport: model.isOwnAuthor ? null : _reportResource,
-                        poster: MediaImage(
-                          source: resource.cover,
-                          cache: widget.images,
+                    ? _SettingsSliceBuilder<(bool, DanmakuSettings)>(
+                        listenable: _settings,
+                        selector: () => (
+                          _settings.autoPlayNextEpisode,
+                          _settings.danmakuSettings,
                         ),
+                        builder: (context, videoSettings) {
+                          final (autoPlayNext, danmakuSettings) = videoSettings;
+                          return PlayerPanel(
+                            key: _playerKey,
+                            player: widget.player,
+                            source: resource.episodes[model.episode].url,
+                            title: resource.title,
+                            episodes: resource.episodes,
+                            activeEpisodeIndex: model.episode,
+                            onSelectEpisode: model.selectEpisode,
+                            autoPlayNext: autoPlayNext,
+                            onToggleAutoPlayNext:
+                                _settings.setAutoPlayNextEpisode,
+                            danmakuItemsListenable:
+                                model.danmakuItemsListenable,
+                            danmakuEnabledListenable:
+                                model.danmakuEnabledListenable,
+                            danmakuSettings: danmakuSettings,
+                            onToggleDanmaku: model.toggleDanmakuEnabled,
+                            onComposeDanmaku: _openDanmakuComposer,
+                            onOpenDanmakuList: _openDanmakuList,
+                            onOpenDanmakuSettings: _openDanmakuSettings,
+                            subtitleTracks: model.activeSubtitleTracks,
+                            activeSubtitleTrackId: model.activeSubtitleTrackId,
+                            subtitleCues: model.subtitleCues,
+                            subtitleOffset: model.subtitleOffset,
+                            subtitleLoading: model.subtitleLoading,
+                            subtitleNotice: model.subtitleNotice,
+                            onSelectSubtitleTrack: (trackId) =>
+                                unawaited(model.selectSubtitleTrack(trackId)),
+                            onChangeSubtitleOffset: model.setSubtitleOffset,
+                            resumeKey: _resumeKeyFor(resource, model.episode),
+                            resolveResumePosition: (duration) =>
+                                _settings.resumePositionFor(
+                                  _resumeKeyFor(resource, model.episode),
+                                  duration: duration,
+                                ),
+                            onSaveResumePosition: (position, duration) =>
+                                _settings.saveResumePosition(
+                                  _resumeKeyFor(resource, model.episode),
+                                  position,
+                                  duration: duration,
+                                ),
+                            onClearResumePosition: () =>
+                                _settings.clearResumePosition(
+                                  _resumeKeyFor(resource, model.episode),
+                                ),
+                            watchingCountListenable:
+                                model.watchingCountListenable,
+                            showTopBar: true,
+                            onReport: model.isOwnAuthor
+                                ? null
+                                : _reportResource,
+                            poster: MediaImage(
+                              source: resource.cover,
+                              cache: widget.images,
+                            ),
+                          );
+                        },
                       )
                     : Stack(
                         fit: StackFit.expand,
@@ -1655,7 +1691,7 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([widget.model, _settings]),
+    listenable: widget.model,
     builder: (context, _) {
       final model = widget.model, resource = model.resource;
       final isVideo = resource.kind == ResourceKind.video;
@@ -1745,4 +1781,57 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
       );
     },
   );
+}
+
+class _SettingsSliceBuilder<T> extends StatefulWidget {
+  const _SettingsSliceBuilder({
+    required this.listenable,
+    required this.selector,
+    required this.builder,
+  });
+
+  final Listenable listenable;
+  final T Function() selector;
+  final Widget Function(BuildContext context, T slice) builder;
+
+  @override
+  State<_SettingsSliceBuilder<T>> createState() =>
+      _SettingsSliceBuilderState<T>();
+}
+
+class _SettingsSliceBuilderState<T> extends State<_SettingsSliceBuilder<T>> {
+  late T _slice;
+
+  @override
+  void initState() {
+    super.initState();
+    _slice = widget.selector();
+    widget.listenable.addListener(_onChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _SettingsSliceBuilder<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.listenable, widget.listenable)) {
+      oldWidget.listenable.removeListener(_onChanged);
+      widget.listenable.addListener(_onChanged);
+    }
+    _slice = widget.selector();
+  }
+
+  @override
+  void dispose() {
+    widget.listenable.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  void _onChanged() {
+    final next = widget.selector();
+    if (next != _slice) {
+      setState(() => _slice = next);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _slice);
 }
