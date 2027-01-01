@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import '../../core/media/media_access_coordinator.dart';
 import '../../core/network/api_client.dart';
@@ -936,7 +937,8 @@ class NextResourceRepository
       throw ApiException('字幕暂时无法加载', statusCode: response.statusCode);
     }
     _checkOwner(owner);
-    final decoded = utf8.decode(bytes, allowMalformed: true);
+    final decoded = await runJsonDecode(bytes, _decodeSubtitleUtf8);
+    _checkOwner(owner);
     _subtitleCache[key] = decoded;
     while (_subtitleCache.length > 24) {
       _subtitleCache.remove(_subtitleCache.keys.first);
@@ -1335,3 +1337,6 @@ class NextResourceRepository
     _followingMeta.clear();
   }
 }
+
+String _decodeSubtitleUtf8(Uint8List bytes) =>
+    utf8.decode(bytes, allowMalformed: true);

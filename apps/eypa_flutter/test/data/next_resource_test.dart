@@ -9,6 +9,7 @@ import 'package:eypa/domain/models/content_section.dart';
 import 'package:eypa/domain/models/following_feed.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import '../support/next_fixture.dart';
 
 class _TrackingLyricsClient extends http.BaseClient {
@@ -836,6 +837,61 @@ void main() {
       await repository.fetchSubtitleText('https://media.example/subs/ep1.vtt');
       expect(transport.requests, hasLength(2));
       expect(transport.closeCalls, 0);
+    },
+  );
+
+  test(
+    'fetchSubtitleText offloads large (>16 KiB) UTF-8 decode and tolerates malformed bytes',
+    () async {
+      final fixture = NextFixture((request) => const {});
+      final largePayload = <int>[
+        ...utf8.encode('WEBVTT\n\n'),
+        for (var i = 0; i < 400; i++)
+          ...utf8.encode(
+            '00:00:01.000 --> 00:00:02.000\nLine $i subtitle text payload\n\n',
+          ),
+        ...utf8.encode('00:50:00.000 --> 00:50:02.000\nBad '),
+        0xFF,
+        ...utf8.encode(' tail\n'),
+      ];
+      expect(largePayload.length, greaterThan(16 * 1024));
+
+      var requests = 0;
+      final transport = MockClient.streaming((request, bodyStream) async {
+        requests++;
+        return http.StreamedResponse(
+          Stream<List<int>>.value(largePayload),
+          200,
+          contentLength: largePayload.length,
+        );
+      });
+      final coordinator = MediaAccessCoordinator(
+        _StubMediaGateway(),
+        fixture.session,
+        transport: transport,
+      );
+      addTearDown(() {
+        coordinator.dispose();
+        fixture.dispose();
+      });
+
+      final repository = NextResourceRepository(
+        fixture.client,
+        media: coordinator,
+      );
+
+      final decoded = await repository.fetchSubtitleText(
+        'https://media.example/subs/large.vtt',
+      );
+      expect(decoded, startsWith('WEBVTT\n\n'));
+      expect(decoded, contains('Bad \uFFFD tail'));
+      expect(requests, 1);
+
+      final cached = await repository.fetchSubtitleText(
+        'https://media.example/subs/large.vtt',
+      );
+      expect(cached, decoded);
+      expect(requests, 1);
     },
   );
 }
