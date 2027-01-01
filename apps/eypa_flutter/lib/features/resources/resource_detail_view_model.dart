@@ -251,9 +251,13 @@ class ResourceDetailViewModel extends SessionViewModel {
     actionError = null;
     notifyListeners();
     try {
+      final initialAuthorId = resource.authorId;
       final detailFuture = repository.detail(resource.id);
       unawaited(refreshReactions());
       unawaited(loadRelated());
+      if (initialAuthorId > 0) {
+        unawaited(_loadAuthor(request, authorId: initialAuthorId));
+      }
       final result = await detailFuture;
       if (disposed || request != revision) return;
       final resolved = _resolvedReaction;
@@ -286,7 +290,13 @@ class ResourceDetailViewModel extends SessionViewModel {
       if (isLoggedIn && userCenter != null && resource.id > 0) {
         unawaited(_recordHistorySafe(resource.id));
       }
-      unawaited(_loadAuthor(request));
+      if (result.authorId != initialAuthorId) {
+        author = null;
+        following = false;
+        if (result.authorId > 0) {
+          unawaited(_loadAuthor(request, authorId: result.authorId));
+        }
+      }
     } catch (exception) {
       if (!disposed && request == revision) {
         error = formatUserError(exception, fallback: '加载资源详情失败，请稍后重试');
@@ -694,11 +704,13 @@ class ResourceDetailViewModel extends SessionViewModel {
     }
   }
 
-  Future<void> _loadAuthor(int request) async {
-    if (resource.authorId <= 0) return;
+  Future<void> _loadAuthor(int request, {required int authorId}) async {
+    if (authorId <= 0) return;
     try {
-      final value = await profiles.get(resource.authorId);
-      if (disposed || request != revision) return;
+      final value = await profiles.get(authorId);
+      if (disposed || request != revision || resource.authorId != authorId) {
+        return;
+      }
       author = value;
       following = value.isFollowing;
       notifyListeners();
