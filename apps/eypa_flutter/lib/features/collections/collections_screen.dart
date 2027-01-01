@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/debouncer.dart';
 import '../../core/utils/snackbar_utils.dart';
+import '../../design_system/components/confirm_dialog.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/paged_list.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
@@ -154,25 +155,14 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
 
   Future<void> _deleteFolder(CollectionFolder folder) async {
     if (folder.isDefault) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('删除收藏夹'),
-        content: Text('确定删除收藏夹「${folder.name}」吗？该收藏夹内的收藏关联将被移除，默认收藏夹不受影响。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            key: const ValueKey('confirm-delete-folder'),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+    final confirmed = await showConfirmDialog(
+      context,
+      title: '删除收藏夹',
+      content: '确定删除收藏夹「${folder.name}」吗？该收藏夹内的收藏关联将被移除，默认收藏夹不受影响。',
+      confirmLabel: '删除',
+      confirmButtonKey: const ValueKey('confirm-delete-folder'),
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
     final ok = await widget.model.deleteFolder(folder);
     if (!mounted) return;
     if (ok) {

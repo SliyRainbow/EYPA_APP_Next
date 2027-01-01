@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/clipboard_utils.dart';
 import '../../design_system/app_theme.dart';
+import '../../design_system/components/confirm_dialog.dart';
 import '../../design_system/components/content_report_dialog.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/smiley_rich_text.dart';
@@ -89,24 +90,13 @@ class _CommunityDetailScreenState extends State<CommunityDetailScreen> {
   }
 
   Future<void> _deleteTopic() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('删除帖子'),
-        content: const Text('删除后帖子将不再展示，确定要删除吗？'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+    final confirmed = await showConfirmDialog(
+      context,
+      title: '删除帖子',
+      content: '删除后帖子将不再展示，确定要删除吗？',
+      confirmLabel: '删除',
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
     final ok = await widget.model.deleteTopic();
     if (mounted && ok) {
       Navigator.of(context).pop();

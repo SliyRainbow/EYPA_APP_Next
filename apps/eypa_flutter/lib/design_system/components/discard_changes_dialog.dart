@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'confirm_dialog.dart';
+
 /// Shows a consistent Chinese confirmation dialog before discarding unsaved
 /// form edits. Returns `true` only when the user explicitly confirms discard.
 Future<bool> showDiscardChangesDialog(
@@ -8,25 +10,14 @@ Future<bool> showDiscardChangesDialog(
   String content = '当前表单内容尚未保存，离开后将丢失已填写的内容。',
   String keepLabel = '继续编辑',
   String discardLabel = '放弃',
-}) async {
-  final discard = await showDialog<bool>(
-    context: context,
-    builder: (dialogContext) => AlertDialog(
-      title: Text(title),
-      content: Text(content),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(dialogContext).pop(false),
-          child: Text(keepLabel),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(dialogContext).pop(true),
-          child: Text(discardLabel),
-        ),
-      ],
-    ),
+}) {
+  return showConfirmDialog(
+    context,
+    title: title,
+    content: content,
+    cancelLabel: keepLabel,
+    confirmLabel: discardLabel,
   );
-  return discard == true;
 }
 
 /// Wraps a form or sheet in a [PopScope] that prompts via

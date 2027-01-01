@@ -5,6 +5,7 @@ import '../../core/media/media_image_cache.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/app_theme.dart';
+import '../../design_system/components/confirm_dialog.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
@@ -78,31 +79,14 @@ class _CartScreenState extends State<CartScreen> {
   Future<void> _remove(CartItem item) async {
     final canRestore = item.available && item.skuId > 0 && item.quantity > 0;
     if (!canRestore) {
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) {
-          final scheme = Theme.of(dialogContext).colorScheme;
-          return AlertDialog(
-            title: const Text('移除商品'),
-            content: Text('确定将「${item.productTitle}」从购物车中移除吗？移除后无法撤销。'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext, false),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: scheme.error,
-                  foregroundColor: scheme.onError,
-                ),
-                onPressed: () => Navigator.pop(dialogContext, true),
-                child: const Text('移除'),
-              ),
-            ],
-          );
-        },
+      final confirmed = await showConfirmDialog(
+        context,
+        title: '移除商品',
+        content: '确定将「${item.productTitle}」从购物车中移除吗？移除后无法撤销。',
+        confirmLabel: '移除',
+        destructive: true,
       );
-      if (confirmed != true || !mounted) return;
+      if (!confirmed || !mounted) return;
     }
 
     final message = await model.change(item);
