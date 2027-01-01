@@ -357,6 +357,7 @@ void main() {
           const Duration(seconds: 75),
           duration: const Duration(seconds: 300),
         );
+        await first.flushPersistence();
 
         final raw = await store.read();
         expect(raw, isNotNull);
@@ -776,6 +777,7 @@ void main() {
           findsNothing,
         );
         expect(settings.resumePositionFor('ep:101'), isNull);
+        await tester.pump(AppSettings.defaultPersistDebounce);
       },
     );
 
