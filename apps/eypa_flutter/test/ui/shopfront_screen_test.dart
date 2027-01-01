@@ -2,10 +2,12 @@ import 'dart:async';
 import 'package:eypa/core/network/api_client.dart';
 import 'package:eypa/data/demo/demo_repositories.dart';
 import 'package:eypa/design_system/app_theme.dart';
+import 'package:eypa/design_system/components/shimmer_skeleton.dart';
 import 'package:eypa/domain/models/commerce.dart';
 import 'package:eypa/domain/models/page_slice.dart';
 import 'package:eypa/features/mall/product_detail_screen.dart';
 import 'package:eypa/features/mall/shopfront_screen.dart';
+import 'package:eypa/features/mall/storefront_catalog_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import '../support/ui_dependencies.dart';
@@ -15,6 +17,7 @@ class _ShopfrontTestCommerce extends DemoCommerceRepository {
     this.shopResult,
     this.shopError,
     this.shopCompleter,
+    this.productsCompleter,
     this.offersResult,
     this.catalog = const [],
   });
@@ -22,6 +25,7 @@ class _ShopfrontTestCommerce extends DemoCommerceRepository {
   StorefrontShop? shopResult;
   Object? shopError;
   Completer<StorefrontShop?>? shopCompleter;
+  Completer<PageSlice<StorefrontProduct>>? productsCompleter;
   ShopOffers? offersResult;
   List<StorefrontProduct> catalog;
 
@@ -69,6 +73,7 @@ class _ShopfrontTestCommerce extends DemoCommerceRepository {
       keyword: keyword,
       sort: sort,
     ));
+    if (productsCompleter != null) return productsCompleter!.future;
     if (page > 1) return PageSlice(const [], false);
     final q = keyword?.trim().toLowerCase() ?? '';
     final filtered = catalog.where((p) {
@@ -163,6 +168,8 @@ void main() {
       await tester.pump();
 
       expect(find.byKey(const ValueKey('shopfront-loading')), findsOneWidget);
+      expect(find.byType(ShimmerSweep), findsOneWidget);
+      expect(find.byType(SkeletonBlock), findsWidgets);
 
       shopGate.complete(
         const StorefrontShop(
@@ -173,6 +180,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      expect(find.byType(ShimmerSweep), findsNothing);
       expect(find.byKey(const ValueKey('shopfront-header')), findsOneWidget);
       expect(find.text('夜流的小铺'), findsWidgets);
       expect(find.text('专注小马同人亚克力与金属周边制作'), findsOneWidget);
@@ -420,6 +428,75 @@ void main() {
 
       expect(find.byType(ShopfrontScreen), findsOneWidget);
       expect(find.text('柔柔亚克力挂件'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'ShopfrontScreen hoists a single ShimmerSweep for catalog skeleton sliver',
+    (tester) async {
+      final deps = testDependencies();
+      addTearDown(deps.dispose);
+
+      final productsGate = Completer<PageSlice<StorefrontProduct>>();
+      final repo = _ShopfrontTestCommerce(
+        shopResult: const StorefrontShop(
+          id: 7,
+          displayName: '夜流的小铺',
+          summary: '专注小马同人亚克力与金属周边制作',
+        ),
+        productsCompleter: productsGate,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: ShopfrontScreen(
+            model: ShopfrontViewModel(
+              repo,
+              merchantId: 7,
+              session: deps.session,
+            ),
+            images: deps.images,
+            onOpenProduct: (_) {},
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byKey(const ValueKey('shopfront-header')), findsOneWidget);
+      expect(find.byType(StorefrontCatalogSkeletonSliver), findsOneWidget);
+      expect(find.byType(ShimmerSweep), findsOneWidget);
+      expect(find.byType(SkeletonBlock), findsAtLeastNWidgets(2));
+
+      productsGate.complete(
+        PageSlice([
+          _sampleProduct(id: 99, title: '苹果嘉儿徽章', minPriceAmount: '25.00'),
+        ], false),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(StorefrontCatalogSkeletonSliver), findsNothing);
+      expect(find.byType(ShimmerSweep), findsNothing);
+      expect(find.text('苹果嘉儿徽章'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'StorefrontCatalogSkeletonGrid hoists a single ShimmerSweep across tiles',
+    (tester) async {
+      final metrics = StorefrontGridMetrics.resolve(width: 400, textScale: 1.0);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(body: StorefrontCatalogSkeletonGrid(metrics: metrics)),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.byType(ShimmerSweep), findsOneWidget);
+      expect(find.byType(SkeletonBlock), findsAtLeastNWidgets(2));
     },
   );
 }

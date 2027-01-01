@@ -279,7 +279,8 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
                 textScaleInfoFactor: 48.0,
               );
 
-              return CustomScrollView(
+              final showCatalogSkeleton = model.loading && model.items.isEmpty;
+              final scrollView = CustomScrollView(
                 controller: _catalogController.scrollController,
                 physics: const AlwaysScrollableScrollPhysics(),
                 slivers: [
@@ -305,7 +306,7 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
                       child: _buildFilterToolbar(theme, scheme, model),
                     ),
                   ),
-                  if (model.loading && model.items.isEmpty)
+                  if (showCatalogSkeleton)
                     StorefrontCatalogSkeletonSliver(
                       metrics: metrics,
                       topPadding: 4,
@@ -357,6 +358,9 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
                   ],
                 ],
               );
+              return showCatalogSkeleton
+                  ? ShimmerSweep(child: scrollView)
+                  : scrollView;
             },
           ),
         ),
@@ -365,28 +369,29 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
   }
 
   Widget _buildLoadingSkeleton() {
-    return ListView(
-      key: const ValueKey('shopfront-loading'),
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
-      children: [
-        const ShimmerSweep(child: SkeletonBlock(height: 112, radius: 18)),
-        const SizedBox(height: 14),
-        const ShimmerSweep(child: SkeletonBlock(height: 36, radius: 12)),
-        const SizedBox(height: 12),
-        GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: 0.72,
+    return ShimmerSweep(
+      child: ListView(
+        key: const ValueKey('shopfront-loading'),
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+        children: [
+          const SkeletonBlock(height: 112, radius: 18),
+          const SizedBox(height: 14),
+          const SkeletonBlock(height: 36, radius: 12),
+          const SizedBox(height: 12),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+              childAspectRatio: 0.72,
+            ),
+            itemCount: 4,
+            itemBuilder: (_, _) => const SkeletonBlock(height: 240, radius: 16),
           ),
-          itemCount: 4,
-          itemBuilder: (_, _) =>
-              const ShimmerSweep(child: SkeletonBlock(height: 240, radius: 16)),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
