@@ -359,7 +359,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
         widget.model.refresh(category: _browseCategory);
         return;
       }
-      widget.model.refresh(query: trimmed, searchAllCategories: true);
+      widget.model.setSearchQuery(trimmed);
       widget.model.topicResults.refresh(discard: true);
       return;
     }
@@ -368,7 +368,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
         widget.model.refresh(category: _browseCategory);
         return;
       }
-      widget.model.refresh(query: trimmed, searchAllCategories: true);
+      widget.model.setSearchQuery(trimmed);
       widget.model.userResults.refresh(discard: true);
       return;
     }
