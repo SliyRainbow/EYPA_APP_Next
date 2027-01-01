@@ -1,8 +1,9 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import '../../core/media/media_image_cache.dart';
+import '../../core/utils/clipboard_utils.dart';
 import '../../core/utils/error_formatter.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
@@ -88,9 +89,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       canInsert: (nextText) => nextText.length <= 2000,
     );
     if (!inserted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('私信最多 2000 字，请缩短后再添加表情')));
+      showAppSnackBar(context, '私信最多 2000 字，请缩短后再添加表情');
     }
   }
 
@@ -112,9 +111,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         ? reference
         : '$current\n$reference';
     if (nextText.length > 2000) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('私信最多 2000 字，请缩短后再插入订单信息')));
+      showAppSnackBar(context, '私信最多 2000 字，请缩短后再插入订单信息');
       return;
     }
     _draft.value = TextEditingValue(
@@ -276,16 +273,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   Future<void> _toggleBlock() async {
     if (_blockBusy) return;
     if (widget.demo) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('离线演示不执行账号操作')));
+      showAppSnackBar(context, '离线演示不执行账号操作');
       return;
     }
     final profiles = _profiles;
     if (!widget.model.isLoggedIn) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('请先登录')));
+      showAppSnackBar(context, '请先登录');
       return;
     }
     if (widget.model.identityInvalid || _isSelfChat || profiles == null) return;
@@ -313,23 +306,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       }
       _blockLoadRevision++;
       setState(() => _blocked = nextBlocked);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(nextBlocked ? '已拉黑该用户' : '已解除拉黑该用户')),
-      );
+      showAppSnackBar(context, nextBlocked ? '已拉黑该用户' : '已解除拉黑该用户');
     } catch (exception) {
       if (!mounted ||
           owner != widget.model.session.generation ||
           widget.model.identityInvalid) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            formatUserError(
-              exception,
-              fallback: nextBlocked ? '拉黑用户失败，请稍后重试' : '解除拉黑失败，请稍后重试',
-            ),
-          ),
+      showAppSnackBar(
+        context,
+        formatUserError(
+          exception,
+          fallback: nextBlocked ? '拉黑用户失败，请稍后重试' : '解除拉黑失败，请稍后重试',
         ),
       );
     } finally {
@@ -403,10 +391,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       widget.model.setPendingImage(picked);
     } catch (exception) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(formatUserError(exception, fallback: '选择图片失败，请稍后重试')),
-        ),
+      showAppSnackBar(
+        context,
+        formatUserError(exception, fallback: '选择图片失败，请稍后重试'),
       );
     }
   }
@@ -447,11 +434,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
     if (!mounted || action == null) return;
     if (action == 'copy') {
-      await Clipboard.setData(ClipboardData(text: message.text));
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('已复制消息文字')));
+      await copyToClipboard(
+        message.text,
+        context: context,
+        feedbackMessage: '已复制消息文字',
+      );
       return;
     }
     if (action == 'recall') {
