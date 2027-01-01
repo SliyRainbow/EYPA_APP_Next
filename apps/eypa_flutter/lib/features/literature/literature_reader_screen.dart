@@ -30,11 +30,47 @@ class LiteratureReaderScreen extends StatefulWidget {
 class _LiteratureReaderScreenState extends State<LiteratureReaderScreen>
     with WidgetsBindingObserver {
   final _scroll = ScrollController();
-  late final AppSettings _localSettings = AppSettings();
+  AppSettings? _localSettings;
+  late final ValueNotifier<(double, double, ReaderPaperPreset)> _readerPrefs;
+  late Listenable _rebuildListenable;
+  List<LiteratureChapterSummary>? _cachedEntries;
+  int? _cachedChapterId;
+  int _cachedChapterIndex = -1;
   bool _restoringScroll = false;
   int _restoredGeneration = -1;
 
-  AppSettings get _settings => widget.settings ?? _localSettings;
+  AppSettings get _settings =>
+      widget.settings ?? (_localSettings ??= AppSettings());
+
+  (double, double, ReaderPaperPreset) _currentReaderPrefs() => (
+    _settings.readerFontSize,
+    _settings.readerLineHeight,
+    _settings.readerPaper,
+  );
+
+  void _onSettingsChanged() {
+    _readerPrefs.value = _currentReaderPrefs();
+  }
+
+  int _resolveChapterIndex(
+    List<LiteratureChapterSummary>? entries,
+    int chapterId,
+  ) {
+    if (entries == null) {
+      _cachedEntries = null;
+      _cachedChapterId = chapterId;
+      _cachedChapterIndex = -1;
+      return -1;
+    }
+    if (identical(entries, _cachedEntries) && _cachedChapterId == chapterId) {
+      return _cachedChapterIndex;
+    }
+    final index = entries.indexWhere((entry) => entry.id == chapterId);
+    _cachedEntries = entries;
+    _cachedChapterId = chapterId;
+    _cachedChapterIndex = index;
+    return index;
+  }
 
   @override
   void initState() {
@@ -42,7 +78,27 @@ class _LiteratureReaderScreenState extends State<LiteratureReaderScreen>
     WidgetsBinding.instance.addObserver(this);
     _scroll.addListener(_onScroll);
     widget.model.addListener(_onModelChanged);
+    _readerPrefs = ValueNotifier(_currentReaderPrefs());
+    _settings.addListener(_onSettingsChanged);
+    _rebuildListenable = Listenable.merge([widget.model, _readerPrefs]);
     unawaited(widget.model.load());
+  }
+
+  @override
+  void didUpdateWidget(covariant LiteratureReaderScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.model != widget.model) {
+      oldWidget.model.removeListener(_onModelChanged);
+      widget.model.addListener(_onModelChanged);
+      _rebuildListenable = Listenable.merge([widget.model, _readerPrefs]);
+    }
+    if (oldWidget.settings != widget.settings) {
+      (oldWidget.settings ?? _localSettings)?.removeListener(
+        _onSettingsChanged,
+      );
+      _settings.addListener(_onSettingsChanged);
+      _onSettingsChanged();
+    }
   }
 
   @override
@@ -59,11 +115,11 @@ class _LiteratureReaderScreenState extends State<LiteratureReaderScreen>
     WidgetsBinding.instance.removeObserver(this);
     _scroll.removeListener(_onScroll);
     widget.model.removeListener(_onModelChanged);
+    _settings.removeListener(_onSettingsChanged);
     widget.model.flushProgress();
     _scroll.dispose();
-    if (widget.settings == null) {
-      _localSettings.dispose();
-    }
+    _readerPrefs.dispose();
+    _localSettings?.dispose();
     widget.model.dispose();
     super.dispose();
   }
@@ -198,7 +254,7 @@ class _LiteratureReaderScreenState extends State<LiteratureReaderScreen>
       useSafeArea: true,
       showDragHandle: true,
       builder: (context) => ListenableBuilder(
-        listenable: _settings,
+        listenable: _readerPrefs,
         builder: (context, _) {
           final theme = Theme.of(context);
           final scheme = theme.colorScheme;
@@ -355,7 +411,7 @@ class _LiteratureReaderScreenState extends State<LiteratureReaderScreen>
     }
     if (chapter == null) return const StatePanel(message: '暂无章节正文');
     final entries = model.book.literature?.chapters;
-    final index = entries?.indexWhere((entry) => entry.id == chapter.id) ?? -1;
+    final index = _resolveChapterIndex(entries, chapter.id);
     final bodyStyle = Theme.of(context).textTheme.bodyLarge?.copyWith(
       fontSize: _settings.readerFontSize,
       height: _settings.readerLineHeight,
@@ -406,9 +462,7 @@ class _LiteratureReaderScreenState extends State<LiteratureReaderScreen>
                 SliverPadding(
                   padding: const EdgeInsets.symmetric(horizontal: 20),
                   sliver: ResourceBody(
-                    key: ValueKey(
-                      '${chapter.id}-${_settings.readerFontSize}-${_settings.readerLineHeight}-${_settings.readerPaper.name}',
-                    ),
+                    key: ValueKey(chapter.id),
                     content: chapter.body,
                     images: widget.images,
                     asSliver: true,
@@ -463,7 +517,7 @@ class _LiteratureReaderScreenState extends State<LiteratureReaderScreen>
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([widget.model, _settings]),
+    listenable: _rebuildListenable,
     builder: (context, _) {
       final model = widget.model, chapter = model.chapter;
       final palette = _palette(context);

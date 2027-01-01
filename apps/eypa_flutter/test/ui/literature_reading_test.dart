@@ -14,6 +14,7 @@ import 'package:eypa/features/comments/comments_panel.dart';
 import 'package:eypa/features/comments/comments_sheet.dart';
 import 'package:eypa/features/literature/literature_chapter_tile.dart';
 import 'package:eypa/features/literature/literature_reader_screen.dart';
+import 'package:eypa/features/resources/resource_body.dart';
 import 'package:eypa/platform/preferences/preferences_store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -580,6 +581,102 @@ void main() {
       );
       expect(reversedActiveTile.selected, isTrue);
       expect(reversedActiveTile.number, 24);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'typography and paper changes preserve ResourceBody state identity while updating style',
+    (tester) async {
+      final settings = AppSettings(store: MemoryPreferencesStore());
+      final source = LiteratureFixture();
+
+      await openBook(tester, literatureBook(), source, settings: settings);
+      await tester.tap(find.text('开始阅读'));
+      await tester.pumpAndSettle();
+
+      final bodyFinder = find.descendant(
+        of: find.byType(LiteratureReaderScreen),
+        matching: find.byType(ResourceBody),
+      );
+      expect(bodyFinder, findsOneWidget);
+      expect(tester.widget<ResourceBody>(bodyFinder).key, const ValueKey(11));
+      final initialState = tester.state(bodyFinder);
+
+      settings.setReaderFontSize(22);
+      await tester.pump();
+      expect(identical(tester.state(bodyFinder), initialState), isTrue);
+      expect(tester.widget<ResourceBody>(bodyFinder).textStyle?.fontSize, 22);
+
+      settings.setReaderLineHeight(2.0);
+      await tester.pump();
+      expect(identical(tester.state(bodyFinder), initialState), isTrue);
+      expect(tester.widget<ResourceBody>(bodyFinder).textStyle?.height, 2.0);
+
+      settings.setReaderPaper(ReaderPaperPreset.warmPaper);
+      await tester.pump();
+      expect(identical(tester.state(bodyFinder), initialState), isTrue);
+      expect(
+        tester.widget<ResourceBody>(bodyFinder).textStyle?.color,
+        const Color(0xFF2D2318),
+      );
+
+      // Navigating to another chapter creates a fresh ResourceBody state keyed by chapter ID.
+      await tester.tap(find.text('下一章'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<ResourceBody>(bodyFinder).key, const ValueKey(12));
+      expect(identical(tester.state(bodyFinder), initialState), isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'unrelated AppSettings mutations trigger zero LiteratureReaderScreen rebuilds',
+    (tester) async {
+      final settings = AppSettings(store: MemoryPreferencesStore());
+      final source = LiteratureFixture();
+
+      await openBook(tester, literatureBook(), source, settings: settings);
+      await tester.tap(find.text('开始阅读'));
+      await tester.pumpAndSettle();
+
+      final rebuiltWidgets = <Widget>[];
+      final previousCallback = debugOnRebuildDirtyWidget;
+      debugOnRebuildDirtyWidget = (Element element, bool builtOnce) {
+        rebuiltWidgets.add(element.widget);
+        previousCallback?.call(element, builtOnce);
+      };
+      addTearDown(() => debugOnRebuildDirtyWidget = previousCallback);
+
+      rebuiltWidgets.clear();
+
+      settings.setDefaultDanmakuEnabled(false);
+      settings.setAutoPlayVideo(true);
+      settings.setAutoPlayNextEpisode(true);
+      settings.setMusicRepeatMode(MusicRepeatMode.all);
+      settings.setMusicShuffleEnabled(true);
+      settings.recordRecentSearch('unrelated query');
+      await tester.pump();
+
+      expect(rebuiltWidgets, isEmpty);
+
+      // Confirm reader preference updates still trigger a reader rebuild.
+      settings.setReaderFontSize(20);
+      await tester.pump();
+
+      expect(rebuiltWidgets, isNotEmpty);
+      expect(
+        tester
+            .widget<ResourceBody>(
+              find.descendant(
+                of: find.byType(LiteratureReaderScreen),
+                matching: find.byType(ResourceBody),
+              ),
+            )
+            .textStyle
+            ?.fontSize,
+        20,
+      );
       expect(tester.takeException(), isNull);
     },
   );
