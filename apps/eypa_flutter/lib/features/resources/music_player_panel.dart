@@ -6,6 +6,7 @@ import 'package:flutter/rendering.dart';
 import '../../app/app_settings.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../design_system/components/media_image.dart';
+import '../../design_system/components/mode_toggle_chip.dart';
 import '../../platform/playback/playback_adapter.dart';
 import '../playback/music_track_completion.dart';
 import 'resource_detail_view_model.dart';
@@ -549,12 +550,12 @@ class _MusicPlayerPanelState extends State<MusicPlayerPanel> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                _StageModeChip(
+                ModeToggleChip(
                   label: '封面',
                   selected: !_showFullLyrics,
                   onTap: _closeLyricsMode,
                 ),
-                _StageModeChip(
+                ModeToggleChip(
                   label: '歌词',
                   selected: _showFullLyrics,
                   onTap: _openLyricsMode,
@@ -1336,43 +1337,6 @@ class _CapsuleThumbShape extends SliderComponentShape {
     context.canvas.drawRRect(
       rrect,
       Paint()..color = sliderTheme.thumbColor ?? sliderTheme.activeTrackColor!,
-    );
-  }
-}
-
-class _StageModeChip extends StatelessWidget {
-  const _StageModeChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3.5),
-        decoration: BoxDecoration(
-          color: selected ? scheme.primary : Colors.transparent,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 11.5,
-            fontWeight: FontWeight.w700,
-            color: selected ? scheme.onPrimary : scheme.onSurfaceVariant,
-          ),
-        ),
-      ),
     );
   }
 }
