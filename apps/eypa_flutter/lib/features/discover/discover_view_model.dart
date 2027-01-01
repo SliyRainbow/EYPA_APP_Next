@@ -99,6 +99,15 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
         (item) => item.key,
       );
 
+  final ValueNotifier<int> _followingMeta = ValueNotifier<int>(0);
+  Listenable get followingMetaListenable => _followingMeta;
+
+  void _notifyFollowingMeta() {
+    if (!_closed) {
+      _followingMeta.value++;
+    }
+  }
+
   FollowingFeedSource _followingSource = FollowingFeedSource.all;
   int? _followingAuthorId;
   List<UserProfile> _followingAuthors = const [];
@@ -148,8 +157,10 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
       return result;
     }
     if (page == 1) {
-      _followingAnyone = result.followingAnyone;
-      notifyListeners();
+      if (_followingAnyone != result.followingAnyone) {
+        _followingAnyone = result.followingAnyone;
+        _notifyFollowingMeta();
+      }
       if (result.followingAnyone) {
         unawaited(loadFollowingAuthors());
       }
@@ -163,7 +174,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
   Future<void> setFollowingSource(FollowingFeedSource source) {
     if (_closed || _followingSource == source) return Future.value();
     _followingSource = source;
-    notifyListeners();
+    _notifyFollowingMeta();
     return followingItems.refresh(discard: true);
   }
 
@@ -171,7 +182,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     final normalized = authorId != null && authorId > 0 ? authorId : null;
     if (_closed || _followingAuthorId == normalized) return Future.value();
     _followingAuthorId = normalized;
-    notifyListeners();
+    _notifyFollowingMeta();
     return followingItems.refresh(discard: true);
   }
 
@@ -214,7 +225,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
       _followingAuthorsLoaded = false;
     } finally {
       if (!_closed && rev == _followingAuthorsRevision) {
-        notifyListeners();
+        _notifyFollowingMeta();
       }
     }
   }
@@ -234,7 +245,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     final rev = ++_suggestionsRevision;
     _suggestedCreatorsLoading = true;
     _suggestedCreatorsError = null;
-    notifyListeners();
+    _notifyFollowingMeta();
     try {
       final creators = await _request.repository.suggestedCreators(size: size);
       if (_closed || rev != _suggestionsRevision) return;
@@ -252,7 +263,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     } finally {
       if (!_closed && rev == _suggestionsRevision) {
         _suggestedCreatorsLoading = false;
-        notifyListeners();
+        _notifyFollowingMeta();
       }
     }
   }
@@ -271,7 +282,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     final nextActive = !current.following;
     final owner = session?.generation ?? -1;
     _followPendingIds.add(creatorId);
-    notifyListeners();
+    _notifyFollowingMeta();
     try {
       final result = await repo.setFollowing(creatorId, nextActive);
       if (_closed || owner != (session?.generation ?? -1)) return null;
@@ -282,12 +293,12 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
               : creator,
       ]);
       _followingAuthorsLoaded = false;
-      notifyListeners();
+      _notifyFollowingMeta();
       return result;
     } finally {
       _followPendingIds.remove(creatorId);
       if (!_closed && owner == (session?.generation ?? -1)) {
-        notifyListeners();
+        _notifyFollowingMeta();
       }
     }
   }
@@ -399,6 +410,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     _suggestedCreatorsLoading = false;
     _suggestedCreatorsError = null;
     _followPendingIds.clear();
+    _notifyFollowingMeta();
     followingItems.reset();
     if (query == null && category == null) {
       if (_request.homeMode == HomeFeedMode.following) {
@@ -939,6 +951,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     topicResults.dispose();
     userResults.dispose();
     followingItems.dispose();
+    _followingMeta.dispose();
     super.dispose();
   }
 }
