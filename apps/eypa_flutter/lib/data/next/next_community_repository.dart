@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'package:html/parser.dart' as html;
 import '../../core/network/api_client.dart';
 import '../../domain/models/comment.dart';
@@ -11,6 +10,7 @@ import 'next_enum_codec.dart';
 import 'next_cursor_pager.dart';
 import 'next_html_images.dart';
 import 'next_media_uploader.dart';
+import 'next_mention_html.dart';
 import 'next_response.dart';
 import 'next_smilies.dart';
 
@@ -92,32 +92,6 @@ class NextCommunityRepository implements CommunityRepository {
     return valid;
   }
 
-  static String _escapeParagraphText(String text) => const HtmlEscape(
-    HtmlEscapeMode.element,
-  ).convert(text).replaceAll('\n', '<br>');
-
-  static String _serializeParagraphBlock(
-    String source,
-    int blockStart,
-    int blockEnd,
-    List<CommentMentionClaim> claims,
-  ) {
-    final buffer = StringBuffer('<p>');
-    var cursor = blockStart;
-    for (final claim in claims) {
-      if (claim.start < blockStart || claim.end > blockEnd) continue;
-      if (claim.start < cursor) continue;
-      buffer.write(_escapeParagraphText(source.substring(cursor, claim.start)));
-      buffer.write(
-        '<span data-mention="${claim.id}">@${_escapeParagraphText(claim.name)}</span>',
-      );
-      cursor = claim.end;
-    }
-    buffer.write(_escapeParagraphText(source.substring(cursor, blockEnd)));
-    buffer.write('</p>');
-    return buffer.toString();
-  }
-
   static String _paragraphsToHtml(
     String rawBody, {
     List<String> images = const [],
@@ -130,12 +104,22 @@ class NextCommunityRepository implements CommunityRepository {
       var blockStart = 0;
       for (final match in RegExp(r'\n{2,}').allMatches(trimmed)) {
         textBuffer.write(
-          _serializeParagraphBlock(trimmed, blockStart, match.start, claims),
+          serializeNextMentionParagraphHtml(
+            trimmed,
+            claims: claims,
+            start: blockStart,
+            end: match.start,
+          ),
         );
         blockStart = match.end;
       }
       textBuffer.write(
-        _serializeParagraphBlock(trimmed, blockStart, trimmed.length, claims),
+        serializeNextMentionParagraphHtml(
+          trimmed,
+          claims: claims,
+          start: blockStart,
+          end: trimmed.length,
+        ),
       );
     }
     final imageHtml = serializeNextHtmlImageTags(images);

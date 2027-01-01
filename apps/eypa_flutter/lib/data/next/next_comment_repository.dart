@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html;
@@ -13,6 +12,7 @@ import 'next_client.dart';
 import 'next_cursor_pager.dart';
 import 'next_html_images.dart';
 import 'next_media_uploader.dart';
+import 'next_mention_html.dart';
 import 'next_response.dart';
 import 'next_smilies.dart';
 import 'next_smiley_catalog.dart';
@@ -317,34 +317,6 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
     return url;
   }
 
-  static String _escapeParagraphText(String text) => const HtmlEscape(
-    HtmlEscapeMode.element,
-  ).convert(text).replaceAll('\n', '<br>');
-
-  static String _serializeParagraphHtml(
-    String content,
-    List<CommentMentionClaim> claims,
-  ) {
-    if (claims.isEmpty) {
-      return '<p>${_escapeParagraphText(content)}</p>';
-    }
-    final buffer = StringBuffer('<p>');
-    var cursor = 0;
-    for (final claim in claims) {
-      if (claim.start < cursor) continue;
-      buffer.write(
-        _escapeParagraphText(content.substring(cursor, claim.start)),
-      );
-      buffer.write(
-        '<span data-mention="${claim.id}">@${_escapeParagraphText(claim.name)}</span>',
-      );
-      cursor = claim.end;
-    }
-    buffer.write(_escapeParagraphText(content.substring(cursor)));
-    buffer.write('</p>');
-    return buffer.toString();
-  }
-
   static List<int> _normalizeMentionUserIds(
     List<int> explicitIds,
     List<CommentMentionClaim> claims,
@@ -400,7 +372,9 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
     );
     final htmlBuffer = StringBuffer();
     if (trimmed.isNotEmpty) {
-      htmlBuffer.write(_serializeParagraphHtml(content, claims));
+      htmlBuffer.write(
+        serializeNextMentionParagraphHtml(content, claims: claims),
+      );
     }
     htmlBuffer.write(serializeNextHtmlImageTags(validImages));
     final target = parentId > 0 ? _comments[parentId]?.$2 : null;
@@ -439,10 +413,7 @@ class NextCommentRepository implements CommentRepository, CommentCapabilities {
     final entry = _entry(commentId);
     final htmlBuffer = StringBuffer();
     if (content.trim().isNotEmpty) {
-      final safeText = const HtmlEscape(
-        HtmlEscapeMode.element,
-      ).convert(content).replaceAll('\n', '<br>');
-      htmlBuffer.write('<p>$safeText</p>');
+      htmlBuffer.write(serializeNextMentionParagraphHtml(content));
     }
     htmlBuffer.write(serializeNextHtmlImageTags(entry.$2.images));
     final data = await client.request(
