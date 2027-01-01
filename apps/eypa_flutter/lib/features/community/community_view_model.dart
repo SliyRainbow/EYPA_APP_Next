@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import '../../core/auth/session.dart';
 import '../../core/paging/paged_list_view_model.dart';
 import '../../core/utils/error_formatter.dart';
@@ -46,7 +47,7 @@ class CommunityViewModel extends PagedListViewModel<CommunityPost> {
     if (started) {
       unawaited(refresh(discard: true));
     } else {
-      notifyListeners();
+      _notifyNonItemChange();
     }
     unawaited(loadBoards());
   }
@@ -79,6 +80,105 @@ class CommunityViewModel extends PagedListViewModel<CommunityPost> {
   String? boardActionError;
   bool _closed = false;
 
+  static final RegExp _markupPattern = RegExp(
+    r'<[^>]*>|\[(?:g=|/?[a-zA-Z]+)[^\]]*\]',
+  );
+  static final RegExp _whitespacePattern = RegExp(r'\s+');
+
+  bool _partitionDirty = true;
+  List<CommunityPost> _pinnedItems = const [];
+  List<CommunityPost> _regularItems = const [];
+  final Map<int, ({String body, String title, String excerpt})> _excerptCache =
+      {};
+  int _excerptParseCount = 0;
+  int _partitionComputeCount = 0;
+
+  @visibleForTesting
+  int get excerptParseCount => _excerptParseCount;
+
+  @visibleForTesting
+  int get partitionComputeCount => _partitionComputeCount;
+
+  static String computePlainExcerpt(String raw, String title) {
+    if (raw.trim().isEmpty) return '';
+    final decoded = raw
+        .replaceAll(_markupPattern, ' ')
+        .replaceAll('&nbsp;', ' ')
+        .replaceAll('&amp;', '&')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll(_whitespacePattern, ' ')
+        .trim();
+    if (decoded.isEmpty || decoded == title.trim()) return '';
+    return decoded;
+  }
+
+  List<CommunityPost> get pinnedItems {
+    _syncItemCachesIfNeeded();
+    return _pinnedItems;
+  }
+
+  List<CommunityPost> get regularItems {
+    _syncItemCachesIfNeeded();
+    return _regularItems;
+  }
+
+  String plainExcerptFor(CommunityPost post) {
+    final cached = _excerptCache[post.id];
+    if (cached != null &&
+        cached.body == post.body &&
+        cached.title == post.title) {
+      return cached.excerpt;
+    }
+    _excerptParseCount++;
+    final excerpt = computePlainExcerpt(post.body, post.title);
+    _excerptCache[post.id] = (
+      body: post.body,
+      title: post.title,
+      excerpt: excerpt,
+    );
+    return excerpt;
+  }
+
+  void _syncItemCachesIfNeeded() {
+    if (!_partitionDirty) return;
+    _partitionDirty = false;
+    _partitionComputeCount++;
+    final current = items;
+    if (current.isEmpty) {
+      _pinnedItems = const [];
+      _regularItems = const [];
+      _excerptCache.clear();
+      return;
+    }
+    final pinned = <CommunityPost>[];
+    final regular = <CommunityPost>[];
+    final activeIds = <int>{};
+    for (final item in current) {
+      activeIds.add(item.id);
+      if (item.isSticky) {
+        pinned.add(item);
+      } else {
+        regular.add(item);
+      }
+    }
+    _pinnedItems = List.unmodifiable(pinned);
+    _regularItems = List.unmodifiable(regular);
+    _excerptCache.removeWhere((id, _) => !activeIds.contains(id));
+  }
+
+  void _notifyNonItemChange() {
+    super.notifyListeners();
+  }
+
+  @override
+  void notifyListeners() {
+    _partitionDirty = true;
+    super.notifyListeners();
+  }
+
   CommunityFeed get feed => _query.feed;
   CommunitySort get sort => _query.sort;
   String? get boardSlug => _query.boardSlug;
@@ -108,7 +208,7 @@ class CommunityViewModel extends PagedListViewModel<CommunityPost> {
       if (_closed) return;
       highlights = List.unmodifiable(results[0] as List<ForumHighlight>);
       subjects = List.unmodifiable(results[1] as List<ForumSubject>);
-      notifyListeners();
+      _notifyNonItemChange();
     } catch (_) {
       _discoveryLoaded = false;
     }
@@ -127,7 +227,7 @@ class CommunityViewModel extends PagedListViewModel<CommunityPost> {
     } finally {
       if (!_closed && owner == _owner) {
         boardsLoading = false;
-        notifyListeners();
+        _notifyNonItemChange();
       }
     }
   }
@@ -140,7 +240,7 @@ class CommunityViewModel extends PagedListViewModel<CommunityPost> {
     final owner = _owner;
     boardFollowBusy = true;
     boardActionError = null;
-    notifyListeners();
+    _notifyNonItemChange();
     try {
       final state = await _query.repository.setBoardFollowing(
         board.slug,
@@ -166,7 +266,7 @@ class CommunityViewModel extends PagedListViewModel<CommunityPost> {
     } finally {
       if (!_closed && owner == _owner) {
         boardFollowBusy = false;
-        notifyListeners();
+        _notifyNonItemChange();
       }
     }
   }
@@ -174,14 +274,14 @@ class CommunityViewModel extends PagedListViewModel<CommunityPost> {
   Future<void> select(CommunityFeed value) {
     if (_closed || feed == value) return Future.value();
     _query.feed = value;
-    notifyListeners();
+    _notifyNonItemChange();
     return refresh(discard: true);
   }
 
   Future<void> selectSort(CommunitySort value) {
     if (_closed || _query.sort == value) return Future.value();
     _query.sort = value;
-    notifyListeners();
+    _notifyNonItemChange();
     return refresh(discard: true);
   }
 
@@ -193,7 +293,7 @@ class CommunityViewModel extends PagedListViewModel<CommunityPost> {
     if (_query.boardSlug == normalized) return Future.value();
     _query.boardSlug = normalized;
     boardActionError = null;
-    notifyListeners();
+    _notifyNonItemChange();
     return refresh(discard: true);
   }
 
@@ -202,7 +302,7 @@ class CommunityViewModel extends PagedListViewModel<CommunityPost> {
     final next = _query.subjectId == id ? null : id;
     if (_query.subjectId == next) return Future.value();
     _query.subjectId = next;
-    notifyListeners();
+    _notifyNonItemChange();
     return refresh(discard: true);
   }
 

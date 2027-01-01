@@ -117,134 +117,146 @@ class _CommunityScreenState extends State<CommunityScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return ListenableBuilder(
-      listenable: widget.model,
-      builder: (context, _) {
-        final model = widget.model;
-        final showHighlights =
-            model.feed == CommunityFeed.latest &&
-            model.boardSlug == null &&
-            model.subjectId == null &&
-            model.highlights.isNotEmpty;
-        final pinnedItems = model.items
-            .where((item) => item.isSticky)
-            .toList(growable: false);
-        final regularItems = model.items
-            .where((item) => !item.isSticky)
-            .toList(growable: false);
+    final model = widget.model;
+    final composeFab = FloatingActionButton.extended(
+      heroTag: 'community-compose-fab',
+      tooltip: '发布帖子',
+      onPressed: _composeTopic,
+      icon: const Icon(Icons.edit_outlined),
+      label: const Text('发帖'),
+    );
 
-        return DefaultTabController(
-          length: CommunityFeed.values.length,
-          child: Scaffold(
-            appBar: AppBar(
-              automaticallyImplyLeading: false,
-              titleSpacing: 16,
-              title: const Text('社区'),
-              actions: [
-                if (model.feed != CommunityFeed.popular)
-                  PopupMenuButton<CommunitySort>(
-                    tooltip: '排序方式',
-                    initialValue: model.sort,
-                    onSelected: model.selectSort,
-                    itemBuilder: (_) => [
-                      for (final option in CommunitySort.values)
-                        PopupMenuItem(
-                          value: option,
-                          child: Row(
-                            children: [
-                              Icon(
-                                model.sort == option
-                                    ? Icons.radio_button_checked
-                                    : Icons.radio_button_off,
-                                size: 18,
-                                color: model.sort == option
-                                    ? scheme.primary
-                                    : scheme.onSurfaceVariant,
-                              ),
-                              const SizedBox(width: 10),
-                              Text(option.label),
-                            ],
+    return DefaultTabController(
+      length: CommunityFeed.values.length,
+      child: Scaffold(
+        appBar: AppBar(
+          automaticallyImplyLeading: false,
+          titleSpacing: 16,
+          title: const Text('社区'),
+          actions: [
+            ListenableBuilder(
+              listenable: model,
+              builder: (context, _) {
+                if (model.feed == CommunityFeed.popular) {
+                  return const SizedBox.shrink();
+                }
+                return PopupMenuButton<CommunitySort>(
+                  tooltip: '排序方式',
+                  initialValue: model.sort,
+                  onSelected: model.selectSort,
+                  itemBuilder: (_) => [
+                    for (final option in CommunitySort.values)
+                      PopupMenuItem(
+                        value: option,
+                        child: Row(
+                          children: [
+                            Icon(
+                              model.sort == option
+                                  ? Icons.radio_button_checked
+                                  : Icons.radio_button_off,
+                              size: 18,
+                              color: model.sort == option
+                                  ? scheme.primary
+                                  : scheme.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 10),
+                            Text(option.label),
+                          ],
+                        ),
+                      ),
+                  ],
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.swap_vert_rounded,
+                          size: 18,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          model.sort.label,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                    ],
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.swap_vert_rounded,
-                            size: 18,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            model.sort.label,
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: scheme.onSurfaceVariant,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
+                      ],
                     ),
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+        floatingActionButton: widget.onLogin != null
+            ? composeFab
+            : ListenableBuilder(
+                listenable: model,
+                builder: (context, child) =>
+                    model.isLoggedIn ? child! : const SizedBox.shrink(),
+                child: composeFab,
+              ),
+        body: Column(
+          children: [
+            TabBar(
+              isScrollable: true,
+              tabAlignment: TabAlignment.start,
+              dividerColor: Colors.transparent,
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              onTap: (index) => model.select(CommunityFeed.values[index]),
+              tabs: [
+                for (final feed in CommunityFeed.values)
+                  Tab(
+                    text: switch (feed) {
+                      CommunityFeed.latest => '最新',
+                      CommunityFeed.popular => '热门',
+                      CommunityFeed.featured => '精华',
+                      CommunityFeed.question => '问答',
+                      CommunityFeed.poll => '投票',
+                    },
                   ),
               ],
             ),
-            floatingActionButton: widget.onLogin == null && !model.isLoggedIn
-                ? null
-                : FloatingActionButton.extended(
-                    heroTag: 'community-compose-fab',
-                    tooltip: '发布帖子',
-                    onPressed: _composeTopic,
-                    icon: const Icon(Icons.edit_outlined),
-                    label: const Text('发帖'),
-                  ),
-            body: Column(
-              children: [
-                TabBar(
-                  isScrollable: true,
-                  tabAlignment: TabAlignment.start,
-                  dividerColor: Colors.transparent,
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  onTap: (index) => model.select(CommunityFeed.values[index]),
-                  tabs: [
-                    for (final feed in CommunityFeed.values)
-                      Tab(
-                        text: switch (feed) {
-                          CommunityFeed.latest => '最新',
-                          CommunityFeed.popular => '热门',
-                          CommunityFeed.featured => '精华',
-                          CommunityFeed.question => '问答',
-                          CommunityFeed.poll => '投票',
-                        },
-                      ),
-                  ],
-                ),
-                if (model.boards.isNotEmpty) _buildBoardBar(theme, scheme),
-                Expanded(
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 880),
-                      child: RefreshIndicator(
-                        onRefresh: model.refresh,
-                        child: _buildFeedBody(
+            ListenableBuilder(
+              listenable: model,
+              builder: (context, _) => model.boards.isEmpty
+                  ? const SizedBox.shrink()
+                  : _buildBoardBar(theme, scheme),
+            ),
+            Expanded(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 880),
+                  child: RefreshIndicator(
+                    onRefresh: model.refresh,
+                    child: ListenableBuilder(
+                      listenable: model,
+                      builder: (context, _) {
+                        final showHighlights =
+                            model.feed == CommunityFeed.latest &&
+                            model.boardSlug == null &&
+                            model.subjectId == null &&
+                            model.highlights.isNotEmpty;
+                        return _buildFeedBody(
                           context,
                           theme,
                           scheme,
                           showHighlights: showHighlights,
-                          pinnedItems: pinnedItems,
-                          regularItems: regularItems,
-                        ),
-                      ),
+                          pinnedItems: model.pinnedItems,
+                          regularItems: model.regularItems,
+                        );
+                      },
                     ),
                   ),
                 ),
-              ],
+              ),
             ),
-          ),
-        );
-      },
+          ],
+        ),
+      ),
     );
   }
 
@@ -305,11 +317,13 @@ class _CommunityScreenState extends State<CommunityScreen> {
   }) {
     final model = widget.model;
     if (model.loading && model.items.isEmpty) {
-      return ListView.separated(
-        padding: const EdgeInsets.fromLTRB(10, 8, 10, 88),
-        itemCount: 4,
-        separatorBuilder: (_, _) => const SizedBox(height: 8),
-        itemBuilder: (_, _) => const ShimmerSweep(child: ForumPostSkeleton()),
+      return ShimmerSweep(
+        child: ListView.separated(
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 88),
+          itemCount: 4,
+          separatorBuilder: (_, _) => const SizedBox(height: 8),
+          itemBuilder: (_, _) => const ForumPostSkeleton(),
+        ),
       );
     }
     if (model.error != null && model.items.isEmpty) {
@@ -597,34 +611,13 @@ class _CommunityScreenState extends State<CommunityScreen> {
     );
   }
 
-  static final RegExp _markupPattern = RegExp(
-    r'<[^>]*>|\[(?:g=|/?[a-zA-Z]+)[^\]]*\]',
-  );
-  static final RegExp _whitespacePattern = RegExp(r'\s+');
-
-  static String _plainExcerpt(String raw, String title) {
-    if (raw.trim().isEmpty) return '';
-    final decoded = raw
-        .replaceAll(_markupPattern, ' ')
-        .replaceAll('&nbsp;', ' ')
-        .replaceAll('&amp;', '&')
-        .replaceAll('&lt;', '<')
-        .replaceAll('&gt;', '>')
-        .replaceAll('&quot;', '"')
-        .replaceAll('&#39;', "'")
-        .replaceAll(_whitespacePattern, ' ')
-        .trim();
-    if (decoded.isEmpty || decoded == title.trim()) return '';
-    return decoded;
-  }
-
   Widget _buildTopicCard(
     BuildContext context,
     ThemeData theme,
     ColorScheme scheme,
     CommunityPost post,
   ) {
-    final excerpt = _plainExcerpt(post.body, post.title);
+    final excerpt = widget.model.plainExcerptFor(post);
     final largeText = MediaQuery.textScalerOf(context).scale(14) > 19;
     final hasCover = post.cover.isNotEmpty;
     final sideBySideCover = hasCover && !largeText;
