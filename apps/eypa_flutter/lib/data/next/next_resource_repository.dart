@@ -878,43 +878,29 @@ class NextResourceRepository
   }
 
   @override
-  Future<String> fetchLyricsText(String source) async {
-    final key = '${client.session.generation}:$source';
-    final cached = _lyricsCache[key];
-    if (cached != null) return cached;
-    final coordinator = media;
-    if (coordinator == null || source.isEmpty) return '';
-    final owner = client.session.generation;
-    final authorized = await coordinator.authorize(source);
-    _checkOwner(owner);
-    final request = http.Request('GET', authorized.uri)
-      ..followRedirects = false
-      ..headers.addAll(authorized.headers);
-    final response = await sendHttpRequest(
-      coordinator.transport,
-      request,
-    ).timeout(const Duration(seconds: 20));
-    final bytes = await readBounded(
-      response.stream,
-      512 * 1024,
-    ).timeout(const Duration(seconds: 20));
-    if (response.statusCode != 200) {
-      throw ApiException('歌词暂时无法加载', statusCode: response.statusCode);
-    }
-    _checkOwner(owner);
-    final decoded = await runJsonDecode(bytes, _decodeSubtitleUtf8);
-    _checkOwner(owner);
-    _lyricsCache[key] = decoded;
-    while (_lyricsCache.length > 24) {
-      _lyricsCache.remove(_lyricsCache.keys.first);
-    }
-    return decoded;
-  }
+  Future<String> fetchLyricsText(String source) => _fetchAuthorizedText(
+    source,
+    cache: _lyricsCache,
+    maxBytes: 512 * 1024,
+    errorMessage: '歌词暂时无法加载',
+  );
 
   @override
-  Future<String> fetchSubtitleText(String source) async {
+  Future<String> fetchSubtitleText(String source) => _fetchAuthorizedText(
+    source,
+    cache: _subtitleCache,
+    maxBytes: 2 * 1024 * 1024,
+    errorMessage: '字幕暂时无法加载',
+  );
+
+  Future<String> _fetchAuthorizedText(
+    String source, {
+    required Map<String, String> cache,
+    required int maxBytes,
+    required String errorMessage,
+  }) async {
     final key = '${client.session.generation}:$source';
-    final cached = _subtitleCache[key];
+    final cached = cache[key];
     if (cached != null) return cached;
     final coordinator = media;
     if (coordinator == null || source.isEmpty) return '';
@@ -930,17 +916,17 @@ class NextResourceRepository
     ).timeout(const Duration(seconds: 20));
     final bytes = await readBounded(
       response.stream,
-      2 * 1024 * 1024,
+      maxBytes,
     ).timeout(const Duration(seconds: 20));
     if (response.statusCode != 200) {
-      throw ApiException('字幕暂时无法加载', statusCode: response.statusCode);
+      throw ApiException(errorMessage, statusCode: response.statusCode);
     }
     _checkOwner(owner);
     final decoded = await runJsonDecode(bytes, _decodeSubtitleUtf8);
     _checkOwner(owner);
-    _subtitleCache[key] = decoded;
-    while (_subtitleCache.length > 24) {
-      _subtitleCache.remove(_subtitleCache.keys.first);
+    cache[key] = decoded;
+    while (cache.length > 24) {
+      cache.remove(cache.keys.first);
     }
     return decoded;
   }
