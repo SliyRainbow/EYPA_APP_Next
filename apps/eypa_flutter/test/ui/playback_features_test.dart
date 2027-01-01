@@ -577,7 +577,54 @@ void main() {
         await tester.pump();
         expect(initialItems.elementReads, initialItems.length);
 
-        // Updating settings invalidates cache once and updates filtering & color opacity.
+        // Positioned children carry stable ValueKeys.
+        final positionedWidgets = tester
+            .widgetList<Positioned>(
+              find.descendant(
+                of: overlayFinder,
+                matching: find.byType(Positioned),
+              ),
+            )
+            .toList();
+        expect(positionedWidgets, hasLength(2));
+        expect(positionedWidgets.map((w) => w.key).toList(), const [
+          ValueKey<int>(0),
+          ValueKey<int>(1),
+        ]);
+
+        // Display-only slider updates (fontSize, speed, displayArea, opacity)
+        // must not rescan widget.items while still updating rendered styling.
+        currentSettings = currentSettings.copyWith(fontSize: 18.0);
+        settingsNotifier.value = currentSettings;
+        await tester.pump();
+        expect(initialItems.elementReads, initialItems.length);
+        expect(tester.widget<Text>(find.text('彩色正常弹幕')).style?.fontSize, 18.0);
+
+        currentSettings = currentSettings.copyWith(speed: 1.5);
+        settingsNotifier.value = currentSettings;
+        await tester.pump();
+        expect(initialItems.elementReads, initialItems.length);
+
+        currentSettings = currentSettings.copyWith(displayArea: 0.5);
+        settingsNotifier.value = currentSettings;
+        await tester.pump();
+        expect(initialItems.elementReads, initialItems.length);
+
+        currentSettings = currentSettings.copyWith(opacity: 0.4);
+        settingsNotifier.value = currentSettings;
+        await tester.pump();
+        expect(initialItems.elementReads, initialItems.length);
+        final opacityOnlyText = tester.widget<Text>(find.text('彩色正常弹幕'));
+        expect(
+          opacityOnlyText.style?.color?.toARGB32(),
+          const Color(0xFFFF8A80).withValues(alpha: 0.4).toARGB32(),
+        );
+        expect(
+          opacityOnlyText.style?.shadows?.first.color.toARGB32(),
+          Colors.black.withValues(alpha: 0.87 * 0.4).toARGB32(),
+        );
+
+        // Updating filter rules invalidates cache once and updates filtering & color opacity.
         currentSettings = currentSettings.copyWith(
           opacity: 0.5,
           allowTop: false,
@@ -592,6 +639,23 @@ void main() {
           updatedColorText.style?.color?.toARGB32(),
           const Color(0xFFFF8A80).withValues(alpha: 0.5).toARGB32(),
         );
+
+        // Updating blockedKeywords also invalidates the filter cache immediately.
+        currentSettings = currentSettings.copyWith(blockedKeywords: ['彩色']);
+        settingsNotifier.value = currentSettings;
+        await tester.pump();
+        expect(initialItems.elementReads, initialItems.length * 3);
+        expect(find.text('彩色正常弹幕'), findsNothing);
+
+        // Clearing blockedKeywords and updating blockedRegexes invalidates again.
+        currentSettings = currentSettings.copyWith(
+          blockedKeywords: const [],
+          blockedRegexes: const [r'^刷屏\d+$', r'^不存在$'],
+        );
+        settingsNotifier.value = currentSettings;
+        await tester.pump();
+        expect(initialItems.elementReads, initialItems.length * 4);
+        expect(find.text('彩色正常弹幕'), findsOneWidget);
 
         // Replacing items reference invalidates cache and scans the new list once.
         final updatedItems = _CountingList<VideoDanmakuItem>(const [

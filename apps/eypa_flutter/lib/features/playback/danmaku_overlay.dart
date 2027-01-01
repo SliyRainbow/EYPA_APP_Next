@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../core/utils/color_utils.dart';
 import '../../domain/models/danmaku_settings.dart';
+import '../../domain/models/list_equality.dart';
 import '../../domain/models/resource.dart';
 import '../../platform/playback/playback_adapter.dart';
 
@@ -26,28 +27,39 @@ class DanmakuOverlay extends StatefulWidget {
 class _DanmakuOverlayState extends State<DanmakuOverlay> {
   late DanmakuFilter _filter;
   List<VideoDanmakuItem> _filteredItems = const [];
-  List<Color> _filteredColors = const [];
+  List<Color> _filteredBaseColors = const [];
   List<Shadow> _shadows = const [];
 
   @override
   void initState() {
     super.initState();
-    _rebuildCache();
+    _rebuildShadows();
+    _rebuildFilterCache();
+  }
+
+  static bool _filterConfigChanged(DanmakuSettings a, DanmakuSettings b) {
+    if (identical(a, b)) return false;
+    return a.allowScroll != b.allowScroll ||
+        a.allowTop != b.allowTop ||
+        a.allowBottom != b.allowBottom ||
+        !listEquals(a.blockedKeywords, b.blockedKeywords) ||
+        !listEquals(a.blockedRegexes, b.blockedRegexes);
   }
 
   @override
   void didUpdateWidget(covariant DanmakuOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.settings.opacity != oldWidget.settings.opacity) {
+      _rebuildShadows();
+    }
     if (!identical(widget.items, oldWidget.items) ||
-        widget.settings != oldWidget.settings) {
-      _rebuildCache();
+        _filterConfigChanged(widget.settings, oldWidget.settings)) {
+      _rebuildFilterCache();
     }
   }
 
-  void _rebuildCache() {
-    final settings = widget.settings;
-    _filter = settings.compileFilter();
-    final alpha = settings.opacity;
+  void _rebuildShadows() {
+    final alpha = widget.settings.opacity;
     final shadowColor = Colors.black.withValues(alpha: 0.87 * alpha);
     _shadows = [
       Shadow(color: shadowColor, blurRadius: 3, offset: const Offset(0.8, 0.8)),
@@ -57,22 +69,25 @@ class _DanmakuOverlayState extends State<DanmakuOverlay> {
         offset: const Offset(-0.6, -0.6),
       ),
     ];
+  }
 
+  void _rebuildFilterCache() {
+    _filter = widget.settings.compileFilter();
     if (widget.items.isEmpty) {
       _filteredItems = const [];
-      _filteredColors = const [];
+      _filteredBaseColors = const [];
       return;
     }
 
     final filteredItems = <VideoDanmakuItem>[];
-    final filteredColors = <Color>[];
+    final filteredBaseColors = <Color>[];
     for (final item in widget.items) {
       if (!_filter.shouldDisplay(item)) continue;
       filteredItems.add(item);
-      filteredColors.add(parseHexColor(item.colorHex).withValues(alpha: alpha));
+      filteredBaseColors.add(parseHexColor(item.colorHex));
     }
     _filteredItems = List<VideoDanmakuItem>.unmodifiable(filteredItems);
-    _filteredColors = List<Color>.unmodifiable(filteredColors);
+    _filteredBaseColors = List<Color>.unmodifiable(filteredBaseColors);
   }
 
   @override
@@ -123,7 +138,6 @@ class _DanmakuOverlayState extends State<DanmakuOverlay> {
                   if (item.timeSeconds > nowSec + 1.0) break;
                   continue;
                 }
-                final color = _filteredColors[i];
                 if (item.mode == 1 || item.mode == 2) {
                   if (elapsed > pinnedDurationSec) continue;
                   final slot = item.mode == 1 ? topSlot++ : bottomSlot++;
@@ -131,11 +145,14 @@ class _DanmakuOverlayState extends State<DanmakuOverlay> {
                   final offsetY = 10.0 + slot * lineHeight;
                   children.add(
                     Positioned(
+                      key: ValueKey(i),
                       left: 16,
                       right: 16,
                       top: item.mode == 1 ? offsetY : null,
                       bottom: item.mode == 2 ? offsetY + 28 : null,
-                      child: Center(child: _danmakuText(item, color)),
+                      child: Center(
+                        child: _danmakuText(item, _filteredBaseColors[i]),
+                      ),
                     ),
                   );
                 } else {
@@ -155,9 +172,10 @@ class _DanmakuOverlayState extends State<DanmakuOverlay> {
                   }
                   children.add(
                     Positioned(
+                      key: ValueKey(i),
                       left: x,
                       top: y,
-                      child: _danmakuText(item, color),
+                      child: _danmakuText(item, _filteredBaseColors[i]),
                     ),
                   );
                 }
@@ -175,16 +193,17 @@ class _DanmakuOverlayState extends State<DanmakuOverlay> {
     );
   }
 
-  Widget _danmakuText(VideoDanmakuItem item, Color color) {
+  Widget _danmakuText(VideoDanmakuItem item, Color baseColor) {
+    final settings = widget.settings;
     return Text(
       item.text,
       maxLines: 1,
       softWrap: false,
       overflow: TextOverflow.visible,
       style: TextStyle(
-        fontSize: widget.settings.fontSize,
+        fontSize: settings.fontSize,
         fontWeight: FontWeight.w600,
-        color: color,
+        color: baseColor.withValues(alpha: settings.opacity),
         shadows: _shadows,
       ),
     );
