@@ -223,7 +223,7 @@ class AppSettings extends ChangeNotifier {
         final restoredHistory = SearchHistory(
           initialEntries: rawRecentSearches.whereType<String>(),
         );
-        if (!_listEquals(_searchHistory.entries, restoredHistory.entries)) {
+        if (!listEquals(_searchHistory.entries, restoredHistory.entries)) {
           _searchHistory = restoredHistory;
           changed = true;
         }
@@ -505,14 +505,6 @@ class AppSettings extends ChangeNotifier {
     if (_disposed || store == null) return Future.value();
     _persistDirty = false;
     return store.write(_encodePayload());
-  }
-
-  static bool _listEquals(List<String> a, List<String> b) {
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (a[i] != b[i]) return false;
-    }
-    return true;
   }
 
   @override
