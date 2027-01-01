@@ -507,4 +507,100 @@ void main() {
       );
     },
   );
+
+  test(
+    'nextExpandHtmlSmilies skips html.parseFragment for bracket-only text like [1] or [转载]',
+    () {
+      // Unclosed tags would be normalized to closed tags if html.parseFragment ran.
+      const cases = [
+        '<p>注释 [1] 参考资料',
+        '<p>[转载] 原文链接 [2026]',
+        'plain [bracket] text without slash',
+        '<div>[a][b][c]',
+      ];
+      for (final raw in cases) {
+        final result = nextExpandHtmlSmilies(raw);
+        expect(
+          identical(result, raw),
+          isTrue,
+          reason: 'Expected fast-path identity return for "$raw"',
+        );
+      }
+    },
+  );
+
+  test(
+    'nextExpandHtmlSmilies expands multiple and adjacent smilies in a single pass while preserving entities and siblings',
+    () {
+      const raw =
+          '<p>a &lt; b [g=经典/aini.gif][g=小马/aj.gif] c &amp; d '
+          '<b>[经典/fs1.gif]</b> '
+          '<img src="/smilies/%E7%BB%8F%E5%85%B8/weixiao.gif">'
+          '[unknown/none.gif]</p>';
+      final expanded = nextExpandHtmlSmilies(raw);
+      expect(
+        expanded,
+        '<p>a &lt; b '
+        '<img data-eypa-smiley="assets/smilies/classic/aini.gif" alt="aini.gif">'
+        '<img data-eypa-smiley="assets/smilies/pony/aj.gif" alt="aj.gif">'
+        ' c &amp; d '
+        '<b><img data-eypa-smiley="assets/smilies/pony/fluttershy.png" alt="fluttershy.png"></b> '
+        '<img data-eypa-smiley="assets/smilies/classic/weixiao.gif" alt="weixiao.gif">'
+        '[unknown/none.gif]</p>',
+      );
+    },
+  );
+
+  test(
+    'expandSmiliesInFragment preserves pre, code, script, and style contents untouched',
+    () {
+      final fragment = html.parseFragment(
+        '<p>[g=经典/aini.gif]</p>'
+        '<pre>[g=经典/aini.gif]<span>[g=小马/aj.gif]</span></pre>'
+        '<code>[g=经典/weixiao.gif]</code>'
+        '<script>const s = "[g=经典/aini.gif]";</script>'
+        '<style>/* [g=经典/aini.gif] */</style>',
+      );
+      expandSmiliesInFragment(fragment);
+      final out = fragment.outerHtml;
+      expect(
+        out,
+        contains(
+          '<p><img data-eypa-smiley="assets/smilies/classic/aini.gif" alt="aini.gif"></p>',
+        ),
+      );
+      expect(
+        out,
+        contains('<pre>[g=经典/aini.gif]<span>[g=小马/aj.gif]</span></pre>'),
+      );
+      expect(out, contains('<code>[g=经典/weixiao.gif]</code>'));
+      expect(out, contains('<script>const s = "[g=经典/aini.gif]";</script>'));
+      expect(out, contains('<style>/* [g=经典/aini.gif] */</style>'));
+    },
+  );
+
+  test(
+    'NextCommunityRepository list decoding skips eager smiley HTML expansion',
+    () async {
+      const rawHtml =
+          '<p>[转载] 正文 [g=经典/aini.gif] '
+          '<img src="/smilies/%E7%BB%8F%E5%85%B8/weixiao.gif"></p>';
+      final fixture = NextFixture(
+        (_) => cursorPage([
+          {
+            'id': '101',
+            'title': '测试列表帖子',
+            'accessible': true,
+            'contentHtml': rawHtml,
+            'createdAt': '2026-01-01T00:00:00Z',
+          },
+        ]),
+      );
+      addTearDown(fixture.dispose);
+      final repo = NextCommunityRepository(fixture.client);
+      final slice = await repo.page(1);
+      expect(slice.items.single.body, rawHtml);
+      expect(slice.items.single.body, isNot(contains('data-eypa-smiley')));
+    },
+  );
 }

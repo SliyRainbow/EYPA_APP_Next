@@ -7,7 +7,6 @@ import 'next_client.dart';
 import 'next_enum_codec.dart';
 import 'next_cursor_pager.dart';
 import 'next_response.dart';
-import 'next_smilies.dart';
 import 'resource_mapper.dart';
 
 class NextUserCenterRepository implements UserCenterRepository {
@@ -335,7 +334,7 @@ class NextUserCenterRepository implements UserCenterRepository {
       slug: '${item['slug'] ?? ''}',
       title: plainText(item['title']),
       summary: plainText(item['summary']),
-      bodyHtml: nextExpandHtmlSmilies('${item['bodyHtml'] ?? ''}'),
+      bodyHtml: '${item['bodyHtml'] ?? ''}',
       updatedAt: nextTimestamp(item['updatedAt'], includeTime: false),
     );
   }

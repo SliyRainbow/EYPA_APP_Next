@@ -1,7 +1,6 @@
 import '../../core/network/api_client.dart';
 import '../../domain/models/literature.dart';
 import 'next_response.dart';
-import 'next_smilies.dart';
 
 Literature decodeLiterature(JsonMap value) {
   final seen = <int>{};
@@ -54,7 +53,7 @@ LiteratureChapter decodeLiteratureChapter(
     articleId: owner,
     position: number(value['position']),
     title: plainText(value['title']),
-    body: nextExpandHtmlSmilies(body),
+    body: body,
     wordCount: number(value['wordCount']).clamp(0, 0x7fffffff),
     publishedAt: '${value['publishedAt'] ?? ''}',
     updatedAt: '${value['updatedAt'] ?? ''}',

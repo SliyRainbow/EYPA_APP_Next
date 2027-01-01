@@ -231,7 +231,7 @@ class NextCommunityRepository implements CommunityRepository {
       authorId: number(author['id'] ?? value['authorId']),
       authorLevel: parsedLevel != null && parsedLevel > 0 ? parsedLevel : null,
       avatar: '${author['avatarUrl'] ?? value['authorAvatar'] ?? ''}',
-      body: nextExpandHtmlSmilies(rawHtml),
+      body: rawHtml,
       editableText: '',
       resolveEditableText: resolveEditableText,
       resolveEditableImages: resolveEditableImages,

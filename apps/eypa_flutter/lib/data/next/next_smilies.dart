@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html;
 import '../../domain/models/message_content.dart';
@@ -64,15 +63,11 @@ void nextReplaceHtmlSmileyImages(dom.DocumentFragment fragment) {
   }
 }
 
-/// Converts catalogued `[g=分类/文件]` shortcodes in HTML text nodes (outside
-/// `<pre>`/`<code>`) and `/smilies/分类/文件` `<img>` tags into safe local asset
-/// markers `<img data-eypa-smiley="assets/smilies/..." alt="...">` for [ResourceBody].
-String nextExpandHtmlSmilies(String rawHtml) {
-  if (rawHtml.isEmpty ||
-      (!rawHtml.contains('[') && !rawHtml.contains('/smilies/'))) {
-    return rawHtml;
-  }
-  final fragment = html.parseFragment(rawHtml);
+/// Expands `/smilies/{group}/{file}` `<img>` tags and catalogued
+/// `[g=分类/文件]` shortcodes in [fragment] text nodes (outside
+/// `<pre>`, `<code>`, `<script>`, and `<style>`) into safe local asset markers
+/// `<img data-eypa-smiley="assets/smilies/..." alt="...">` in place.
+void expandSmiliesInFragment(dom.DocumentFragment fragment) {
   for (final img in fragment.querySelectorAll('img[src]')) {
     final src = img.attributes['src'] ?? '';
     final match = _smileySrcPattern.firstMatch(src);
@@ -92,6 +87,18 @@ String nextExpandHtmlSmilies(String rawHtml) {
     }
   }
   _expandTextNodes(fragment);
+}
+
+/// Converts catalogued `[g=分类/文件]` shortcodes in HTML text nodes (outside
+/// `<pre>`/`<code>`) and `/smilies/分类/文件` `<img>` tags into safe local asset
+/// markers `<img data-eypa-smiley="assets/smilies/..." alt="...">` for [ResourceBody].
+String nextExpandHtmlSmilies(String rawHtml) {
+  if (rawHtml.isEmpty ||
+      (!_pattern.hasMatch(rawHtml) && !rawHtml.contains('/smilies/'))) {
+    return rawHtml;
+  }
+  final fragment = html.parseFragment(rawHtml);
+  expandSmiliesInFragment(fragment);
   return fragment.outerHtml;
 }
 
@@ -100,25 +107,26 @@ void _expandTextNodes(dom.Node parent) {
       const {'pre', 'code', 'script', 'style'}.contains(parent.localName)) {
     return;
   }
-  final children = List<dom.Node>.of(parent.nodes);
-  for (final child in children) {
+  final nodes = parent.nodes;
+  for (var i = 0; i < nodes.length; i++) {
+    final child = nodes[i];
     if (child is dom.Text) {
-      final parts = nextMessageParts(child.text);
+      final text = child.text;
+      if (!_pattern.hasMatch(text)) continue;
+      final parts = nextMessageParts(text);
       if (!parts.any((part) => part is MessageSmiley)) continue;
-      final index = parent.nodes.indexOf(child);
-      if (index < 0) continue;
-      final esc = const HtmlEscape(HtmlEscapeMode.attribute);
-      final replacement = html.parseFragment(
-        parts
-            .map(
-              (part) => part is MessageSmiley
-                  ? '<img data-eypa-smiley="${esc.convert(part.smiley.asset)}" alt="${esc.convert(part.smiley.label)}">'
-                  : const HtmlEscape(HtmlEscapeMode.element).convert(part.text),
-            )
-            .join(),
-      );
-      parent.nodes.removeAt(index);
-      parent.nodes.insertAll(index, replacement.nodes.toList());
+      final replacement = <dom.Node>[
+        for (final part in parts)
+          if (part is MessageSmiley)
+            dom.Element.tag('img')
+              ..attributes['data-eypa-smiley'] = part.smiley.asset
+              ..attributes['alt'] = part.smiley.label
+          else
+            dom.Text(part.text),
+      ];
+      nodes.removeAt(i);
+      nodes.insertAll(i, replacement);
+      i += replacement.length - 1;
     } else {
       _expandTextNodes(child);
     }
