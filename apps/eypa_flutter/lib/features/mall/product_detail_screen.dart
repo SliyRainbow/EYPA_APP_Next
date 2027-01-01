@@ -1,9 +1,12 @@
 import 'dart:async';
+
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
+
 import '../../core/auth/session.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/error_formatter.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/state_panel.dart';
@@ -130,9 +133,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
 
   Future<void> _toggleFavorite() async {
     if (widget.demo) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('离线演示不执行账号操作')));
+      showAppSnackBar(context, '离线演示不执行账号操作');
       return;
     }
     if (!widget.session.isLoggedIn) {
@@ -143,10 +144,9 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
       await model.favorite();
     } catch (exception) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(formatUserError(exception, fallback: '更新收藏状态失败，请稍后重试')),
-        ),
+      showAppSnackBar(
+        context,
+        formatUserError(exception, fallback: '更新收藏状态失败，请稍后重试'),
       );
     }
   }
@@ -156,9 +156,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     final qty = targetQty ?? model.quantity;
     if (sku == null || !sku.inStock) return;
     if (widget.demo) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('离线演示不执行账号操作')));
+      showAppSnackBar(context, '离线演示不执行账号操作');
       return;
     }
     if (!widget.session.isLoggedIn) {
@@ -176,10 +174,9 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
       );
     } catch (exception) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(formatUserError(exception, fallback: '加入购物车失败，请稍后重试')),
-        ),
+      showAppSnackBar(
+        context,
+        formatUserError(exception, fallback: '加入购物车失败，请稍后重试'),
       );
     }
   }
@@ -198,9 +195,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
       return;
     }
     if (widget.demo) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('离线演示不执行账号操作')));
+      showAppSnackBar(context, '离线演示不执行账号操作');
       return;
     }
     if (!widget.session.isLoggedIn) {
