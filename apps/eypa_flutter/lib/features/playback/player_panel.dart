@@ -32,6 +32,7 @@ class _AutoplayNotice {
   final int remainingSeconds;
 }
 
+@immutable
 class _LivePlayerProps {
   const _LivePlayerProps({
     required this.source,
@@ -84,6 +85,63 @@ class _LivePlayerProps {
   final ValueChanged<int?>? onSelectSubtitleTrack;
   final ValueChanged<Duration>? onChangeSubtitleOffset;
   final VoidCallback? onReport;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _LivePlayerProps &&
+          source == other.source &&
+          title == other.title &&
+          listEquals(episodes, other.episodes) &&
+          activeEpisodeIndex == other.activeEpisodeIndex &&
+          listEquals(danmakuItems, other.danmakuItems) &&
+          danmakuEnabled == other.danmakuEnabled &&
+          danmakuSettings == other.danmakuSettings &&
+          listEquals(subtitleTracks, other.subtitleTracks) &&
+          activeSubtitleTrackId == other.activeSubtitleTrackId &&
+          listEquals(subtitleCues, other.subtitleCues) &&
+          subtitleOffset == other.subtitleOffset &&
+          subtitleLoading == other.subtitleLoading &&
+          subtitleNotice == other.subtitleNotice &&
+          autoPlayNext == other.autoPlayNext &&
+          watchingCount == other.watchingCount &&
+          onSelectEpisode == other.onSelectEpisode &&
+          onToggleAutoPlayNext == other.onToggleAutoPlayNext &&
+          onToggleDanmaku == other.onToggleDanmaku &&
+          onComposeDanmaku == other.onComposeDanmaku &&
+          onOpenDanmakuList == other.onOpenDanmakuList &&
+          onOpenDanmakuSettings == other.onOpenDanmakuSettings &&
+          onSelectSubtitleTrack == other.onSelectSubtitleTrack &&
+          onChangeSubtitleOffset == other.onChangeSubtitleOffset &&
+          onReport == other.onReport;
+
+  @override
+  int get hashCode => Object.hashAll([
+    source,
+    title,
+    Object.hashAll(episodes),
+    activeEpisodeIndex,
+    Object.hashAll(danmakuItems),
+    danmakuEnabled,
+    danmakuSettings,
+    Object.hashAll(subtitleTracks),
+    activeSubtitleTrackId,
+    Object.hashAll(subtitleCues),
+    subtitleOffset,
+    subtitleLoading,
+    subtitleNotice,
+    autoPlayNext,
+    watchingCount,
+    onSelectEpisode,
+    onToggleAutoPlayNext,
+    onToggleDanmaku,
+    onComposeDanmaku,
+    onOpenDanmakuList,
+    onOpenDanmakuSettings,
+    onSelectSubtitleTrack,
+    onChangeSubtitleOffset,
+    onReport,
+  ]);
 }
 
 class PlayerPanel extends StatefulWidget {
@@ -765,6 +823,7 @@ class _VideoStageCore extends StatefulWidget {
 
 class _VideoStageCoreState extends State<_VideoStageCore> {
   static const List<double> _speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+  static final RegExp _trailingZeros = RegExp(r'0+$');
   static final ThemeData _darkControlsTheme = ThemeData.dark(useMaterial3: true)
       .copyWith(
         colorScheme: ColorScheme.fromSeed(
@@ -777,6 +836,9 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
     _StagePlayerSnapshot.fromPlayer(widget.player),
   );
   final ValueNotifier<double?> _dragPositionMs = ValueNotifier<double?>(null);
+  late Listenable _stageListenable;
+  late Listenable _seekRowListenable;
+  late Listenable _settingsListenable;
   double? _gestureSeekStartMs;
   double _gestureSeekDeltaMs = 0;
   double? _gestureVolumeStart;
@@ -802,6 +864,13 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
   @override
   void initState() {
     super.initState();
+    _stageListenable = Listenable.merge([
+      _stageSnapshot,
+      widget.liveProps,
+      widget.fitMode,
+    ]);
+    _seekRowListenable = Listenable.merge([widget.player, _dragPositionMs]);
+    _settingsListenable = Listenable.merge([_stageSnapshot, widget.fitMode]);
     widget.player.addListener(_playbackChanged);
     widget.liveProps.addListener(_livePropsChanged);
     if (widget.player.volume > 0.01) {
@@ -824,11 +893,23 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
       oldWidget.player.removeListener(_playbackChanged);
       widget.player.addListener(_playbackChanged);
       _stageSnapshot.value = _StagePlayerSnapshot.fromPlayer(widget.player);
+      _seekRowListenable = Listenable.merge([widget.player, _dragPositionMs]);
     }
     if (oldWidget.liveProps != widget.liveProps) {
       oldWidget.liveProps.removeListener(_livePropsChanged);
       widget.liveProps.addListener(_livePropsChanged);
       _syncSubtitleNotice(widget.liveProps.value.subtitleNotice);
+    }
+    if (oldWidget.liveProps != widget.liveProps ||
+        oldWidget.fitMode != widget.fitMode) {
+      _stageListenable = Listenable.merge([
+        _stageSnapshot,
+        widget.liveProps,
+        widget.fitMode,
+      ]);
+    }
+    if (oldWidget.fitMode != widget.fitMode) {
+      _settingsListenable = Listenable.merge([_stageSnapshot, widget.fitMode]);
     }
   }
 
@@ -947,7 +1028,7 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
     if ((speed - 1.0).abs() < 0.01) return '倍速';
     final fixed = speed == speed.roundToDouble()
         ? speed.toStringAsFixed(1)
-        : speed.toString().replaceAll(RegExp(r'0+$'), '');
+        : speed.toString().replaceAll(_trailingZeros, '');
     return '${fixed}x';
   }
 
@@ -1049,7 +1130,7 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
       useSafeArea: true,
       showDragHandle: true,
       builder: (sheetCtx) => ListenableBuilder(
-        listenable: Listenable.merge([widget.player, widget.fitMode]),
+        listenable: _settingsListenable,
         builder: (context, _) => Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
           child: Column(
@@ -1075,7 +1156,7 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('单集循环播放'),
-                value: widget.player.looping,
+                value: _stageSnapshot.value.looping,
                 onChanged: (val) => widget.player.setLooping(val),
               ),
             ],
@@ -1606,7 +1687,7 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
   }
 
   Widget _buildSeekRow(PlaybackAdapter player) => ListenableBuilder(
-    listenable: Listenable.merge([player, _dragPositionMs]),
+    listenable: _seekRowListenable,
     builder: (context, _) {
       final dragMs = _dragPositionMs.value;
       final displayPos = dragMs != null
@@ -2365,11 +2446,7 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([
-      _stageSnapshot,
-      widget.liveProps,
-      widget.fitMode,
-    ]),
+    listenable: _stageListenable,
     builder: (context, _) {
       final player = widget.player;
       final snapshot = _stageSnapshot.value;
