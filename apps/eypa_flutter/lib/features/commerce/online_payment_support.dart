@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'package:flutter/widgets.dart';
-import '../../core/auth/session.dart';
 import '../../domain/models/commerce.dart';
-import '../../domain/models/user_profile.dart';
 import '../../domain/repositories/commerce_repository.dart';
-import '../../domain/repositories/profile_repository.dart';
 import '../../platform/oauth/oauth_launcher.dart';
+
+export '../../core/auth/session_profile_refresh.dart'
+    show refreshSessionProfile;
 
 typedef OnlinePaymentChannelsResult = ({
   List<OnlinePaymentChannel> channels,
@@ -47,26 +47,6 @@ class OnlinePaymentReturnObserver with WidgetsBindingObserver {
     _binding.removeObserver(this);
     unawaited(_paymentCallbackSub?.cancel());
     _paymentCallbackSub = null;
-  }
-}
-
-/// Best-effort profile refresh after payment or wallet settlement.
-Future<UserProfile?> refreshSessionProfile({
-  required ProfileRepository? profiles,
-  required Session session,
-  required bool Function() isValid,
-  ValueChanged<UserProfile>? onSynced,
-}) async {
-  if (profiles == null) return null;
-  try {
-    final refreshed = await profiles.getMyProfile();
-    if (!isValid()) return null;
-    session.syncProfile(refreshed);
-    onSynced?.call(refreshed);
-    return refreshed;
-  } catch (_) {
-    /* Profile balance refresh is best-effort. */
-    return null;
   }
 }
 

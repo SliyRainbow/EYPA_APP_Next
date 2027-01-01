@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/auth/session.dart';
 import '../../core/auth/session_generation_listener_mixin.dart';
+import '../../core/auth/session_profile_refresh.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../core/utils/formatters.dart';
 import '../../domain/models/purchase_rejected.dart';
@@ -73,18 +74,6 @@ class _AccessPassScreenState extends State<AccessPassScreen>
     setState(() {});
   }
 
-  Future<void> _refreshProfile(int owner) async {
-    if (!widget.session.isLoggedIn || widget.demo) return;
-    try {
-      final refreshed = await widget.profiles.getMyProfile();
-      if (mounted && owner == widget.session.generation) {
-        widget.session.syncProfile(refreshed);
-      }
-    } catch (_) {
-      /* Profile balance refresh is best-effort. */
-    }
-  }
-
   Future<void> _load() async {
     final owner = widget.session.generation;
     setState(() {
@@ -106,7 +95,12 @@ class _AccessPassScreenState extends State<AccessPassScreen>
       });
     }
     if (!mounted || owner != widget.session.generation) return;
-    await _refreshProfile(owner);
+    if (!widget.session.isLoggedIn || widget.demo) return;
+    await refreshSessionProfile(
+      profiles: widget.profiles,
+      session: widget.session,
+      isValid: () => mounted && owner == widget.session.generation,
+    );
   }
 
   Future<void> _openPurchaseDialog(AccessPassPlan plan) async {

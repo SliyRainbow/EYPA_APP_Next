@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
 import '../../core/auth/session_generation_listener_mixin.dart';
+import '../../core/auth/session_profile_refresh.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/paging/paged_list_view_model.dart';
 import '../../core/utils/color_utils.dart';
@@ -84,14 +85,11 @@ class _DecorationsScreenState extends State<DecorationsScreen>
 
   Future<void> _refreshProfile(int owner) async {
     if (!widget.session.isLoggedIn || widget.demo) return;
-    try {
-      final refreshed = await widget.profiles.getMyProfile();
-      if (mounted && owner == widget.session.generation) {
-        widget.session.syncProfile(refreshed);
-      }
-    } catch (_) {
-      /* Profile balance refresh is best-effort. */
-    }
+    await refreshSessionProfile(
+      profiles: widget.profiles,
+      session: widget.session,
+      isValid: () => mounted && owner == widget.session.generation,
+    );
   }
 
   Future<void> _refreshShop() async {
