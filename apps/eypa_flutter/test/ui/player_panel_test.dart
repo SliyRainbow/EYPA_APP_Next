@@ -10,17 +10,12 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-// The test adapter intentionally keeps mutable private playback state while
-// exposing the stable constructor names used by the widget tests.
-// ignore_for_file: prefer_initializing_formals
-
 class TestPlayer extends PlaybackAdapter {
   TestPlayer({
-    bool playing = false,
-    Duration position = Duration.zero,
+    this._playing = false,
+    this._position = Duration.zero,
     this.duration = const Duration(minutes: 1),
-  }) : _playing = playing,
-       _position = position;
+  });
 
   final List<Duration> seeks = [];
   bool _playing;
@@ -1201,12 +1196,11 @@ void main() {
 
 class _CountingPlayer extends PlaybackAdapter {
   _CountingPlayer({
-    bool playing = false,
-    Duration position = Duration.zero,
+    this._playing = false,
+    this._position = Duration.zero,
     this.duration = const Duration(minutes: 1),
     this.onSurfaceBuild,
-  }) : _playing = playing,
-       _position = position;
+  });
 
   final VoidCallback? onSurfaceBuild;
   final List<Duration> seeks = [];

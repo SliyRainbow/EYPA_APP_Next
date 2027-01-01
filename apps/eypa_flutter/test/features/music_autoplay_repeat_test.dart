@@ -1,5 +1,3 @@
-// ignore_for_file: prefer_initializing_formals
-
 import 'dart:math' as math;
 
 import 'package:eypa/app/app_router.dart';
@@ -54,20 +52,13 @@ class _RecordingMediaSessionService implements MediaSessionService {
 
 class _FakeAutoplayMusicPlayer extends PlaybackAdapter {
   _FakeAutoplayMusicPlayer({
-    bool initialized = false,
-    bool playing = false,
-    bool looping = false,
-    Duration position = Duration.zero,
-    Duration duration = const Duration(minutes: 3),
-    String? currentSource,
+    this._initialized = false,
+    this._playing = false,
+    this._duration = const Duration(minutes: 3),
+    this._currentSource,
     this.autoPlayOnOpen = false,
     this.onOpenCallback,
-  }) : _initialized = initialized,
-       _playing = playing,
-       _looping = looping,
-       _position = position,
-       _duration = duration,
-       _currentSource = currentSource;
+  });
 
   final bool autoPlayOnOpen;
   final ValueChanged<PlaybackAdapter>? onOpenCallback;
@@ -78,8 +69,8 @@ class _FakeAutoplayMusicPlayer extends PlaybackAdapter {
 
   bool _initialized;
   bool _playing;
-  bool _looping;
-  Duration _position;
+  bool _looping = false;
+  Duration _position = Duration.zero;
   Duration _duration;
   String? _currentSource;
   String? _error;

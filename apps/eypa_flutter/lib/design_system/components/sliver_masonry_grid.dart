@@ -2,10 +2,6 @@ import 'dart:math' as math;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
-// These constructor names are the widget/render-object API. The backing
-// values remain mutable private fields for layout invalidation.
-// ignore_for_file: prefer_initializing_formals
-
 /// Shortest-column masonry waterfall sliver matching `next.eqmemory.cn`'s
 /// `MasonryGrid.vue` greedy track placement without external dependencies.
 ///
@@ -85,14 +81,11 @@ class _MasonryPlacement {
 class RenderSliverMasonryGrid extends RenderSliverMultiBoxAdaptor {
   RenderSliverMasonryGrid({
     required super.childManager,
-    required int crossAxisCount,
-    required double mainAxisSpacing,
-    required double crossAxisSpacing,
-    Object? prefixSignature,
-  }) : _crossAxisCount = crossAxisCount,
-       _mainAxisSpacing = mainAxisSpacing,
-       _crossAxisSpacing = crossAxisSpacing,
-       _prefixSignature = prefixSignature;
+    required this._crossAxisCount,
+    required this._mainAxisSpacing,
+    required this._crossAxisSpacing,
+    this._prefixSignature,
+  });
 
   int _crossAxisCount;
   int get crossAxisCount => _crossAxisCount;

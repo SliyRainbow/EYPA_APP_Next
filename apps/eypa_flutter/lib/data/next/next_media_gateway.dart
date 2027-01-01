@@ -9,18 +9,13 @@ import 'next_credentials.dart';
 import 'next_error.dart';
 import 'next_response.dart';
 
-// `transport` is a public constructor option while the implementation keeps
-// ownership private so it can close the client when the gateway is disposed.
-// ignore_for_file: prefer_initializing_formals
-
 class NextMediaGateway
     implements
         MediaGateway,
         ImageMediaGateway,
         WarmableMediaGateway,
         DownloadGateway {
-  NextMediaGateway(this.client, {http.Client? transport})
-    : _transport = transport;
+  NextMediaGateway(this.client, {this._transport});
   final NextClient client;
   final http.Client? _transport;
   NextCookie? _cookie;

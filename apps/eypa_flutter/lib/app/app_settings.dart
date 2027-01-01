@@ -8,11 +8,6 @@ import '../domain/models/playback_resume.dart';
 import '../domain/models/search_history.dart';
 import '../platform/preferences/preferences_store.dart';
 
-// Keep the public `store` parameter name while retaining the private field.
-// This is an intentional API boundary, so the initializing-formal suggestion
-// does not apply here.
-// ignore_for_file: prefer_initializing_formals
-
 enum ReaderPaperPreset {
   followTheme('跟随主题'),
   warmPaper('羊皮暖纸'),
@@ -39,11 +34,7 @@ enum MusicRepeatMode {
 }
 
 class AppSettings extends ChangeNotifier {
-  AppSettings({
-    PreferencesStore? store,
-    Duration persistDebounce = defaultPersistDebounce,
-  }) : _store = store,
-       _persistDebounce = persistDebounce;
+  AppSettings({this._store, this._persistDebounce = defaultPersistDebounce});
 
   static const int maxLocalReadingProgressEntries = 80;
   static const int _maxPayloadBytes = 16000;
