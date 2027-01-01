@@ -4,6 +4,7 @@ import '../../core/auth/session.dart';
 import '../../core/auth/session_view_model.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/error_formatter.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/discard_changes_dialog.dart';
 import '../../design_system/components/media_image.dart';
@@ -232,13 +233,6 @@ class _AfterSaleDetailScreenState extends State<AfterSaleDetailScreen> {
     super.dispose();
   }
 
-  void _showSnack(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
-  }
-
   Future<void> _contactShop(AfterSaleClaim claim) {
     return contactOrderShop(
       context: context,
@@ -273,7 +267,8 @@ class _AfterSaleDetailScreenState extends State<AfterSaleDetailScreen> {
     );
     if (confirmed != true) return;
     final msg = await _model.withdraw();
-    if (msg != null) _showSnack(msg);
+    if (!mounted || msg == null) return;
+    showAppSnackBar(context, msg);
   }
 
   Future<void> _openReturnShipmentSheet() async {
@@ -290,7 +285,8 @@ class _AfterSaleDetailScreenState extends State<AfterSaleDetailScreen> {
       carrier: result.carrier,
       trackingNo: result.trackingNo,
     );
-    if (msg != null) _showSnack(msg);
+    if (!mounted || msg == null) return;
+    showAppSnackBar(context, msg);
   }
 
   Future<void> _openEscalateSheet() async {
@@ -313,7 +309,8 @@ class _AfterSaleDetailScreenState extends State<AfterSaleDetailScreen> {
       rebuttalNote: result.rebuttalNote,
       evidenceAssetIds: result.evidenceAssetIds,
     );
-    if (msg != null) _showSnack(msg);
+    if (!mounted || msg == null) return;
+    showAppSnackBar(context, msg);
   }
 
   @override

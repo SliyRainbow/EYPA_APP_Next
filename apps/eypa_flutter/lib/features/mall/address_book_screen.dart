@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/auth/session.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
@@ -50,13 +51,6 @@ class _AddressBookScreenState extends State<AddressBookScreen> {
     super.dispose();
   }
 
-  void _showSnack(String message) {
-    if (!mounted || message.isEmpty) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
-  }
-
   Future<void> _openEditor({ShippingAddress? initial}) async {
     if (model.busy) return;
     final saved = await showModalBottomSheet<ShippingAddress>(
@@ -71,7 +65,11 @@ class _AddressBookScreenState extends State<AddressBookScreen> {
       ),
     );
     if (saved != null && mounted) {
-      _showSnack(initial == null ? '收货地址已新增' : '收货地址已更新');
+      showAppSnackBar(
+        context,
+        initial == null ? '收货地址已新增' : '收货地址已更新',
+        replaceCurrent: true,
+      );
     }
   }
 
@@ -79,9 +77,9 @@ class _AddressBookScreenState extends State<AddressBookScreen> {
     final message = await model.markDefault(address.id);
     if (!mounted) return;
     if (message != null) {
-      _showSnack(message);
+      showAppSnackBar(context, message, replaceCurrent: true);
     } else {
-      _showSnack('已设为默认收货地址');
+      showAppSnackBar(context, '已设为默认收货地址', replaceCurrent: true);
     }
   }
 
@@ -117,9 +115,9 @@ class _AddressBookScreenState extends State<AddressBookScreen> {
     final message = await model.delete(address.id);
     if (!mounted) return;
     if (message != null) {
-      _showSnack(message);
+      showAppSnackBar(context, message, replaceCurrent: true);
     } else {
-      _showSnack('收货地址已删除');
+      showAppSnackBar(context, '收货地址已删除', replaceCurrent: true);
     }
   }
 

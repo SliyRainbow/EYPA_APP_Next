@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/debouncer.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/paged_list.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
@@ -106,13 +107,6 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
     return name.isEmpty ? 'TA 的收藏' : '$name 的收藏';
   }
 
-  void _showSnack(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
-  }
-
   Future<void> _createFolder() async {
     final result = await showCollectionFolderDialog(context);
     if (result == null || !mounted) return;
@@ -121,10 +115,11 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
       description: result.description,
       visibility: result.visibility,
     );
+    if (!mounted) return;
     if (created != null) {
-      _showSnack('已创建收藏夹「${created.name}」');
+      showAppSnackBar(context, '已创建收藏夹「${created.name}」');
     } else {
-      _showSnack(widget.model.actionError ?? '创建收藏夹失败');
+      showAppSnackBar(context, widget.model.actionError ?? '创建收藏夹失败');
     }
   }
 
@@ -137,10 +132,11 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
       description: result.description,
       visibility: result.visibility,
     );
+    if (!mounted) return;
     if (updated != null) {
-      _showSnack('已更新收藏夹「${updated.name}」');
+      showAppSnackBar(context, '已更新收藏夹「${updated.name}」');
     } else {
-      _showSnack(widget.model.actionError ?? '更新收藏夹失败');
+      showAppSnackBar(context, widget.model.actionError ?? '更新收藏夹失败');
     }
   }
 
@@ -150,9 +146,9 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
     if (ok) {
       final updated = widget.model.selectedFolder;
       final isPublic = updated?.isPublic ?? !folder.isPublic;
-      _showSnack(isPublic ? '已设为公开收藏夹' : '已设为仅自己可见');
+      showAppSnackBar(context, isPublic ? '已设为公开收藏夹' : '已设为仅自己可见');
     } else {
-      _showSnack(widget.model.actionError ?? '收藏夹设置更新失败');
+      showAppSnackBar(context, widget.model.actionError ?? '收藏夹设置更新失败');
     }
   }
 
@@ -178,10 +174,11 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
     );
     if (confirmed != true || !mounted) return;
     final ok = await widget.model.deleteFolder(folder);
+    if (!mounted) return;
     if (ok) {
-      _showSnack('已删除收藏夹「${folder.name}」');
+      showAppSnackBar(context, '已删除收藏夹「${folder.name}」');
     } else {
-      _showSnack(widget.model.actionError ?? '删除收藏夹失败');
+      showAppSnackBar(context, widget.model.actionError ?? '删除收藏夹失败');
     }
   }
 
@@ -253,11 +250,12 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
     final ok = await widget.model.removeResourceFromFolder(resource);
     if (!mounted) return;
     if (ok) {
-      _showSnack(
+      showAppSnackBar(
+        context,
         currentFolder == null ? '已移出收藏夹' : '已从「${currentFolder.name}」移出',
       );
     } else {
-      _showSnack(widget.model.actionError ?? '移出收藏夹失败');
+      showAppSnackBar(context, widget.model.actionError ?? '移出收藏夹失败');
     }
   }
 
@@ -368,7 +366,7 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
       );
       if (!mounted) return;
       if (target == null) {
-        _showSnack(widget.model.actionError ?? '创建收藏夹失败');
+        showAppSnackBar(context, widget.model.actionError ?? '创建收藏夹失败');
         return;
       }
     }
@@ -376,9 +374,9 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
     final ok = await widget.model.moveResourceToFolder(resource, target);
     if (!mounted) return;
     if (ok) {
-      _showSnack('已移动到「${target.name}」');
+      showAppSnackBar(context, '已移动到「${target.name}」');
     } else {
-      _showSnack(widget.model.actionError ?? '移动到收藏夹失败');
+      showAppSnackBar(context, widget.model.actionError ?? '移动到收藏夹失败');
     }
   }
 
