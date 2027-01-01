@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
 import '../../core/media/media_image_cache.dart';
@@ -66,8 +67,7 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
   final ScrollController _scrollController = ScrollController();
   final GlobalKey _evaluationsKey = GlobalKey();
   late final ProductDetailViewModel model;
-  bool _scrolledPastStage = false;
-  void _changed() => setState(() {});
+  final ValueNotifier<bool> _scrolledPastStage = ValueNotifier<bool>(false);
 
   @override
   void initState() {
@@ -77,21 +77,22 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
       widget.summary,
       widget.session,
       demo: widget.demo,
-    )..addListener(_changed);
+    );
     _scrollController.addListener(_onScroll);
   }
 
   void _onScroll() {
     final past =
         _scrollController.hasClients && _scrollController.offset > 280.0;
-    if (past != _scrolledPastStage) {
-      setState(() => _scrolledPastStage = past);
+    if (past != _scrolledPastStage.value) {
+      _scrolledPastStage.value = past;
     }
   }
 
   @override
   void dispose() {
     model.dispose();
+    _scrolledPastStage.dispose();
     _scrollController
       ..removeListener(_onScroll)
       ..dispose();
@@ -537,111 +538,246 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     ),
   );
 
+  List<String> _galleryUrls() => model.product.imageUrls.isNotEmpty
+      ? model.product.imageUrls
+      : (model.product.coverUrl.isNotEmpty
+            ? [model.product.coverUrl]
+            : const <String>[]);
+
+  String _posterUrl([List<String>? gallery]) {
+    if (model.product.coverUrl.isNotEmpty) return model.product.coverUrl;
+    final resolved = gallery ?? _galleryUrls();
+    return resolved.isNotEmpty ? resolved.first : '';
+  }
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final sku = _activeSku;
-    final gallery = model.product.imageUrls.isNotEmpty
-        ? model.product.imageUrls
-        : (model.product.coverUrl.isNotEmpty
-              ? [model.product.coverUrl]
-              : const <String>[]);
-    final poster = model.product.coverUrl.isNotEmpty
-        ? model.product.coverUrl
-        : (gallery.isNotEmpty ? gallery.first : '');
-
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 8,
-        title: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 200),
-          child: _scrolledPastStage
-              ? Row(
-                  key: const ValueKey('product-appbar-compact'),
-                  children: [
-                    if (poster.isNotEmpty) ...[
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(7),
-                        child: SizedBox.square(
-                          dimension: 28,
-                          child: MediaImage(
-                            source: poster,
-                            cache: widget.images,
+        title: ValueListenableBuilder<bool>(
+          valueListenable: _scrolledPastStage,
+          builder: (context, scrolledPastStage, _) => AnimatedSwitcher(
+            duration: const Duration(milliseconds: 200),
+            child: scrolledPastStage
+                ? _SelectListenableBuilder<(String, String)>(
+                    key: const ValueKey('product-appbar-compact'),
+                    listenable: model,
+                    selector: () => (_posterUrl(), model.product.title),
+                    builder: (context, header) {
+                      final (poster, title) = header;
+                      final theme = Theme.of(context);
+                      return Row(
+                        children: [
+                          if (poster.isNotEmpty) ...[
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(7),
+                              child: SizedBox.square(
+                                dimension: 28,
+                                child: MediaImage(
+                                  source: poster,
+                                  cache: widget.images,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 9),
+                          ],
+                          Expanded(
+                            child: Text(
+                              title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-                      const SizedBox(width: 9),
-                    ],
-                    Expanded(
-                      child: Text(
-                        model.product.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  ],
-                )
-              : const Align(
-                  key: ValueKey('product-appbar-default'),
-                  alignment: Alignment.centerLeft,
-                  child: Text('商品详情'),
-                ),
+                        ],
+                      );
+                    },
+                  )
+                : const Align(
+                    key: ValueKey('product-appbar-default'),
+                    alignment: Alignment.centerLeft,
+                    child: Text('商品详情'),
+                  ),
+          ),
         ),
       ),
-      body: model.error != null
-          ? StatePanel(message: model.error!, action: model.load)
-          : Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 840),
-                child: ListView(
-                  controller: _scrollController,
-                  padding: const EdgeInsets.only(bottom: 28),
-                  children: [
-                    if (gallery.isNotEmpty || model.product.videoUrl.isNotEmpty)
-                      ProductMediaStage(
-                        gallery: gallery,
-                        videoUrl: model.product.videoUrl,
-                        posterUrl: poster,
-                        activeSkuImageUrl: sku?.imageUrl ?? '',
-                        skuRevision: model.skuRevision,
-                        images: widget.images,
-                        createPlayer: widget.createPlayer,
-                        onOpenGallery: widget.onGallery,
+      body: ListenableBuilder(
+        listenable: model,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 840),
+            child: ListView(
+              controller: _scrollController,
+              padding: const EdgeInsets.only(bottom: 28),
+              children: [
+                _SelectListenableBuilder<
+                  (List<String>, String, String, String, int)
+                >(
+                  listenable: model,
+                  selector: () {
+                    final gallery = _galleryUrls();
+                    return (
+                      gallery,
+                      model.product.videoUrl,
+                      _posterUrl(gallery),
+                      _activeSku?.imageUrl ?? '',
+                      model.skuRevision,
+                    );
+                  },
+                  equals: (a, b) =>
+                      listEquals(a.$1, b.$1) &&
+                      a.$2 == b.$2 &&
+                      a.$3 == b.$3 &&
+                      a.$4 == b.$4 &&
+                      a.$5 == b.$5,
+                  builder: (context, media) {
+                    final (
+                      gallery,
+                      videoUrl,
+                      poster,
+                      activeSkuImageUrl,
+                      skuRevision,
+                    ) = media;
+                    if (gallery.isEmpty && videoUrl.isEmpty) {
+                      return const SizedBox.shrink();
+                    }
+                    return ProductMediaStage(
+                      gallery: gallery,
+                      videoUrl: videoUrl,
+                      posterUrl: poster,
+                      activeSkuImageUrl: activeSkuImageUrl,
+                      skuRevision: skuRevision,
+                      images: widget.images,
+                      createPlayer: widget.createPlayer,
+                      onOpenGallery: widget.onGallery,
+                    );
+                  },
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      ListenableBuilder(
+                        listenable: model,
+                        builder: (context, _) {
+                          final theme = Theme.of(context);
+                          return _buildHeaderCard(
+                            theme,
+                            theme.colorScheme,
+                            _activeSku,
+                          );
+                        },
                       ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _buildHeaderCard(theme, scheme, sku),
-                          if (model.product.skus.isNotEmpty) ...[
-                            const SizedBox(height: 8),
-                            _buildSkuCard(theme, scheme, sku),
-                          ],
-                          if ((model.evalSummary?.total ?? 0) > 0 ||
-                              model.evaluations.isNotEmpty) ...[
-                            const SizedBox(height: 8),
-                            _buildEvaluationsCard(theme, scheme),
-                          ],
-                          if (model.product.merchantName.isNotEmpty) ...[
-                            const SizedBox(height: 8),
-                            _buildMerchantCard(theme, scheme),
-                          ],
-                          if (model.product.attributes.isNotEmpty) ...[
-                            const SizedBox(height: 8),
-                            _buildAttributesCard(theme, scheme),
-                          ],
-                          if (!model.loading &&
-                              model.product.descriptionHtml
-                                  .trim()
-                                  .isNotEmpty) ...[
-                            const SizedBox(height: 8),
-                            _card(
-                              scheme,
+                      ListenableBuilder(
+                        listenable: model,
+                        builder: (context, _) {
+                          if (model.product.skus.isEmpty) {
+                            return const SizedBox.shrink();
+                          }
+                          final theme = Theme.of(context);
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: _buildSkuCard(
+                              theme,
+                              theme.colorScheme,
+                              _activeSku,
+                            ),
+                          );
+                        },
+                      ),
+                      _SelectListenableBuilder<
+                        (
+                          int,
+                          ProductEvaluationSummary?,
+                          List<ProductEvaluationItem>,
+                        )
+                      >(
+                        listenable: model,
+                        selector: () => (
+                          model.product.id,
+                          model.evalSummary,
+                          model.evaluations,
+                        ),
+                        equals: (a, b) =>
+                            a.$1 == b.$1 &&
+                            a.$2 == b.$2 &&
+                            listEquals(a.$3, b.$3),
+                        builder: (context, evalState) {
+                          final (_, evalSummary, evaluations) = evalState;
+                          if ((evalSummary?.total ?? 0) <= 0 &&
+                              evaluations.isEmpty) {
+                            return const SizedBox.shrink();
+                          }
+                          final theme = Theme.of(context);
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: _buildEvaluationsCard(
+                              theme,
+                              theme.colorScheme,
+                            ),
+                          );
+                        },
+                      ),
+                      _SelectListenableBuilder<
+                        (int, String, String, StorefrontShop?, bool)
+                      >(
+                        listenable: model,
+                        selector: () => (
+                          model.product.merchantId,
+                          model.product.merchantName,
+                          model.product.merchantAvatarUrl,
+                          model.shop,
+                          model.contacting,
+                        ),
+                        builder: (context, merchantState) {
+                          if (merchantState.$2.isEmpty) {
+                            return const SizedBox.shrink();
+                          }
+                          final theme = Theme.of(context);
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: _buildMerchantCard(theme, theme.colorScheme),
+                          );
+                        },
+                      ),
+                      _SelectListenableBuilder<List<ProductAttribute>>(
+                        listenable: model,
+                        selector: () => model.product.attributes,
+                        equals: listEquals,
+                        builder: (context, attributes) {
+                          if (attributes.isEmpty) {
+                            return const SizedBox.shrink();
+                          }
+                          final theme = Theme.of(context);
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: _buildAttributesCard(
+                              theme,
+                              theme.colorScheme,
+                            ),
+                          );
+                        },
+                      ),
+                      _SelectListenableBuilder<String?>(
+                        listenable: model,
+                        selector: () =>
+                            !model.loading &&
+                                model.product.descriptionHtml.trim().isNotEmpty
+                            ? model.product.descriptionHtml
+                            : null,
+                        builder: (context, descriptionHtml) {
+                          if (descriptionHtml == null) {
+                            return const SizedBox.shrink();
+                          }
+                          final theme = Theme.of(context);
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: _card(
+                              theme.colorScheme,
                               child: Padding(
                                 padding: const EdgeInsets.all(16),
                                 child: Column(
@@ -656,22 +792,34 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
                                     ),
                                     const SizedBox(height: 12),
                                     ResourceBody(
-                                      content: model.product.descriptionHtml,
+                                      content: descriptionHtml,
                                       images: widget.images,
                                     ),
                                   ],
                                 ),
                               ),
                             ),
-                          ],
-                        ],
+                          );
+                        },
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
+              ],
             ),
-      bottomNavigationBar: _buildBottomBar(theme, scheme, sku),
+          ),
+        ),
+        builder: (context, content) => model.error != null
+            ? StatePanel(message: model.error!, action: model.load)
+            : content!,
+      ),
+      bottomNavigationBar: ListenableBuilder(
+        listenable: model,
+        builder: (context, _) {
+          final theme = Theme.of(context);
+          return _buildBottomBar(theme, theme.colorScheme, _activeSku);
+        },
+      ),
     );
   }
 
@@ -1595,6 +1743,66 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
       ),
     );
   }
+}
+
+class _SelectListenableBuilder<T> extends StatefulWidget {
+  const _SelectListenableBuilder({
+    super.key,
+    required this.listenable,
+    required this.selector,
+    required this.builder,
+    this.equals,
+  });
+
+  final Listenable listenable;
+  final T Function() selector;
+  final Widget Function(BuildContext context, T value) builder;
+  final bool Function(T previous, T next)? equals;
+
+  @override
+  State<_SelectListenableBuilder<T>> createState() =>
+      _SelectListenableBuilderState<T>();
+}
+
+class _SelectListenableBuilderState<T>
+    extends State<_SelectListenableBuilder<T>> {
+  late T _value;
+
+  @override
+  void initState() {
+    super.initState();
+    _value = widget.selector();
+    widget.listenable.addListener(_handleChange);
+  }
+
+  @override
+  void didUpdateWidget(covariant _SelectListenableBuilder<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.listenable != widget.listenable) {
+      oldWidget.listenable.removeListener(_handleChange);
+      widget.listenable.addListener(_handleChange);
+    }
+    _value = widget.selector();
+  }
+
+  @override
+  void dispose() {
+    widget.listenable.removeListener(_handleChange);
+    super.dispose();
+  }
+
+  void _handleChange() {
+    final next = widget.selector();
+    final same = widget.equals != null
+        ? widget.equals!(_value, next)
+        : _value == next;
+    if (!same) {
+      setState(() => _value = next);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _value);
 }
 
 class _BottomActionIcon extends StatelessWidget {
