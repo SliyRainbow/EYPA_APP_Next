@@ -83,21 +83,22 @@ class NextClient {
     if (requireLogin && credential.isEmpty) {
       throw const ApiException('请先登录', statusCode: 401);
     }
+    Future<ApiResponse> send(String token) => api.exchange(
+      method,
+      path,
+      query: query,
+      body: body,
+      rawBytes: rawBytes,
+      contentType: contentType,
+      headers: {
+        ...headers(token, method: method),
+        ...extraHeaders,
+      },
+      decodeError: nextApiError,
+    );
     ApiResponse response;
     try {
-      response = await api.exchange(
-        method,
-        path,
-        query: query,
-        body: body,
-        rawBytes: rawBytes,
-        contentType: contentType,
-        headers: {
-          ...headers(credential, method: method),
-          ...extraHeaders,
-        },
-        decodeError: nextApiError,
-      );
+      response = await send(credential);
     } on ApiException catch (error) {
       if (method == 'GET' &&
           credential.isNotEmpty &&
@@ -106,19 +107,7 @@ class NextClient {
           owner == session.generation) {
         credential = await session.readyCredential(force: true);
         if (owner != session.generation) throw const ApiException('登录状态已改变');
-        response = await api.exchange(
-          method,
-          path,
-          query: query,
-          body: body,
-          rawBytes: rawBytes,
-          contentType: contentType,
-          headers: {
-            ...headers(credential, method: method),
-            ...extraHeaders,
-          },
-          decodeError: nextApiError,
-        );
+        response = await send(credential);
       } else {
         rethrow;
       }
