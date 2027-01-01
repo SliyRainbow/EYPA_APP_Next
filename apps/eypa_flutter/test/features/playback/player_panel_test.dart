@@ -51,6 +51,11 @@ class _HudIsolationPlayer extends PlaybackAdapter {
   @override
   String? get error => null;
 
+  void emitPosition(Duration next) {
+    _position = next;
+    notifyListeners();
+  }
+
   @override
   Future<void> open(String source) async {}
 
@@ -323,6 +328,220 @@ void main() {
 
       // Drain any pending hide-controls timer before test ends.
       await tester.pump(const Duration(seconds: 4));
+    },
+  );
+
+  testWidgets(
+    'pure playback position ticks cause zero settings-sheet rebuilds while fit and looping updates still apply',
+    (tester) async {
+      var surfaceBuilds = 0;
+      final player = _HudIsolationPlayer(
+        initialPlaying: true,
+        initialPosition: const Duration(seconds: 10),
+        duration: const Duration(minutes: 2),
+        onSurfaceBuild: () => surfaceBuilds++,
+      );
+      addTearDown(() {
+        if (!player.disposed) player.dispose();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 400,
+                child: PlayerPanel(
+                  player: player,
+                  source: 'fixture',
+                  showTopBar: true,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(find.byTooltip('播放设置'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('播放设置'), findsOneWidget);
+      expect(find.byType(SwitchListTile), findsOneWidget);
+      expect(
+        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+        isFalse,
+      );
+
+      var switchRebuilds = 0;
+      var chipRebuilds = 0;
+      final surfaceBuildsBeforeTicks = surfaceBuilds;
+      final previousOnRebuild = debugOnRebuildDirtyWidget;
+      addTearDown(() {
+        debugOnRebuildDirtyWidget = previousOnRebuild;
+      });
+      debugOnRebuildDirtyWidget = (Element element, bool builtOnce) {
+        if (element.widget is SwitchListTile) {
+          switchRebuilds++;
+        } else if (element.widget is ChoiceChip) {
+          chipRebuilds++;
+        }
+        previousOnRebuild?.call(element, builtOnce);
+      };
+
+      for (var i = 1; i <= 20; i++) {
+        player.emitPosition(Duration(seconds: 10 + i));
+        await tester.pump();
+      }
+
+      expect(switchRebuilds, 0);
+      expect(chipRebuilds, 0);
+      expect(surfaceBuilds, surfaceBuildsBeforeTicks);
+
+      // Toggling looping and fit mode still updates the settings sheet.
+      await tester.tap(find.text('单集循环播放'));
+      await tester.pump();
+      expect(player.looping, isTrue);
+      expect(
+        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+        isTrue,
+      );
+      expect(switchRebuilds, greaterThan(0));
+
+      await tester.tap(find.text('铺满'));
+      await tester.pump();
+      final coverChip = tester.widget<ChoiceChip>(
+        find.widgetWithText(ChoiceChip, '铺满'),
+      );
+      expect(coverChip.selected, isTrue);
+      expect(chipRebuilds, greaterThan(0));
+
+      // Dismiss sheet and drain timers cleanly.
+      Navigator.of(tester.element(find.text('播放设置'))).pop();
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 4));
+    },
+  );
+
+  testWidgets(
+    'identical PlayerPanel parent rebuilds cause zero _VideoStageCore rebuilds',
+    (tester) async {
+      var surfaceBuilds = 0;
+      final player = _HudIsolationPlayer(
+        initialPlaying: false,
+        initialPosition: const Duration(seconds: 15),
+        duration: const Duration(minutes: 2),
+        onSurfaceBuild: () => surfaceBuilds++,
+      );
+      addTearDown(() {
+        if (!player.disposed) player.dispose();
+      });
+
+      final episodes = [Episode('第一话', 'ep1'), Episode('第二话', 'ep2')];
+      const cues = [
+        SubtitleCue(
+          start: Duration(seconds: 10),
+          end: Duration(seconds: 30),
+          text: '测试字幕',
+        ),
+      ];
+      const danmakuItems = [
+        VideoDanmakuItem(text: '测试弹幕', timeSeconds: 15.0, messageId: 'd1'),
+      ];
+      void onSelectEpisode(int _) {}
+      void onToggleDanmaku() {}
+
+      var parentBuilds = 0;
+      var title = '测试视频';
+      late StateSetter setParentState;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 400,
+                child: StatefulBuilder(
+                  builder: (context, setState) {
+                    setParentState = setState;
+                    parentBuilds++;
+                    return PlayerPanel(
+                      player: player,
+                      source: 'ep1',
+                      title: title,
+                      showTopBar: true,
+                      episodes: episodes,
+                      activeEpisodeIndex: 0,
+                      onSelectEpisode: onSelectEpisode,
+                      subtitleCues: cues,
+                      danmakuItems: danmakuItems,
+                      danmakuEnabled: true,
+                      onToggleDanmaku: onToggleDanmaku,
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(parentBuilds, 1);
+
+      // Enter fullscreen so _VideoStageCore lives in the fullscreen route and is
+      // driven solely by _liveProps on parent updates.
+      await tester.tap(find.byKey(const ValueKey('video-fullscreen-button')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('fullscreen-video-stage')),
+        findsOneWidget,
+      );
+
+      var stageCoreRebuilds = 0;
+      var stageListenableRebuilds = 0;
+      final previousOnRebuild = debugOnRebuildDirtyWidget;
+      addTearDown(() {
+        debugOnRebuildDirtyWidget = previousOnRebuild;
+      });
+      debugOnRebuildDirtyWidget = (Element element, bool builtOnce) {
+        final typeName = element.widget.runtimeType.toString();
+        if (typeName == '_VideoStageCore') {
+          stageCoreRebuilds++;
+        } else if (element.widget is ListenableBuilder) {
+          stageListenableRebuilds++;
+        }
+        previousOnRebuild?.call(element, builtOnce);
+      };
+
+      surfaceBuilds = 0;
+      for (var i = 0; i < 5; i++) {
+        setParentState(() {});
+        await tester.pump();
+        await tester.pump();
+      }
+
+      expect(parentBuilds, 6);
+      expect(stageCoreRebuilds, 0);
+      expect(stageListenableRebuilds, 0);
+      expect(surfaceBuilds, 0);
+
+      // A real prop change still propagates via _liveProps.
+      setParentState(() => title = '更新后的标题');
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('更新后的标题 · P1 第一话'), findsOneWidget);
+
+      // Exit fullscreen and verify inline parent rebuild causes zero follow-up
+      // _liveProps microtask rebuilds.
+      await tester.tap(find.byIcon(Icons.fullscreen_exit_rounded));
+      await tester.pumpAndSettle();
+
+      surfaceBuilds = 0;
+      setParentState(() {});
+      await tester.pump();
+      final buildsAfterSyncFrame = surfaceBuilds;
+      await tester.pump();
+      expect(surfaceBuilds, buildsAfterSyncFrame);
     },
   );
 }
