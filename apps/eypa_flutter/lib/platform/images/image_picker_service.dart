@@ -18,17 +18,3 @@ abstract interface class ImagePickerService {
   /// (`null` when the user cancels selection).
   Future<UploadableImage?> pickGalleryImage();
 }
-
-class UnsupportedImagePickerService implements ImagePickerService {
-  const UnsupportedImagePickerService();
-
-  @override
-  Future<UploadableImage?> pickProfileImage(ProfileImageSlot slot) async =>
-      null;
-
-  @override
-  Future<UploadableImage?> pickEvidenceImage() async => null;
-
-  @override
-  Future<UploadableImage?> pickGalleryImage() async => null;
-}
