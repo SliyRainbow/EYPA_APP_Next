@@ -195,23 +195,27 @@ class StorefrontCatalogSkeletonGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GridView.builder(
-      padding: EdgeInsets.fromLTRB(
-        metrics.horizontalPadding,
-        topPadding,
-        metrics.horizontalPadding,
-        bottomPadding,
-      ),
-      gridDelegate: metrics.toGridDelegate(),
-      itemCount: metrics.columns * 2,
-      itemBuilder: (_, _) => ShimmerSweep(
-        child: SkeletonBlock(height: skeletonHeight, radius: 16),
+    return ShimmerSweep(
+      child: GridView.builder(
+        padding: EdgeInsets.fromLTRB(
+          metrics.horizontalPadding,
+          topPadding,
+          metrics.horizontalPadding,
+          bottomPadding,
+        ),
+        gridDelegate: metrics.toGridDelegate(),
+        itemCount: metrics.columns * 2,
+        itemBuilder: (_, _) =>
+            SkeletonBlock(height: skeletonHeight, radius: 16),
       ),
     );
   }
 }
 
-/// Sliver shimmer skeleton grid for catalog loading inside a [CustomScrollView].
+/// Sliver skeleton grid for catalog loading inside a [CustomScrollView].
+///
+/// Callers should wrap the enclosing scroll view in a single [ShimmerSweep]
+/// while loading so all tiles share one animation controller.
 class StorefrontCatalogSkeletonSliver extends StatelessWidget {
   const StorefrontCatalogSkeletonSliver({
     super.key,
@@ -238,9 +242,8 @@ class StorefrontCatalogSkeletonSliver extends StatelessWidget {
       sliver: SliverGrid.builder(
         gridDelegate: metrics.toGridDelegate(),
         itemCount: metrics.columns * 2,
-        itemBuilder: (_, _) => ShimmerSweep(
-          child: SkeletonBlock(height: skeletonHeight, radius: 16),
-        ),
+        itemBuilder: (_, _) =>
+            SkeletonBlock(height: skeletonHeight, radius: 16),
       ),
     );
   }
