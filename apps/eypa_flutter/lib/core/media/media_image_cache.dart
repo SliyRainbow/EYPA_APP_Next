@@ -70,7 +70,6 @@ class MediaImageCache {
   int _size = 0, _activeLoads = 0, _sequence = 0, _epoch = 0;
   bool _disposed = false;
   int get encodedBytes => _size;
-  int get activeLoads => _activeLoads;
   int get queuedLoads => _queue.length;
 
   MediaImageReference watch(
