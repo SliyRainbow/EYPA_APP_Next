@@ -34,6 +34,14 @@ class ModerationScreen extends StatefulWidget {
 
 class _ModerationScreenState extends State<ModerationScreen>
     with SingleTickerProviderStateMixin, SessionGenerationListenerMixin {
+  static const List<({String label, ModerationReportStatus? status})>
+  _reportFilters = [
+    (label: '全部', status: null),
+    (label: '待处理', status: ModerationReportStatus.open),
+    (label: '已受理', status: ModerationReportStatus.resolved),
+    (label: '已驳回', status: ModerationReportStatus.dismissed),
+  ];
+
   late final ModerationViewModel _model;
   late final TabController _tabs;
 
@@ -50,14 +58,13 @@ class _ModerationScreenState extends State<ModerationScreen>
       length: 2,
       vsync: this,
       initialIndex: widget.initialTab.clamp(0, 1),
-    );
-    if (widget.session.isLoggedIn) {
-      unawaited(_model.loadAll());
-    }
+    )..addListener(_handleTabChanged);
+    _loadActiveTab();
   }
 
   @override
   void dispose() {
+    _tabs.removeListener(_handleTabChanged);
     _tabs.dispose();
     _model.dispose();
     super.dispose();
@@ -65,9 +72,25 @@ class _ModerationScreenState extends State<ModerationScreen>
 
   @override
   void onSessionGenerationChanged() {
-    if (widget.session.isLoggedIn) {
-      unawaited(_model.loadAll());
-    }
+    _loadActiveTab();
+  }
+
+  void _loadActiveTab() {
+    if (!widget.session.isLoggedIn) return;
+    unawaited(
+      _tabs.index == 0
+          ? _model.loadReports(refresh: true)
+          : _model.loadSanctions(),
+    );
+  }
+
+  void _handleTabChanged() {
+    if (!widget.session.isLoggedIn) return;
+    unawaited(
+      _tabs.index == 0
+          ? _model.ensureReportsLoaded()
+          : _model.ensureSanctionsLoaded(),
+    );
   }
 
   Future<void> _openAppealSheet(MySanction sanction) async {
@@ -103,7 +126,7 @@ class _ModerationScreenState extends State<ModerationScreen>
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return ListenableBuilder(
-      listenable: Listenable.merge([widget.session, _model]),
+      listenable: widget.session,
       builder: (context, _) {
         if (!widget.session.isLoggedIn) {
           return Scaffold(
@@ -129,7 +152,16 @@ class _ModerationScreenState extends State<ModerationScreen>
           ),
           body: TabBarView(
             controller: _tabs,
-            children: [_buildReportsTab(scheme), _buildSanctionsTab(scheme)],
+            children: [
+              ListenableBuilder(
+                listenable: _model.reportsListenable,
+                builder: (context, _) => _buildReportsTab(scheme),
+              ),
+              ListenableBuilder(
+                listenable: _model.sanctionsListenable,
+                builder: (context, _) => _buildSanctionsTab(scheme),
+              ),
+            ],
           ),
         );
       },
@@ -137,13 +169,6 @@ class _ModerationScreenState extends State<ModerationScreen>
   }
 
   Widget _buildReportsTab(ColorScheme scheme) {
-    final filters = <({String label, ModerationReportStatus? status})>[
-      (label: '全部', status: null),
-      (label: '待处理', status: ModerationReportStatus.open),
-      (label: '已受理', status: ModerationReportStatus.resolved),
-      (label: '已驳回', status: ModerationReportStatus.dismissed),
-    ];
-
     Widget content;
     if (_model.reportsLoading && !_model.reportsLoaded) {
       content = ShimmerSweep(
@@ -214,7 +239,7 @@ class _ModerationScreenState extends State<ModerationScreen>
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
               child: Row(
                 children: [
-                  for (final item in filters)
+                  for (final item in _reportFilters)
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
                       child: ChoiceChip(

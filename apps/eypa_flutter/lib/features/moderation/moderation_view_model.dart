@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import '../../core/auth/session.dart';
 import '../../core/auth/session_view_model.dart';
 import '../../core/utils/error_formatter.dart';
@@ -26,6 +28,25 @@ class ModerationViewModel extends SessionViewModel {
   bool _sanctionsLoaded = false;
   String? _sanctionsError;
   Set<String> _appealingIds = const {};
+  int _sanctionsRequestToken = 0;
+
+  final ValueNotifier<int> _reportsNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<int> _sanctionsNotifier = ValueNotifier<int>(0);
+
+  Listenable get reportsListenable => _reportsNotifier;
+  Listenable get sanctionsListenable => _sanctionsNotifier;
+
+  void _notifyReports() {
+    if (disposed) return;
+    _reportsNotifier.value++;
+    notifyListeners();
+  }
+
+  void _notifySanctions() {
+    if (disposed) return;
+    _sanctionsNotifier.value++;
+    notifyListeners();
+  }
 
   ModerationReportStatus? get reportFilter => _reportFilter;
   List<MyModerationReport> get reports => _reports;
@@ -42,7 +63,17 @@ class ModerationViewModel extends SessionViewModel {
   bool isAppealing(String sanctionId) => _appealingIds.contains(sanctionId);
 
   Future<void> loadAll() async {
-    await Future.wait([loadReports(refresh: true), loadSanctions()]);
+    await Future.wait([loadReports(refresh: true), loadSanctions(force: true)]);
+  }
+
+  Future<void> ensureReportsLoaded() async {
+    if (!isLoggedIn || _reportsLoaded || _reportsLoading) return;
+    await loadReports();
+  }
+
+  Future<void> ensureSanctionsLoaded() async {
+    if (!isLoggedIn || _sanctionsLoaded || _sanctionsLoading) return;
+    await loadSanctions();
   }
 
   Future<void> selectReportFilter(ModerationReportStatus? status) async {
@@ -54,7 +85,7 @@ class ModerationViewModel extends SessionViewModel {
   Future<void> loadReports({bool refresh = false}) async {
     if (!isLoggedIn) {
       _resetReports();
-      if (!disposed) notifyListeners();
+      _notifyReports();
       return;
     }
     if (!refresh && (_reportsLoading || _reportsLoadingMore)) return;
@@ -64,7 +95,7 @@ class ModerationViewModel extends SessionViewModel {
     _reportsLoading = true;
     _reportsLoadingMore = false;
     _reportsError = null;
-    if (!disposed) notifyListeners();
+    _notifyReports();
     try {
       final slice = await profiles.myReports(1, status: _reportFilter);
       if (disposed ||
@@ -78,7 +109,7 @@ class ModerationViewModel extends SessionViewModel {
       _reportsHasMore = slice.hasMore;
       _reportsLoaded = true;
       _reportsLoading = false;
-      notifyListeners();
+      _notifyReports();
     } catch (exception) {
       if (disposed ||
           opRevision != revision ||
@@ -88,7 +119,7 @@ class ModerationViewModel extends SessionViewModel {
       }
       _reportsError = formatUserError(exception, fallback: '加载举报记录失败，请稍后重试');
       _reportsLoading = false;
-      notifyListeners();
+      _notifyReports();
     }
   }
 
@@ -105,7 +136,7 @@ class ModerationViewModel extends SessionViewModel {
     final nextPage = _reportsPage + 1;
     _reportsLoadingMore = true;
     _reportsError = null;
-    if (!disposed) notifyListeners();
+    _notifyReports();
     try {
       final slice = await profiles.myReports(nextPage, status: _reportFilter);
       if (disposed ||
@@ -124,7 +155,7 @@ class ModerationViewModel extends SessionViewModel {
       _reportsPage = nextPage;
       _reportsHasMore = slice.hasMore;
       _reportsLoadingMore = false;
-      notifyListeners();
+      _notifyReports();
     } catch (exception) {
       if (disposed ||
           opRevision != revision ||
@@ -134,37 +165,45 @@ class ModerationViewModel extends SessionViewModel {
       }
       _reportsError = formatUserError(exception, fallback: '加载更多举报记录失败，请稍后重试');
       _reportsLoadingMore = false;
-      notifyListeners();
+      _notifyReports();
     }
   }
 
-  Future<void> loadSanctions() async {
+  Future<void> loadSanctions({bool force = false}) async {
     if (!isLoggedIn) {
       _resetSanctions();
-      if (!disposed) notifyListeners();
+      _notifySanctions();
       return;
     }
+    if (_sanctionsLoading && !force) return;
     final opRevision = revision;
     final owner = session.generation;
+    final token = ++_sanctionsRequestToken;
     _sanctionsLoading = true;
     _sanctionsError = null;
-    if (!disposed) notifyListeners();
+    _notifySanctions();
     try {
       final fetched = await profiles.mySanctions();
-      if (disposed || opRevision != revision || owner != session.generation) {
+      if (disposed ||
+          opRevision != revision ||
+          owner != session.generation ||
+          token != _sanctionsRequestToken) {
         return;
       }
       _sanctions = List.unmodifiable(fetched);
       _sanctionsLoaded = true;
       _sanctionsLoading = false;
-      notifyListeners();
+      _notifySanctions();
     } catch (exception) {
-      if (disposed || opRevision != revision || owner != session.generation) {
+      if (disposed ||
+          opRevision != revision ||
+          owner != session.generation ||
+          token != _sanctionsRequestToken) {
         return;
       }
       _sanctionsError = formatUserError(exception, fallback: '加载处罚记录失败，请稍后重试');
       _sanctionsLoading = false;
-      notifyListeners();
+      _notifySanctions();
     }
   }
 
@@ -180,7 +219,7 @@ class ModerationViewModel extends SessionViewModel {
     final opRevision = revision;
     final owner = session.generation;
     _appealingIds = {..._appealingIds, sanction.id};
-    if (!disposed) notifyListeners();
+    _notifySanctions();
     try {
       final created = await profiles.submitSanctionAppeal(
         sanctionId: sanction.id,
@@ -208,7 +247,7 @@ class ModerationViewModel extends SessionViewModel {
     } finally {
       if (!disposed && opRevision == revision && owner == session.generation) {
         _appealingIds = {..._appealingIds}..remove(sanction.id);
-        notifyListeners();
+        _notifySanctions();
       }
     }
   }
@@ -225,6 +264,7 @@ class ModerationViewModel extends SessionViewModel {
   }
 
   void _resetSanctions() {
+    _sanctionsRequestToken++;
     _sanctions = const [];
     _sanctionsLoading = false;
     _sanctionsLoaded = false;
@@ -237,5 +277,16 @@ class ModerationViewModel extends SessionViewModel {
     _reportFilter = null;
     _resetReports();
     _resetSanctions();
+    if (!disposed) {
+      _reportsNotifier.value++;
+      _sanctionsNotifier.value++;
+    }
+  }
+
+  @override
+  void dispose() {
+    _reportsNotifier.dispose();
+    _sanctionsNotifier.dispose();
+    super.dispose();
   }
 }

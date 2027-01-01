@@ -81,7 +81,10 @@ class _FakeModerationProfileRepository extends DemoProfileRepository {
   final List<MyModerationReport> reports;
   final List<MySanction> sanctions;
   final List<({String sanctionId, String reason})> submittedAppeals = [];
+  int myReportsCalls = 0;
+  int mySanctionsCalls = 0;
   bool paginateReports = false;
+  Future<List<MySanction>> Function()? onMySanctions;
   Future<SanctionAppealSummary> Function(String sanctionId, String reason)?
   onSubmitAppeal;
 
@@ -91,6 +94,7 @@ class _FakeModerationProfileRepository extends DemoProfileRepository {
     ModerationReportStatus? status,
     int size = 20,
   }) async {
+    myReportsCalls++;
     final filtered = reports
         .where((item) => status == null || item.status == status)
         .toList(growable: false);
@@ -107,8 +111,14 @@ class _FakeModerationProfileRepository extends DemoProfileRepository {
   }
 
   @override
-  Future<List<MySanction>> mySanctions({int limit = 50}) async =>
-      List.unmodifiable(sanctions);
+  Future<List<MySanction>> mySanctions({int limit = 50}) async {
+    mySanctionsCalls++;
+    final override = onMySanctions;
+    if (override != null) {
+      return override();
+    }
+    return List.unmodifiable(sanctions);
+  }
 
   @override
   Future<SanctionAppealSummary> submitSanctionAppeal({
@@ -184,6 +194,100 @@ void main() {
         expect(vm.sanctionsLoaded, isFalse);
       },
     );
+
+    test(
+      'deduplicates concurrent loadSanctions calls and drops stale forced responses',
+      () async {
+        final firstCompleter = Completer<List<MySanction>>();
+        final secondCompleter = Completer<List<MySanction>>();
+        final profiles = _FakeModerationProfileRepository();
+        profiles.onMySanctions = () => profiles.mySanctionsCalls == 1
+            ? firstCompleter.future
+            : secondCompleter.future;
+
+        final session = Session(AccountFixture(), MemoryTokenStore());
+        addTearDown(session.dispose);
+        await session.login('first', 'password');
+
+        final vm = ModerationViewModel(profiles, session);
+        addTearDown(vm.dispose);
+
+        // Two non-forced concurrent calls deduplicate into one repository call.
+        final firstFuture = vm.loadSanctions();
+        final duplicateFuture = vm.loadSanctions();
+        expect(profiles.mySanctionsCalls, 1);
+        expect(vm.sanctionsLoading, isTrue);
+
+        // A forced call supersedes the in-flight request with a newer token.
+        final forcedFuture = vm.loadSanctions(force: true);
+        expect(profiles.mySanctionsCalls, 2);
+
+        const newerSanctions = [
+          MySanction(
+            id: '7999',
+            type: 'MUTE',
+            reason: '最新处罚记录',
+            startsAt: '2026-12-30 10:00',
+            expiresAt: '2027-01-02 10:00',
+            active: true,
+          ),
+        ];
+        secondCompleter.complete(newerSanctions);
+        await forcedFuture;
+        expect(vm.sanctions.map((s) => s.id), ['7999']);
+        expect(vm.sanctionsLoading, isFalse);
+        expect(vm.sanctionsLoaded, isTrue);
+
+        // Resolving the stale first request must not overwrite newer state.
+        firstCompleter.complete(profiles.sanctions);
+        await Future.wait([firstFuture, duplicateFuture]);
+        expect(vm.sanctions.map((s) => s.id), ['7999']);
+      },
+    );
+
+    test(
+      'scopes report and sanction notifications while preserving ChangeNotifier compatibility',
+      () async {
+        final profiles = _FakeModerationProfileRepository();
+        final session = Session(AccountFixture(), MemoryTokenStore());
+        addTearDown(session.dispose);
+        await session.login('first', 'password');
+
+        final vm = ModerationViewModel(profiles, session);
+        addTearDown(vm.dispose);
+
+        var reportsEvents = 0;
+        var sanctionsEvents = 0;
+        var vmEvents = 0;
+        vm.reportsListenable.addListener(() => reportsEvents++);
+        vm.sanctionsListenable.addListener(() => sanctionsEvents++);
+        vm.addListener(() => vmEvents++);
+
+        await vm.ensureReportsLoaded();
+        expect(profiles.myReportsCalls, 1);
+        expect(reportsEvents, greaterThan(0));
+        expect(sanctionsEvents, 0);
+        expect(vmEvents, reportsEvents);
+
+        // Second ensureReportsLoaded is a no-op once loaded.
+        final reportsAfterLoad = reportsEvents;
+        await vm.ensureReportsLoaded();
+        expect(profiles.myReportsCalls, 1);
+        expect(reportsEvents, reportsAfterLoad);
+
+        await vm.ensureSanctionsLoaded();
+        expect(profiles.mySanctionsCalls, 1);
+        expect(reportsEvents, reportsAfterLoad);
+        expect(sanctionsEvents, greaterThan(0));
+        expect(vmEvents, reportsEvents + sanctionsEvents);
+
+        // Second ensureSanctionsLoaded is a no-op once loaded.
+        final sanctionsAfterLoad = sanctionsEvents;
+        await vm.ensureSanctionsLoaded();
+        expect(profiles.mySanctionsCalls, 1);
+        expect(sanctionsEvents, sanctionsAfterLoad);
+      },
+    );
   });
 
   group('ModerationScreen widget tests', () {
@@ -246,6 +350,94 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('待核实帖子内容'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'lazily loads sanctions only when switching from initialTab 0 and avoids refetch on switch back',
+      (tester) async {
+        final profiles = _FakeModerationProfileRepository();
+        final session = Session(AccountFixture(), MemoryTokenStore());
+        addTearDown(session.dispose);
+        await session.login('first', 'password');
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: ModerationScreen(
+              profiles: profiles,
+              session: session,
+              onLogin: () {},
+              initialTab: 0,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(profiles.myReportsCalls, 1);
+        expect(profiles.mySanctionsCalls, 0);
+        expect(find.text('恶意广告评论内容'), findsOneWidget);
+
+        // Switching to sanctions lazily fetches sanctions once.
+        await tester.tap(
+          find.byKey(const ValueKey('moderation-tab-sanctions')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(profiles.myReportsCalls, 1);
+        expect(profiles.mySanctionsCalls, 1);
+        expect(find.text('处罚原因：评论区不当言论'), findsOneWidget);
+
+        // Switching back to reports does not refetch.
+        await tester.tap(find.byKey(const ValueKey('moderation-tab-reports')));
+        await tester.pumpAndSettle();
+
+        expect(profiles.myReportsCalls, 1);
+        expect(profiles.mySanctionsCalls, 1);
+      },
+    );
+
+    testWidgets(
+      'lazily loads reports only when switching from initialTab 1 and avoids refetch on switch back',
+      (tester) async {
+        final profiles = _FakeModerationProfileRepository();
+        final session = Session(AccountFixture(), MemoryTokenStore());
+        addTearDown(session.dispose);
+        await session.login('first', 'password');
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: ModerationScreen(
+              profiles: profiles,
+              session: session,
+              onLogin: () {},
+              initialTab: 1,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(profiles.mySanctionsCalls, 1);
+        expect(profiles.myReportsCalls, 0);
+        expect(find.text('处罚原因：评论区不当言论'), findsOneWidget);
+
+        // Switching to reports lazily fetches reports once.
+        await tester.tap(find.byKey(const ValueKey('moderation-tab-reports')));
+        await tester.pumpAndSettle();
+
+        expect(profiles.mySanctionsCalls, 1);
+        expect(profiles.myReportsCalls, 1);
+        expect(find.text('恶意广告评论内容'), findsOneWidget);
+
+        // Switching back to sanctions does not refetch.
+        await tester.tap(
+          find.byKey(const ValueKey('moderation-tab-sanctions')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(profiles.mySanctionsCalls, 1);
+        expect(profiles.myReportsCalls, 1);
       },
     );
 
