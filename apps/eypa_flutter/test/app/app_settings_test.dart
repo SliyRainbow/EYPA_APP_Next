@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:eypa/app/app_settings.dart';
 import 'package:eypa/domain/models/literature.dart';
@@ -7,6 +8,9 @@ import 'package:flutter_test/flutter_test.dart';
 class _CountingPreferencesStore implements PreferencesStore {
   String? _value;
   int writeCount = 0;
+  final Completer<void> _firstWrite = Completer<void>();
+
+  Future<void> get onFirstWrite => _firstWrite.future;
 
   @override
   Future<String?> read() async => _value;
@@ -15,6 +19,9 @@ class _CountingPreferencesStore implements PreferencesStore {
   Future<void> write(String json) async {
     writeCount++;
     _value = json;
+    if (!_firstWrite.isCompleted) {
+      _firstWrite.complete();
+    }
   }
 }
 
@@ -58,7 +65,7 @@ void main() {
           const Duration(seconds: 25),
         );
 
-        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await store.onFirstWrite.timeout(const Duration(seconds: 5));
         expect(store.writeCount, 1);
 
         final restored = AppSettings(store: store);
