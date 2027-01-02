@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../design_system/components/media_image.dart';
@@ -11,30 +12,50 @@ import 'storefront_filter_sheet.dart';
 class MallViewModel extends StorefrontCatalogViewModel {
   MallViewModel(super.repository, {super.session});
 
-  List<ProductCategory> categories = const [];
+  List<ProductCategory> _categories = const [];
+  List<ProductCategory> _rootCategories = const [];
+  List<ProductCategory> _activeChildCategories = const [];
   StorefrontDiscovery discovery = StorefrontDiscovery();
-  List<String> suggestions = const [];
-  int? selectedRootCategoryId;
+  final ValueNotifier<List<String>> _suggestionsNotifier = ValueNotifier(
+    const [],
+  );
+  int? _selectedRootCategoryId;
   int? _categoryId;
   bool _categoriesLoaded = false;
   bool _discoveryLoaded = false;
   bool _metaLoading = false;
   int _suggestRev = 0;
 
+  List<ProductCategory> get categories => _categories;
+  int? get selectedRootCategoryId => _selectedRootCategoryId;
   int? get categoryId => _categoryId;
+
+  ValueListenable<List<String>> get suggestionsListenable =>
+      _suggestionsNotifier;
+  List<String> get suggestions => _suggestionsNotifier.value;
 
   @override
   int? get catalogCategoryId => _categoryId;
 
-  List<ProductCategory> get rootCategories =>
-      categories.where((c) => c.parentId == null).toList(growable: false);
+  List<ProductCategory> get rootCategories => _rootCategories;
 
-  List<ProductCategory> get activeChildCategories {
-    final rootId = selectedRootCategoryId;
-    if (rootId == null) return const [];
-    return categories
-        .where((c) => c.parentId == rootId)
-        .toList(growable: false);
+  List<ProductCategory> get activeChildCategories => _activeChildCategories;
+
+  void _rebuildRootCategories() {
+    final roots = _categories.where((c) => c.parentId == null).toList();
+    _rootCategories = roots.isEmpty ? const [] : List.unmodifiable(roots);
+  }
+
+  void _rebuildActiveChildCategories() {
+    final rootId = _selectedRootCategoryId;
+    if (rootId == null) {
+      _activeChildCategories = const [];
+      return;
+    }
+    final children = _categories.where((c) => c.parentId == rootId).toList();
+    _activeChildCategories = children.isEmpty
+        ? const []
+        : List.unmodifiable(children);
   }
 
   Future<void> initialize() async {
@@ -53,7 +74,9 @@ class MallViewModel extends StorefrontCatalogViewModel {
         try {
           final loaded = await repository.categories();
           if (isClosed) return;
-          categories = List.unmodifiable(loaded);
+          _categories = List.unmodifiable(loaded);
+          _rebuildRootCategories();
+          _rebuildActiveChildCategories();
           _categoriesLoaded = true;
           changed = true;
         } catch (_) {
@@ -84,18 +107,22 @@ class MallViewModel extends StorefrontCatalogViewModel {
 
   Future<void> selectRootCategory(int? rootId) {
     if (isClosed) return Future.value();
-    if (selectedRootCategoryId == rootId && _categoryId == rootId) {
+    if (_selectedRootCategoryId == rootId && _categoryId == rootId) {
       return Future.value();
     }
-    selectedRootCategoryId = rootId;
+    final rootChanged = _selectedRootCategoryId != rootId;
+    _selectedRootCategoryId = rootId;
     _categoryId = rootId;
+    if (rootChanged) {
+      _rebuildActiveChildCategories();
+    }
     notifyListeners();
     return refresh(discard: true);
   }
 
   Future<void> selectChildCategory(int? childId) {
     if (isClosed) return Future.value();
-    final effective = childId ?? selectedRootCategoryId;
+    final effective = childId ?? _selectedRootCategoryId;
     if (_categoryId == effective) return Future.value();
     _categoryId = effective;
     notifyListeners();
@@ -107,18 +134,24 @@ class MallViewModel extends StorefrontCatalogViewModel {
     final trimmed = raw.trim();
     final rev = ++_suggestRev;
     if (trimmed.isEmpty) {
-      if (suggestions.isNotEmpty) {
-        suggestions = const [];
-        notifyListeners();
+      if (_suggestionsNotifier.value.isNotEmpty) {
+        _suggestionsNotifier.value = const [];
       }
       return;
     }
     try {
       final loaded = await repository.searchSuggestions(trimmed);
       if (isClosed || rev != _suggestRev) return;
-      suggestions = List.unmodifiable(loaded);
-      notifyListeners();
+      _suggestionsNotifier.value = loaded.isEmpty
+          ? const []
+          : List.unmodifiable(loaded);
     } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _suggestionsNotifier.dispose();
+    super.dispose();
   }
 }
 
@@ -180,108 +213,105 @@ class _MallScreenState extends State<MallScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return ListenableBuilder(
-      listenable: widget.model,
-      builder: (context, _) {
-        final model = widget.model;
-        final roots = model.rootCategories;
-        final children = model.activeChildCategories;
-        final showPromotions =
-            !_catalogController.searching &&
-            model.categoryId == null &&
-            model.keyword == null &&
-            model.filter.isEmpty &&
-            model.discovery.promotions.isNotEmpty;
+    final model = widget.model;
 
-        return Scaffold(
-          appBar: AppBar(
-            automaticallyImplyLeading: false,
-            titleSpacing: 16,
-            title: _catalogController.searching
-                ? SearchBar(
-                    key: const ValueKey('mall-search-bar'),
-                    controller: _catalogController.searchController,
-                    autoFocus: true,
-                    hintText: '搜索手办、色纸、立牌周边…',
-                    constraints: const BoxConstraints(minHeight: 42),
-                    leading: const Icon(Icons.search, size: 19),
-                    onChanged: _catalogController.onSearchChanged,
-                    onSubmitted: model.applyKeyword,
-                  )
-                : Row(
-                    children: [
-                      const Text('商城'),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Material(
-                          color: scheme.surfaceContainerHigh.withValues(
-                            alpha: 0.72,
+    return Scaffold(
+      appBar: AppBar(
+        automaticallyImplyLeading: false,
+        titleSpacing: 16,
+        title: _catalogController.searching
+            ? SearchBar(
+                key: const ValueKey('mall-search-bar'),
+                controller: _catalogController.searchController,
+                autoFocus: true,
+                hintText: '搜索手办、色纸、立牌周边…',
+                constraints: const BoxConstraints(minHeight: 42),
+                leading: const Icon(Icons.search, size: 19),
+                onChanged: _catalogController.onSearchChanged,
+                onSubmitted: model.applyKeyword,
+              )
+            : Row(
+                children: [
+                  const Text('商城'),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Material(
+                      color: scheme.surfaceContainerHigh.withValues(
+                        alpha: 0.72,
+                      ),
+                      borderRadius: BorderRadius.circular(999),
+                      child: InkWell(
+                        key: const ValueKey('mall-search-trigger'),
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: () => setState(_catalogController.openSearch),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 7,
                           ),
-                          borderRadius: BorderRadius.circular(999),
-                          child: InkWell(
-                            key: const ValueKey('mall-search-trigger'),
-                            borderRadius: BorderRadius.circular(999),
-                            onTap: () =>
-                                setState(_catalogController.openSearch),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 7,
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.search_rounded,
+                                size: 16,
+                                color: scheme.onSurfaceVariant,
                               ),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    Icons.search_rounded,
-                                    size: 16,
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text(
-                                      model.keyword ?? '搜索同人谷子、手办…',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w400,
-                                        color: scheme.onSurfaceVariant,
-                                      ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: ListenableBuilder(
+                                  listenable: model,
+                                  builder: (context, _) => Text(
+                                    model.keyword ?? '搜索同人谷子、手办…',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w400,
+                                      color: scheme.onSurfaceVariant,
                                     ),
                                   ),
-                                ],
+                                ),
                               ),
-                            ),
+                            ],
                           ),
                         ),
                       ),
-                    ],
+                    ),
                   ),
-            actions: [
-              if (_catalogController.searching)
-                TextButton(onPressed: _closeSearch, child: const Text('取消'))
-              else ...[
-                IconButton(
-                  tooltip: '购物车',
-                  onPressed: widget.onOpenCart,
-                  icon: const Icon(Icons.shopping_cart_outlined),
-                ),
-                IconButton(
-                  tooltip: '我的订单',
-                  onPressed: widget.onOpenOrders,
-                  icon: const Icon(Icons.receipt_long_outlined),
-                ),
-              ],
-            ],
-          ),
-          body: Column(
-            children: [
-              if (_catalogController.searching && model.suggestions.isNotEmpty)
-                SingleChildScrollView(
+                ],
+              ),
+        actions: [
+          if (_catalogController.searching)
+            TextButton(onPressed: _closeSearch, child: const Text('取消'))
+          else ...[
+            IconButton(
+              tooltip: '购物车',
+              onPressed: widget.onOpenCart,
+              icon: const Icon(Icons.shopping_cart_outlined),
+            ),
+            IconButton(
+              tooltip: '我的订单',
+              onPressed: widget.onOpenOrders,
+              icon: const Icon(Icons.receipt_long_outlined),
+            ),
+          ],
+        ],
+      ),
+      body: Column(
+        children: [
+          if (_catalogController.searching)
+            ValueListenableBuilder<List<String>>(
+              valueListenable: model.suggestionsListenable,
+              builder: (context, suggestions, _) {
+                if (suggestions.isEmpty) {
+                  return const SizedBox.shrink();
+                }
+                return SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.fromLTRB(10, 2, 10, 6),
                   child: Row(
                     children: [
-                      for (final tip in model.suggestions.take(6))
+                      for (final tip in suggestions.take(6))
                         Padding(
                           padding: const EdgeInsets.only(right: 6),
                           child: ActionChip(
@@ -295,28 +325,48 @@ class _MallScreenState extends State<MallScreen> {
                         ),
                     ],
                   ),
-                ),
-              _buildFilterToolbar(theme, scheme, roots, children),
-              Expanded(
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 1160),
-                    child: RefreshIndicator(
-                      onRefresh: model.initialize,
-                      child: _buildStorefrontBody(
-                        context,
-                        theme,
-                        scheme,
-                        showPromotions: showPromotions,
+                );
+              },
+            ),
+          Expanded(
+            child: ListenableBuilder(
+              listenable: model,
+              builder: (context, _) {
+                final roots = model.rootCategories;
+                final children = model.activeChildCategories;
+                final showPromotions =
+                    !_catalogController.searching &&
+                    model.categoryId == null &&
+                    model.keyword == null &&
+                    model.filter.isEmpty &&
+                    model.discovery.promotions.isNotEmpty;
+
+                return Column(
+                  children: [
+                    _buildFilterToolbar(theme, scheme, roots, children),
+                    Expanded(
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 1160),
+                          child: RefreshIndicator(
+                            onRefresh: model.initialize,
+                            child: _buildStorefrontBody(
+                              context,
+                              theme,
+                              scheme,
+                              showPromotions: showPromotions,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
-              ),
-            ],
+                  ],
+                );
+              },
+            ),
           ),
-        );
-      },
+        ],
+      ),
     );
   }
 
