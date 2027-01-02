@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../../app/app_settings.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/clipboard_utils.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/app_system_ui.dart';
 import '../../design_system/components/content_report_dialog.dart';
 import '../../design_system/components/media_image.dart';
@@ -594,9 +595,7 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
   Future<void> _retryReactions() async {
     await widget.model.refreshReactions();
     if (mounted && widget.model.reactionsFailed) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('互动状态暂不可用，请稍后重试')));
+      showAppSnackBar(context, '互动状态暂不可用，请稍后重试');
     }
   }
 
@@ -633,9 +632,7 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
 
   void _showActionError() {
     if (mounted && widget.model.actionError != null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(widget.model.actionError!)));
+      showAppSnackBar(context, widget.model.actionError!);
     }
   }
 
@@ -690,9 +687,7 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
       onSubmit: widget.model.reportResource,
     );
     if (mounted && ok) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('举报已提交')));
+      showAppSnackBar(context, '举报已提交');
     }
   }
 

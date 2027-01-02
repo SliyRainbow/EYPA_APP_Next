@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/utils/clipboard_utils.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../platform/sharing/share_service.dart';
 
 Future<void> showResourceShareSheet(
@@ -18,9 +19,7 @@ Future<void> showResourceShareSheet(
         _ResourceShareSheet(title: title, url: url, sharing: sharing),
   );
   if (copied == true && context.mounted) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('链接已复制')));
+    showAppSnackBar(context, '链接已复制');
   }
 }
 

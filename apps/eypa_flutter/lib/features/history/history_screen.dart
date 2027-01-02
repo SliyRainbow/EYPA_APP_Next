@@ -6,6 +6,7 @@ import '../../core/media/media_image_cache.dart';
 import '../../core/paging/paged_list_view_model.dart';
 import '../../core/utils/debouncer.dart';
 import '../../core/utils/error_formatter.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/components/confirm_dialog.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/paged_list.dart';
@@ -172,12 +173,9 @@ class _HistoryScreenState extends State<HistoryScreen>
     } catch (exception) {
       if (!mounted || owner != widget.session.generation) return;
       setState(() => _privacy = previous);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            formatUserError(exception, fallback: '更新浏览历史设置失败，请稍后重试'),
-          ),
-        ),
+      showAppSnackBar(
+        context,
+        formatUserError(exception, fallback: '更新浏览历史设置失败，请稍后重试'),
       );
     } finally {
       if (mounted && owner == widget.session.generation) {
@@ -245,10 +243,9 @@ class _HistoryScreenState extends State<HistoryScreen>
       if (mounted) await _list.refresh();
     } catch (exception) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(formatUserError(exception, fallback: '删除记录失败，请稍后重试')),
-          ),
+        showAppSnackBar(
+          context,
+          formatUserError(exception, fallback: '删除记录失败，请稍后重试'),
         );
       }
     }
@@ -268,12 +265,9 @@ class _HistoryScreenState extends State<HistoryScreen>
       if (mounted) await _list.refresh(discard: true);
     } catch (exception) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              formatUserError(exception, fallback: '清空浏览历史失败，请稍后重试'),
-            ),
-          ),
+        showAppSnackBar(
+          context,
+          formatUserError(exception, fallback: '清空浏览历史失败，请稍后重试'),
         );
       }
     } finally {
