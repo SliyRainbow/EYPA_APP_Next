@@ -27,6 +27,23 @@ String? formatDurationMs(
   return '$minutes:$seconds';
 }
 
+/// Formats a playback [duration] as `MM:SS` (or `M:SS` when [padMinutes] is
+/// `false`), truncating sub-second precision and clamping total seconds to
+/// `[0, maxSeconds]`.
+String formatPlaybackDuration(
+  Duration duration, {
+  bool padMinutes = true,
+  int maxSeconds = 359999,
+}) {
+  final totalSeconds = duration.inSeconds.clamp(0, maxSeconds);
+  final minutes = (totalSeconds ~/ 60).toString().padLeft(
+    padMinutes ? 2 : 1,
+    '0',
+  );
+  final seconds = (totalSeconds % 60).toString().padLeft(2, '0');
+  return '$minutes:$seconds';
+}
+
 /// Formats [value] compactly, using `万` (ten-thousands) for values >= 10,000.
 String formatCompactNumber(int value) =>
     value < 10000 ? '$value' : '${(value / 10000).toStringAsFixed(1)}万';

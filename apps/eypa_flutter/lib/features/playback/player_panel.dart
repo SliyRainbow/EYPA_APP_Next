@@ -1,7 +1,10 @@
 import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
+import '../../core/utils/formatters.dart';
 import '../../domain/models/danmaku_settings.dart';
 import '../../domain/models/resource.dart';
 import '../../platform/playback/playback_adapter.dart';
@@ -1019,11 +1022,6 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
     _hud.value = null;
   }
 
-  static String _time(Duration time) {
-    final totalSeconds = time.inSeconds.clamp(0, 359999);
-    return '${totalSeconds ~/ 60}:${(totalSeconds % 60).toString().padLeft(2, '0')}';
-  }
-
   static String _speedLabel(double speed) {
     if ((speed - 1.0).abs() < 0.01) return '倍速';
     final fixed = speed == speed.roundToDouble()
@@ -1461,7 +1459,7 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                 ? Icons.fast_forward_rounded
                 : Icons.fast_rewind_rounded,
             text:
-                '${_time(Duration(milliseconds: previewMs.round()))} / ${_time(widget.player.duration)} (${sign}s)',
+                '${formatPlaybackDuration(Duration(milliseconds: previewMs.round()), padMinutes: false)} / ${formatPlaybackDuration(widget.player.duration, padMinutes: false)} (${sign}s)',
             topAligned: false,
           );
         },
@@ -1680,8 +1678,10 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
           _dragPositionMs.value = null;
           _scheduleHide();
         },
-        semanticFormatterCallback: (value) =>
-            _time(Duration(milliseconds: value.round())),
+        semanticFormatterCallback: (value) => formatPlaybackDuration(
+          Duration(milliseconds: value.round()),
+          padMinutes: false,
+        ),
       ),
     );
   }
@@ -1695,9 +1695,9 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
           : player.position;
       return Row(
         children: [
-          Text(_time(displayPos)),
+          Text(formatPlaybackDuration(displayPos, padMinutes: false)),
           Expanded(child: _buildSliderWidget(player)),
-          Text(_time(player.duration)),
+          Text(formatPlaybackDuration(player.duration, padMinutes: false)),
         ],
       );
     },
@@ -2741,7 +2741,7 @@ class _VideoStageCoreState extends State<_VideoStageCore> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
-                            '已续播至 ${_time(resumedAt)}',
+                            '已续播至 ${formatPlaybackDuration(resumedAt, padMinutes: false)}',
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 12,

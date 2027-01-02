@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+
 import '../../core/media/media_image_cache.dart';
+import '../../core/utils/formatters.dart';
 import '../../design_system/components/media_image.dart';
 import '../../domain/models/resource.dart';
 import 'retained_media_stage_pager.dart';
@@ -45,14 +47,6 @@ class GameShowcaseStrip extends StatelessWidget {
   String _trailerLabel(GameShowcaseMedia item, int trailerIndex) {
     if (item.label.isNotEmpty) return item.label;
     return _totalTrailers > 1 ? '宣传视频 ${trailerIndex + 1}' : '宣传视频';
-  }
-
-  String? _formatDuration(int? durationMs) {
-    if (durationMs == null || durationMs <= 0) return null;
-    final totalSeconds = durationMs ~/ 1000;
-    final minutes = totalSeconds ~/ 60;
-    final seconds = totalSeconds % 60;
-    return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
   }
 
   Widget _buildPosterBackground(
@@ -108,7 +102,10 @@ class GameShowcaseStrip extends StatelessWidget {
 
     final trailerIndex = _trailerIndexFor(index);
     final label = _trailerLabel(item, trailerIndex);
-    final duration = _formatDuration(item.durationMs);
+    final durationMs = item.durationMs;
+    final duration = durationMs == null || durationMs <= 0
+        ? null
+        : formatPlaybackDuration(Duration(milliseconds: durationMs));
     return InkWell(
       key: ValueKey('game-showcase-stage-$index'),
       onTap: () => onOpenTrailer(trailerIndex),
