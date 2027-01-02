@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math';
 import '../../core/network/api_client.dart';
+import '../../core/utils/random_hex.dart';
 import '../../domain/models/resource.dart';
 import '../../domain/repositories/resource_repository.dart';
 import '../../platform/messaging/message_socket.dart';
@@ -24,11 +24,7 @@ class NextVideoRoomGateway implements VideoEpisodeRoomGateway {
   final Duration timeout;
   late final String _deviceId = _generateDeviceId();
 
-  static String _generateDeviceId() {
-    final random = Random.secure();
-    final bytes = List<int>.generate(12, (_) => random.nextInt(256));
-    return 'eypa-${bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join()}';
-  }
+  static String _generateDeviceId() => 'eypa-${randomHexToken(12)}';
 
   @override
   VideoEpisodeRoomSession connectEpisodeRoom(int episodeId) =>
