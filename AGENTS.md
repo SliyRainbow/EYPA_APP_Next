@@ -11,7 +11,7 @@
 - All platforms use the unified application identifier `com.eypa.app`. Android production release builds (`prodRelease`) require the existing external release keystore and must never fall back to debug signing.
 - Required shared checks (matching `.github/workflows/flutter.yml`):
   - From repo root:
-    - `node tools/check_version_parity.cjs` (CI enforces parity between `tools/version.json` and `apps/eypa_flutter/pubspec.yaml`, and between `tools/toolchains.json` `android.agp`/`android.gradle` and `apps/eypa_flutter/android/settings.gradle.kts` / `apps/eypa_flutter/android/gradle/wrapper/gradle-wrapper.properties`)
+    - `node tools/check_version_parity.cjs` (CI enforces parity between `tools/version.json` and `apps/eypa_flutter/pubspec.yaml`, and between `tools/toolchains.json` `android.agp`/`android.gradle`/`android.kotlin`/`video_player_ohos.revision` and `apps/eypa_flutter/android/settings.gradle.kts` / `apps/eypa_flutter/android/gradle/wrapper/gradle-wrapper.properties` / `apps/eypa_flutter/pubspec.yaml`)
     - `node --test tools/harmony_signing.test.cjs tools/harmony_plugins.test.cjs tools/audit_dependencies.test.cjs tools/version_parity.test.cjs tools/branch_protection.test.cjs`
     - `node tools/audit_dependencies.cjs` (OSV dependency audit across `pubspec.lock`, `pubspec.ohos.lock`, and Android Gradle dependencies; time-bounded non-applicable advisories live in `tools/dependency-exposure.json`)
   - From `apps/eypa_flutter`:
