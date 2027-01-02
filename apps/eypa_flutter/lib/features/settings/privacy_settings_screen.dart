@@ -4,6 +4,7 @@ import '../../core/auth/session.dart';
 import '../../core/auth/session_generation_listener_mixin.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/error_formatter.dart';
+import '../../design_system/app_theme.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../design_system/components/user_avatar.dart';
@@ -191,146 +192,196 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen>
                 constraints: const BoxConstraints(maxWidth: 720),
                 child: RefreshIndicator(
                   onRefresh: _load,
-                  child: ListView(
-                    padding: const EdgeInsets.all(20),
-                    children: [
-                      Text('私信接收权限', style: theme.textTheme.titleLarge),
-                      const SizedBox(height: 12),
-                      SettingsSectionCard(
-                        child: Column(
+                  child: CustomScrollView(
+                    slivers: [
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(
+                          20,
+                          20,
+                          20,
+                          _blocked.isEmpty ? 20 : 0,
+                        ),
+                        sliver: SliverList.list(
                           children: [
-                            for (final policy in DirectMessagePolicy.values)
-                              ListTile(
-                                title: Text(policy.label),
-                                trailing: _privacy.directMessagePolicy == policy
-                                    ? Icon(Icons.check, color: scheme.primary)
-                                    : null,
-                                selected:
-                                    _privacy.directMessagePolicy == policy,
-                                onTap: _saving
-                                    ? null
-                                    : () => _updatePrivacy(
-                                        _privacy.copyWith(
-                                          directMessagePolicy: policy,
-                                        ),
-                                      ),
-                              ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 24),
-                      Text('主页与资料可见性', style: theme.textTheme.titleLarge),
-                      const SizedBox(height: 12),
-                      SettingsSectionCard(
-                        child: Column(
-                          children: [
-                            for (final level in ProfileVisibilityLevel.values)
-                              ListTile(
-                                title: Text(level.label),
-                                trailing: _privacy.profileVisibility == level
-                                    ? Icon(Icons.check, color: scheme.primary)
-                                    : null,
-                                selected: _privacy.profileVisibility == level,
-                                onTap: _saving
-                                    ? null
-                                    : () => _updatePrivacy(
-                                        _privacy.copyWith(
-                                          profileVisibility: level,
-                                        ),
-                                      ),
-                              ),
-                            const Divider(height: 1),
-                            SwitchListTile(
-                              title: const Text('公开我的关注列表'),
-                              value: _privacy.followingListPublic,
-                              onChanged: _saving
-                                  ? null
-                                  : (val) => _updatePrivacy(
-                                      _privacy.copyWith(
-                                        followingListPublic: val,
-                                      ),
+                            Text('私信接收权限', style: theme.textTheme.titleLarge),
+                            const SizedBox(height: 12),
+                            SettingsSectionCard(
+                              child: Column(
+                                children: [
+                                  for (final policy
+                                      in DirectMessagePolicy.values)
+                                    ListTile(
+                                      title: Text(policy.label),
+                                      trailing:
+                                          _privacy.directMessagePolicy == policy
+                                          ? Icon(
+                                              Icons.check,
+                                              color: scheme.primary,
+                                            )
+                                          : null,
+                                      selected:
+                                          _privacy.directMessagePolicy ==
+                                          policy,
+                                      onTap: _saving
+                                          ? null
+                                          : () => _updatePrivacy(
+                                              _privacy.copyWith(
+                                                directMessagePolicy: policy,
+                                              ),
+                                            ),
                                     ),
-                            ),
-                            SwitchListTile(
-                              title: const Text('公开我的粉丝列表'),
-                              value: _privacy.followerListPublic,
-                              onChanged: _saving
-                                  ? null
-                                  : (val) => _updatePrivacy(
-                                      _privacy.copyWith(
-                                        followerListPublic: val,
-                                      ),
-                                    ),
-                            ),
-                            SwitchListTile(
-                              title: const Text('公开生日（仅月日）'),
-                              value: _privacy.birthdayPublic,
-                              onChanged: _saving
-                                  ? null
-                                  : (val) => _updatePrivacy(
-                                      _privacy.copyWith(birthdayPublic: val),
-                                    ),
-                            ),
-                            SwitchListTile(
-                              title: const Text('公开我的默认收藏夹'),
-                              value:
-                                  _collectionVisibility ==
-                                  CollectionVisibility.publicCollection,
-                              onChanged: _saving
-                                  ? null
-                                  : (val) => _updateCollectionVisibility(
-                                      val
-                                          ? CollectionVisibility
-                                                .publicCollection
-                                          : CollectionVisibility
-                                                .privateCollection,
-                                    ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 24),
-                      Text('推荐与兴趣偏好', style: theme.textTheme.titleLarge),
-                      const SizedBox(height: 12),
-                      SettingsSectionCard(
-                        child: ListTile(
-                          key: const ValueKey('privacy-feed-preferences-entry'),
-                          leading: const Icon(Icons.tune_outlined),
-                          title: const Text('兴趣与推荐偏好'),
-                          subtitle: const Text('管理兴趣标签与不想看的作品、作者和标签'),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () => Navigator.of(context).push<void>(
-                            MaterialPageRoute(
-                              builder: (_) => FeedPreferencesScreen(
-                                resources: widget.resources,
-                                session: widget.session,
-                                images: widget.images,
-                                onLogin: widget.onLogin,
+                                ],
                               ),
                             ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 24),
-                      Text(
-                        '黑名单 (${_blocked.length})',
-                        style: theme.textTheme.titleLarge,
-                      ),
-                      const SizedBox(height: 12),
-                      SettingsSectionCard(
-                        child: _blocked.isEmpty
-                            ? Padding(
-                                padding: const EdgeInsets.all(20),
-                                child: Text(
-                                  '暂无拉黑用户',
-                                  style: theme.textTheme.bodyMedium?.copyWith(
-                                    color: scheme.onSurfaceVariant,
+                            const SizedBox(height: 24),
+                            Text('主页与资料可见性', style: theme.textTheme.titleLarge),
+                            const SizedBox(height: 12),
+                            SettingsSectionCard(
+                              child: Column(
+                                children: [
+                                  for (final level
+                                      in ProfileVisibilityLevel.values)
+                                    ListTile(
+                                      title: Text(level.label),
+                                      trailing:
+                                          _privacy.profileVisibility == level
+                                          ? Icon(
+                                              Icons.check,
+                                              color: scheme.primary,
+                                            )
+                                          : null,
+                                      selected:
+                                          _privacy.profileVisibility == level,
+                                      onTap: _saving
+                                          ? null
+                                          : () => _updatePrivacy(
+                                              _privacy.copyWith(
+                                                profileVisibility: level,
+                                              ),
+                                            ),
+                                    ),
+                                  const Divider(height: 1),
+                                  SwitchListTile(
+                                    title: const Text('公开我的关注列表'),
+                                    value: _privacy.followingListPublic,
+                                    onChanged: _saving
+                                        ? null
+                                        : (val) => _updatePrivacy(
+                                            _privacy.copyWith(
+                                              followingListPublic: val,
+                                            ),
+                                          ),
+                                  ),
+                                  SwitchListTile(
+                                    title: const Text('公开我的粉丝列表'),
+                                    value: _privacy.followerListPublic,
+                                    onChanged: _saving
+                                        ? null
+                                        : (val) => _updatePrivacy(
+                                            _privacy.copyWith(
+                                              followerListPublic: val,
+                                            ),
+                                          ),
+                                  ),
+                                  SwitchListTile(
+                                    title: const Text('公开生日（仅月日）'),
+                                    value: _privacy.birthdayPublic,
+                                    onChanged: _saving
+                                        ? null
+                                        : (val) => _updatePrivacy(
+                                            _privacy.copyWith(
+                                              birthdayPublic: val,
+                                            ),
+                                          ),
+                                  ),
+                                  SwitchListTile(
+                                    title: const Text('公开我的默认收藏夹'),
+                                    value:
+                                        _collectionVisibility ==
+                                        CollectionVisibility.publicCollection,
+                                    onChanged: _saving
+                                        ? null
+                                        : (val) => _updateCollectionVisibility(
+                                            val
+                                                ? CollectionVisibility
+                                                      .publicCollection
+                                                : CollectionVisibility
+                                                      .privateCollection,
+                                          ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 24),
+                            Text('推荐与兴趣偏好', style: theme.textTheme.titleLarge),
+                            const SizedBox(height: 12),
+                            SettingsSectionCard(
+                              child: ListTile(
+                                key: const ValueKey(
+                                  'privacy-feed-preferences-entry',
+                                ),
+                                leading: const Icon(Icons.tune_outlined),
+                                title: const Text('兴趣与推荐偏好'),
+                                subtitle: const Text('管理兴趣标签与不想看的作品、作者和标签'),
+                                trailing: const Icon(Icons.chevron_right),
+                                onTap: () => Navigator.of(context).push<void>(
+                                  MaterialPageRoute(
+                                    builder: (_) => FeedPreferencesScreen(
+                                      resources: widget.resources,
+                                      session: widget.session,
+                                      images: widget.images,
+                                      onLogin: widget.onLogin,
+                                    ),
                                   ),
                                 ),
-                              )
-                            : Column(
-                                children: [
-                                  for (final user in _blocked)
+                              ),
+                            ),
+                            const SizedBox(height: 24),
+                            Text(
+                              '黑名单 (${_blocked.length})',
+                              style: theme.textTheme.titleLarge,
+                            ),
+                            const SizedBox(height: 12),
+                            if (_blocked.isEmpty)
+                              SettingsSectionCard(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(20),
+                                  child: Text(
+                                    '暂无拉黑用户',
+                                    style: theme.textTheme.bodyMedium?.copyWith(
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (_blocked.isNotEmpty)
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                          sliver: SliverList.builder(
+                            itemCount: _blocked.length,
+                            itemBuilder: (context, index) {
+                              final user = _blocked[index];
+                              final isFirst = index == 0;
+                              final isLast = index == _blocked.length - 1;
+                              const corner = Radius.circular(20);
+                              final borderRadius = BorderRadius.vertical(
+                                top: isFirst ? corner : Radius.zero,
+                                bottom: isLast ? corner : Radius.zero,
+                              );
+                              return Material(
+                                key: ValueKey(user.userId),
+                                color: AppTheme.cardColorOf(scheme),
+                                shape: AppTheme.cardShapeOf(
+                                  scheme,
+                                  borderRadius: borderRadius,
+                                ),
+                                clipBehavior: Clip.antiAlias,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
                                     ListTile(
                                       leading: UserAvatar(
                                         source: user.avatar,
@@ -348,9 +399,13 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen>
                                         child: const Text('移出'),
                                       ),
                                     ),
-                                ],
-                              ),
-                      ),
+                                    if (!isLast) const Divider(height: 1),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        ),
                     ],
                   ),
                 ),

@@ -6,6 +6,7 @@ import '../../core/media/media_image_cache.dart';
 import '../../core/paging/paged_list_view_model.dart';
 import '../../core/utils/debouncer.dart';
 import '../../core/utils/error_formatter.dart';
+import '../../design_system/components/confirm_dialog.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/paged_list.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
@@ -254,24 +255,13 @@ class _HistoryScreenState extends State<HistoryScreen>
   }
 
   Future<void> _confirmClearAll() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('清空浏览历史'),
-        content: const Text('确定清空全部浏览历史记录吗？此操作不可撤销。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('清空'),
-          ),
-        ],
-      ),
+    final confirmed = await showConfirmDialog(
+      context,
+      title: '清空浏览历史',
+      content: '确定清空全部浏览历史记录吗？此操作不可撤销。',
+      confirmLabel: '清空',
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
     setState(() => _clearing = true);
     try {
       await widget.repository.clearHistory();
