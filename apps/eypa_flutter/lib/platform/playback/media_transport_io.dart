@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math';
 
 import 'package:http/http.dart' as http;
 
 import 'package:eypa/core/auth/session.dart';
 import 'package:eypa/core/media/media_access_coordinator.dart';
 import 'package:eypa/core/network/api_client.dart';
+import 'package:eypa/core/utils/random_hex.dart';
 import 'package:eypa/platform/playback/playback_source.dart';
 
 MediaTransport createMediaTransport(
@@ -51,9 +51,7 @@ class LoopbackMediaTransport implements MediaTransport {
     if (_closed || owner != session.generation) {
       throw const ApiException('登录状态已改变');
     }
-    final random = Random.secure();
-    final route =
-        '/${List.generate(24, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join()}';
+    final route = '/${randomHexToken(24)}';
     final item = _ProxySource(
       source,
       owner,
