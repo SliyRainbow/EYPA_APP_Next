@@ -122,14 +122,35 @@ class PagedListViewModel<T> extends ChangeNotifier {
     if (changed) notifyListeners();
   }
 
+  bool containsId(Object id) => _ids.contains(id);
+
   void prepend(T item, {Comparator<T>? compare}) {
     if (_disposed) return;
     final id = identity(item);
-    _items.removeWhere((existing) => identity(existing) == id);
-    _ids.add(id);
-    _items.insert(0, item);
-    if (compare != null) _items.sort(compare);
+    final isNew = _ids.add(id);
+    if (!isNew) {
+      _items.removeWhere((existing) => identity(existing) == id);
+    }
+    if (compare == null || _items.isEmpty || compare(item, _items.first) <= 0) {
+      _items.insert(0, item);
+    } else {
+      _insertSorted(item, compare);
+    }
     notifyListeners();
+  }
+
+  void _insertSorted(T item, Comparator<T> compare) {
+    var low = 0;
+    var high = _items.length;
+    while (low < high) {
+      final mid = (low + high) >> 1;
+      if (compare(item, _items[mid]) < 0) {
+        high = mid;
+      } else {
+        low = mid + 1;
+      }
+    }
+    _items.insert(low, item);
   }
 
   void remove(Object id) {

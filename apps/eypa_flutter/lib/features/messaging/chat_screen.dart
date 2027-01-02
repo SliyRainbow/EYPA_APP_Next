@@ -48,12 +48,13 @@ class ChatScreen extends StatefulWidget {
 
 class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final _draft = TextEditingController(), _scroll = ScrollController();
+  late final Widget _messageList = _buildMessageList();
   late int _identity;
   bool _foreground = true;
-  bool _showSmileys = false;
-  bool _blocked = false;
-  bool _blockBusy = false;
-  bool _orderContextDismissed = false;
+  final ValueNotifier<bool> _showSmileys = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> _blocked = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> _blockBusy = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> _orderContextDismissed = ValueNotifier<bool>(false);
   int _blockLoadRevision = 0;
   final _inputFocus = FocusNode();
 
@@ -69,8 +70,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _profiles != null;
 
   void _toggleSmileys() {
-    setState(() => _showSmileys = !_showSmileys);
-    if (_showSmileys) {
+    final next = !_showSmileys.value;
+    _showSmileys.value = next;
+    if (next) {
       _inputFocus.unfocus();
     } else {
       _inputFocus.requestFocus();
@@ -207,7 +209,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             key: const ValueKey('chat-dismiss-order-context'),
             tooltip: '收起订单信息',
             visualDensity: VisualDensity.compact,
-            onPressed: () => setState(() => _orderContextDismissed = true),
+            onPressed: () => _orderContextDismissed.value = true,
             icon: const Icon(Icons.close, size: 18),
           ),
         ],
@@ -239,13 +241,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _identity = widget.model.session.generation;
     _blockLoadRevision++;
     _draft.clear();
-    if (_showSmileys || _blocked || _blockBusy) {
-      setState(() {
-        _showSmileys = false;
-        _blocked = false;
-        _blockBusy = false;
-      });
-    }
+    _showSmileys.value = false;
+    _blocked.value = false;
+    _blockBusy.value = false;
     _inputFocus.unfocus();
   }
 
@@ -262,16 +260,14 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           widget.model.identityInvalid) {
         return;
       }
-      if (_blocked != value) {
-        setState(() => _blocked = value);
-      }
+      _blocked.value = value;
     } catch (_) {
       /* Block status lookup must not disrupt chat loading. */
     }
   }
 
   Future<void> _toggleBlock() async {
-    if (_blockBusy) return;
+    if (_blockBusy.value) return;
     if (widget.demo) {
       showAppSnackBar(context, '离线演示不执行账号操作');
       return;
@@ -283,7 +279,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
     if (widget.model.identityInvalid || _isSelfChat || profiles == null) return;
     final owner = widget.model.session.generation;
-    final nextBlocked = !_blocked;
+    final nextBlocked = !_blocked.value;
     if (nextBlocked) {
       final confirmed = await showConfirmBlockUserDialog(
         context,
@@ -296,7 +292,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         return;
       }
     }
-    setState(() => _blockBusy = true);
+    _blockBusy.value = true;
     try {
       await profiles.setBlocked(widget.model.userId, nextBlocked);
       if (!mounted ||
@@ -305,7 +301,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         return;
       }
       _blockLoadRevision++;
-      setState(() => _blocked = nextBlocked);
+      _blocked.value = nextBlocked;
       showAppSnackBar(context, nextBlocked ? '已拉黑该用户' : '已解除拉黑该用户');
     } catch (exception) {
       if (!mounted ||
@@ -322,7 +318,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       );
     } finally {
       if (mounted && owner == widget.model.session.generation) {
-        setState(() => _blockBusy = false);
+        _blockBusy.value = false;
       }
     }
   }
@@ -335,8 +331,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _foreground = state == null || state == AppLifecycleState.resumed;
     _identity = widget.model.session.generation;
     _inputFocus.addListener(() {
-      if (_inputFocus.hasFocus && _showSmileys && mounted) {
-        setState(() => _showSmileys = false);
+      if (_inputFocus.hasFocus && _showSmileys.value && mounted) {
+        _showSmileys.value = false;
       }
     });
     widget.model.addListener(_identityChanged);
@@ -369,6 +365,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     widget.model.removeListener(_identityChanged);
+    _showSmileys.dispose();
+    _blocked.dispose();
+    _blockBusy.dispose();
+    _orderContextDismissed.dispose();
     _draft.dispose();
     _inputFocus.dispose();
     _scroll.dispose();
@@ -446,7 +446,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
-  Widget _message(ChatMessage message) {
+  Widget _message(BuildContext context, ChatMessage message) {
     final theme = Theme.of(context);
     if (message.isRecalled) {
       return Center(
@@ -466,7 +466,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       );
     }
     final canRecall = widget.model.canRecall(message);
-    final recalling = widget.model.isRecalling(message.id);
     return Align(
       alignment: message.isMe ? Alignment.centerRight : Alignment.centerLeft,
       child: ConstrainedBox(
@@ -511,17 +510,23 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   if (message.text.isNotEmpty)
                     ChatMessageText(message: message, selectable: !canRecall),
                   const SizedBox(height: 6),
-                  Text(
-                    [
-                      formatMessageTime(message.date, includeTime: true),
-                      if (recalling)
-                        '正在撤回…'
-                      else if (message.isMe)
-                        message.isRead ? '已读' : '已发送',
-                    ].where((value) => value.isNotEmpty).join(' · '),
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
+                  ValueListenableBuilder<Set<int>>(
+                    valueListenable: widget.model.recallingIds,
+                    builder: (_, recallingIds, _) {
+                      final recalling = recallingIds.contains(message.id);
+                      return Text(
+                        [
+                          formatMessageTime(message.date, includeTime: true),
+                          if (recalling)
+                            '正在撤回…'
+                          else if (message.isMe)
+                            message.isRead ? '已读' : '已发送',
+                        ].where((value) => value.isNotEmpty).join(' · '),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      );
+                    },
                   ),
                 ],
               ),
@@ -532,401 +537,436 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
   }
 
-  @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: !_showSmileys,
-    onPopInvokedWithResult: (didPop, _) {
-      if (!didPop && _showSmileys) setState(() => _showSmileys = false);
+  Widget _buildMessageList() => ListenableBuilder(
+    listenable: widget.model.messages,
+    builder: (context, _) {
+      final list = widget.model.messages;
+      final retryAction = widget.model.initialized
+          ? list.loadNext
+          : widget.model.initialize;
+      if (list.items.isEmpty && !list.loading && list.error != null) {
+        return StatePanel(
+          message: list.error!,
+          icon: Icons.error_outline_rounded,
+          action: retryAction,
+        );
+      }
+      if (list.items.isEmpty && list.loading) {
+        return const ChatThreadSkeleton();
+      }
+      return ListView.separated(
+        controller: _scroll,
+        reverse: true,
+        padding: const EdgeInsets.all(16),
+        itemCount: list.items.length + 1,
+        separatorBuilder: (_, _) => const SizedBox(height: 12),
+        itemBuilder: (context, index) {
+          if (index < list.items.length) {
+            return _message(context, list.items[index]);
+          }
+          if (list.loading) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (list.error != null) {
+            return StatePanel(
+              message: list.error!,
+              icon: Icons.error_outline_rounded,
+              action: retryAction,
+            );
+          }
+          return Center(
+            child: TextButton(
+              onPressed: list.hasMore ? list.loadNext : null,
+              child: Text(
+                list.items.isEmpty
+                    ? '开始你们的对话'
+                    : list.hasMore
+                    ? '加载更早消息'
+                    : '没有更早的消息',
+              ),
+            ),
+          );
+        },
+      );
     },
-    child: Scaffold(
-      appBar: AppBar(
-        leadingWidth: 48,
-        titleSpacing: 0,
-        title: ListenableBuilder(
-          listenable: widget.model,
-          builder: (_, _) => Row(
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final blockedBanner = ListenableBuilder(
+      listenable: Listenable.merge([widget.model, _blocked, _blockBusy]),
+      builder: (context, _) {
+        if (!_blocked.value || !_canManageBlock) {
+          return const SizedBox.shrink();
+        }
+        final theme = Theme.of(context);
+        final scheme = theme.colorScheme;
+        return Container(
+          key: const ValueKey('chat-blocked-banner'),
+          width: double.infinity,
+          color: scheme.errorContainer,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          child: Row(
             children: [
-              if (!widget.model.identityInvalid) ...[
-                UserAvatar(
-                  source: widget.model.avatar,
-                  images: widget.images,
-                  size: 36,
+              Icon(
+                Icons.block_outlined,
+                size: 18,
+                color: scheme.onErrorContainer,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '已拉黑该用户，无法互相发送私信',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: scheme.onErrorContainer,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: _blockBusy.value ? null : _toggleBlock,
+                style: TextButton.styleFrom(
+                  foregroundColor: scheme.onErrorContainer,
+                  visualDensity: VisualDensity.compact,
+                ),
+                child: const Text('解除拉黑'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+
+    final orderBanner = ListenableBuilder(
+      listenable: Listenable.merge([widget.model, _orderContextDismissed]),
+      builder: (context, _) {
+        if (widget.orderContext == null ||
+            _orderContextDismissed.value ||
+            widget.model.identityInvalid ||
+            _isSelfChat) {
+          return const SizedBox.shrink();
+        }
+        return _buildOrderContextBanner(context, widget.orderContext!);
+      },
+    );
+
+    final errorBanner = ListenableBuilder(
+      listenable: widget.model,
+      builder: (context, _) {
+        if (widget.model.error == null) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Text(
+            widget.model.error!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        );
+      },
+    );
+
+    final pendingImagePreview = ListenableBuilder(
+      listenable: widget.model,
+      builder: (context, _) {
+        final pending = widget.model.pendingImage;
+        if (pending == null) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+          child: Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Image.memory(
+                    pending.bytes,
+                    width: 48,
+                    height: 48,
+                    fit: BoxFit.cover,
+                    cacheWidth: (48 * MediaQuery.devicePixelRatioOf(context))
+                        .ceil()
+                        .clamp(96, 240),
+                    errorBuilder: (_, _, _) => const SizedBox(
+                      width: 48,
+                      height: 48,
+                      child: Icon(Icons.image_outlined),
+                    ),
+                  ),
                 ),
                 const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    widget.model.uploadingImage
+                        ? '正在上传图片…'
+                        : '已选择图片（可直接发送或附带文字）',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+                IconButton(
+                  tooltip: '移除图片',
+                  onPressed: widget.model.sending
+                      ? null
+                      : widget.model.clearPendingImage,
+                  icon: const Icon(Icons.close, size: 20),
+                ),
               ],
+            ),
+          ),
+        );
+      },
+    );
+
+    final composerRow = ListenableBuilder(
+      listenable: Listenable.merge([widget.model, _showSmileys]),
+      builder: (context, _) {
+        final showSmileys = _showSmileys.value;
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              if (widget.imagePicker != null && widget.model.canSendImages)
+                IconButton(
+                  tooltip: '发送图片',
+                  onPressed:
+                      widget.model.sending ||
+                          widget.model.identityInvalid ||
+                          !widget.model.isLoggedIn
+                      ? null
+                      : _pickImage,
+                  icon: const Icon(Icons.image_outlined),
+                ),
               Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      widget.model.identityInvalid ? '私信' : widget.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                child: TextField(
+                  controller: _draft,
+                  focusNode: _inputFocus,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodyLarge?.copyWith(height: 1.35),
+                  textAlignVertical: TextAlignVertical.center,
+                  enabled:
+                      widget.model.isLoggedIn &&
+                      !widget.model.identityInvalid &&
+                      !widget.model.sending,
+                  minLines: 1,
+                  maxLines: 5,
+                  maxLength: 2000,
+                  decoration: const InputDecoration(
+                    isDense: false,
+                    constraints: BoxConstraints(minHeight: 48),
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
                     ),
-                    if (!widget.model.identityInvalid &&
-                        widget.model.connectionState ==
-                            MessageConnectionState.reconnecting)
+                    hintText: '输入消息',
+                    counterText: '',
+                  ),
+                  textInputAction: TextInputAction.newline,
+                ),
+              ),
+              if (widget.model.smileys.isNotEmpty)
+                IconButton(
+                  iconSize: 30,
+                  tooltip: showSmileys ? '键盘' : '表情',
+                  onPressed:
+                      widget.model.sending ||
+                          widget.model.identityInvalid ||
+                          !widget.model.isLoggedIn
+                      ? null
+                      : _toggleSmileys,
+                  icon: Icon(
+                    showSmileys
+                        ? Icons.keyboard_outlined
+                        : Icons.sentiment_satisfied_outlined,
+                  ),
+                ),
+              const SizedBox(width: 4),
+              IconButton.filled(
+                iconSize: 22,
+                style: IconButton.styleFrom(
+                  minimumSize: const Size(40, 40),
+                  fixedSize: const Size(40, 40),
+                  tapTargetSize: MaterialTapTargetSize.padded,
+                ),
+                tooltip: '发送',
+                onPressed:
+                    widget.model.sending ||
+                        !widget.model.isLoggedIn ||
+                        widget.model.identityInvalid
+                    ? null
+                    : _send,
+                icon: widget.model.sending
+                    ? const SizedBox.square(
+                        dimension: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.send_outlined),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+
+    return ValueListenableBuilder<bool>(
+      valueListenable: _showSmileys,
+      builder: (_, showSmileys, child) => PopScope(
+        canPop: !showSmileys,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && _showSmileys.value) _showSmileys.value = false;
+        },
+        child: child!,
+      ),
+      child: Scaffold(
+        appBar: AppBar(
+          leadingWidth: 48,
+          titleSpacing: 0,
+          title: ListenableBuilder(
+            listenable: widget.model,
+            builder: (_, _) => Row(
+              children: [
+                if (!widget.model.identityInvalid) ...[
+                  UserAvatar(
+                    source: widget.model.avatar,
+                    images: widget.images,
+                    size: 36,
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                       Text(
-                        '连接中断，正在重连…',
-                        style: Theme.of(context).textTheme.bodySmall,
+                        widget.model.identityInvalid ? '私信' : widget.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                    if (!widget.model.identityInvalid &&
-                        widget.model.connectionState ==
-                            MessageConnectionState.connecting)
-                      Text(
-                        '正在连接…',
-                        style: Theme.of(context).textTheme.bodySmall,
+                      if (!widget.model.identityInvalid &&
+                          widget.model.connectionState ==
+                              MessageConnectionState.reconnecting)
+                        Text(
+                          '连接中断，正在重连…',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      if (!widget.model.identityInvalid &&
+                          widget.model.connectionState ==
+                              MessageConnectionState.connecting)
+                        Text(
+                          '正在连接…',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            ListenableBuilder(
+              listenable: Listenable.merge([
+                widget.model,
+                _blocked,
+                _blockBusy,
+              ]),
+              builder: (_, _) {
+                if (!_canManageBlock) return const SizedBox.shrink();
+                final blocked = _blocked.value;
+                return PopupMenuButton<_ChatHeaderAction>(
+                  key: const ValueKey('chat-more-actions'),
+                  tooltip: '更多操作',
+                  enabled: !_blockBusy.value,
+                  onSelected: (action) {
+                    if (action == _ChatHeaderAction.toggleBlock) {
+                      _toggleBlock();
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    PopupMenuItem<_ChatHeaderAction>(
+                      value: _ChatHeaderAction.toggleBlock,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            blocked
+                                ? Icons.person_off_outlined
+                                : Icons.block_outlined,
+                            size: 20,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(blocked ? '解除拉黑' : '拉黑用户'),
+                        ],
                       ),
+                    ),
                   ],
+                );
+              },
+            ),
+          ],
+        ),
+        body: SafeArea(
+          top: false,
+          child: Column(
+            children: [
+              blockedBanner,
+              Expanded(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 960),
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: _showSmileys,
+                      child: _messageList,
+                      builder: (context, showSmileys, messageListChild) =>
+                          Column(
+                            children: [
+                              orderBanner,
+                              Expanded(
+                                flex: showSmileys ? 3 : 1,
+                                child: messageListChild!,
+                              ),
+                              errorBanner,
+                              pendingImagePreview,
+                              composerRow,
+                              if (showSmileys &&
+                                  widget.model.smileys.isNotEmpty)
+                                Expanded(
+                                  flex: 2,
+                                  child: ListenableBuilder(
+                                    listenable: widget.model,
+                                    builder: (context, _) {
+                                      if (widget.model.identityInvalid ||
+                                          widget.model.smileys.isEmpty) {
+                                        return const SizedBox.shrink();
+                                      }
+                                      return SmileyPicker(
+                                        categories: widget.model.smileys,
+                                        onSelected: _insertSmiley,
+                                        enabled:
+                                            !widget.model.sending &&
+                                            widget.model.isLoggedIn,
+                                      );
+                                    },
+                                  ),
+                                ),
+                            ],
+                          ),
+                    ),
+                  ),
                 ),
               ),
             ],
           ),
         ),
-        actions: [
-          ListenableBuilder(
-            listenable: widget.model,
-            builder: (_, _) {
-              if (!_canManageBlock) return const SizedBox.shrink();
-              return PopupMenuButton<_ChatHeaderAction>(
-                key: const ValueKey('chat-more-actions'),
-                tooltip: '更多操作',
-                enabled: !_blockBusy,
-                onSelected: (action) {
-                  if (action == _ChatHeaderAction.toggleBlock) {
-                    _toggleBlock();
-                  }
-                },
-                itemBuilder: (_) => [
-                  PopupMenuItem<_ChatHeaderAction>(
-                    value: _ChatHeaderAction.toggleBlock,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          _blocked
-                              ? Icons.person_off_outlined
-                              : Icons.block_outlined,
-                          size: 20,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(_blocked ? '解除拉黑' : '拉黑用户'),
-                      ],
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
-        ],
-        bottom: _blocked && _canManageBlock
-            ? PreferredSize(
-                preferredSize: Size.fromHeight(
-                  MediaQuery.textScalerOf(context).scale(20) + 24,
-                ),
-                child: Builder(
-                  builder: (context) {
-                    final theme = Theme.of(context);
-                    final scheme = theme.colorScheme;
-                    return Container(
-                      key: const ValueKey('chat-blocked-banner'),
-                      width: double.infinity,
-                      color: scheme.errorContainer,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 4,
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.block_outlined,
-                            size: 18,
-                            color: scheme.onErrorContainer,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              '已拉黑该用户，无法互相发送私信',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                color: scheme.onErrorContainer,
-                              ),
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: _blockBusy ? null : _toggleBlock,
-                            style: TextButton.styleFrom(
-                              foregroundColor: scheme.onErrorContainer,
-                              visualDensity: VisualDensity.compact,
-                            ),
-                            child: const Text('解除拉黑'),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-              )
-            : null,
       ),
-      body: SafeArea(
-        top: false,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 960),
-            child: LayoutBuilder(
-              builder: (context, _) => ListenableBuilder(
-                listenable: widget.model,
-                builder: (context, _) => Column(
-                  children: [
-                    if (widget.orderContext != null &&
-                        !_orderContextDismissed &&
-                        !widget.model.identityInvalid &&
-                        !_isSelfChat)
-                      _buildOrderContextBanner(context, widget.orderContext!),
-                    Expanded(
-                      flex: _showSmileys ? 3 : 1,
-                      child: ListenableBuilder(
-                        listenable: widget.model.messages,
-                        builder: (context, _) {
-                          final list = widget.model.messages;
-                          final retryAction = widget.model.initialized
-                              ? list.loadNext
-                              : widget.model.initialize;
-                          if (list.items.isEmpty &&
-                              !list.loading &&
-                              list.error != null) {
-                            return StatePanel(
-                              message: list.error!,
-                              icon: Icons.error_outline_rounded,
-                              action: retryAction,
-                            );
-                          }
-                          if (list.items.isEmpty && list.loading) {
-                            return const ChatThreadSkeleton();
-                          }
-                          return ListView.separated(
-                            controller: _scroll,
-                            reverse: true,
-                            padding: const EdgeInsets.all(16),
-                            itemCount: list.items.length + 1,
-                            separatorBuilder: (_, _) =>
-                                const SizedBox(height: 12),
-                            itemBuilder: (context, index) {
-                              if (index < list.items.length) {
-                                return _message(list.items[index]);
-                              }
-                              if (list.loading) {
-                                return const Center(
-                                  child: CircularProgressIndicator(),
-                                );
-                              }
-                              if (list.error != null) {
-                                return StatePanel(
-                                  message: list.error!,
-                                  icon: Icons.error_outline_rounded,
-                                  action: retryAction,
-                                );
-                              }
-                              return Center(
-                                child: TextButton(
-                                  onPressed: list.hasMore
-                                      ? list.loadNext
-                                      : null,
-                                  child: Text(
-                                    list.items.isEmpty
-                                        ? '开始你们的对话'
-                                        : list.hasMore
-                                        ? '加载更早消息'
-                                        : '没有更早的消息',
-                                  ),
-                                ),
-                              );
-                            },
-                          );
-                        },
-                      ),
-                    ),
-                    if (widget.model.error != null)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: Text(
-                          widget.model.error!,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                        ),
-                      ),
-                    if (widget.model.pendingImage != null)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
-                        child: Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: Theme.of(
-                              context,
-                            ).colorScheme.surfaceContainerLow,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Row(
-                            children: [
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(8),
-                                child: Image.memory(
-                                  widget.model.pendingImage!.bytes,
-                                  width: 48,
-                                  height: 48,
-                                  fit: BoxFit.cover,
-                                  cacheWidth:
-                                      (48 *
-                                              MediaQuery.devicePixelRatioOf(
-                                                context,
-                                              ))
-                                          .ceil()
-                                          .clamp(96, 240),
-                                  errorBuilder: (_, _, _) => const SizedBox(
-                                    width: 48,
-                                    height: 48,
-                                    child: Icon(Icons.image_outlined),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Text(
-                                  widget.model.uploadingImage
-                                      ? '正在上传图片…'
-                                      : '已选择图片（可直接发送或附带文字）',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                              ),
-                              IconButton(
-                                tooltip: '移除图片',
-                                onPressed: widget.model.sending
-                                    ? null
-                                    : widget.model.clearPendingImage,
-                                icon: const Icon(Icons.close, size: 20),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          if (widget.imagePicker != null &&
-                              widget.model.canSendImages)
-                            IconButton(
-                              tooltip: '发送图片',
-                              onPressed:
-                                  widget.model.sending ||
-                                      widget.model.identityInvalid ||
-                                      !widget.model.isLoggedIn
-                                  ? null
-                                  : _pickImage,
-                              icon: const Icon(Icons.image_outlined),
-                            ),
-                          Expanded(
-                            child: TextField(
-                              controller: _draft,
-                              focusNode: _inputFocus,
-                              style: Theme.of(
-                                context,
-                              ).textTheme.bodyLarge?.copyWith(height: 1.35),
-                              textAlignVertical: TextAlignVertical.center,
-                              enabled:
-                                  widget.model.isLoggedIn &&
-                                  !widget.model.identityInvalid &&
-                                  !widget.model.sending,
-                              minLines: 1,
-                              maxLines: 5,
-                              maxLength: 2000,
-                              decoration: const InputDecoration(
-                                isDense: false,
-                                constraints: BoxConstraints(minHeight: 48),
-                                contentPadding: EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 8,
-                                ),
-                                hintText: '输入消息',
-                                counterText: '',
-                              ),
-                              textInputAction: TextInputAction.newline,
-                            ),
-                          ),
-                          if (widget.model.smileys.isNotEmpty)
-                            IconButton(
-                              iconSize: 30,
-                              tooltip: _showSmileys ? '键盘' : '表情',
-                              onPressed:
-                                  widget.model.sending ||
-                                      widget.model.identityInvalid ||
-                                      !widget.model.isLoggedIn
-                                  ? null
-                                  : _toggleSmileys,
-                              icon: Icon(
-                                _showSmileys
-                                    ? Icons.keyboard_outlined
-                                    : Icons.sentiment_satisfied_outlined,
-                              ),
-                            ),
-                          const SizedBox(width: 4),
-                          IconButton.filled(
-                            iconSize: 22,
-                            style: IconButton.styleFrom(
-                              minimumSize: const Size(40, 40),
-                              fixedSize: const Size(40, 40),
-                              tapTargetSize: MaterialTapTargetSize.padded,
-                            ),
-                            tooltip: '发送',
-                            onPressed:
-                                widget.model.sending ||
-                                    !widget.model.isLoggedIn ||
-                                    widget.model.identityInvalid
-                                ? null
-                                : _send,
-                            icon: widget.model.sending
-                                ? const SizedBox.square(
-                                    dimension: 20,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : const Icon(Icons.send_outlined),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (_showSmileys &&
-                        !widget.model.identityInvalid &&
-                        widget.model.smileys.isNotEmpty)
-                      Expanded(
-                        flex: 2,
-                        child: SmileyPicker(
-                          categories: widget.model.smileys,
-                          onSelected: _insertSmiley,
-                          enabled:
-                              !widget.model.sending && widget.model.isLoggedIn,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
+    );
+  }
 }
 
 class _ChatImageViewerScreen extends StatelessWidget {

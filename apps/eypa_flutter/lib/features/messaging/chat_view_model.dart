@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import '../../core/auth/session.dart';
 import '../../core/auth/session_view_model.dart';
 import '../../core/paging/paged_list_view_model.dart';
@@ -68,16 +69,19 @@ class ChatViewModel extends SessionViewModel {
   MessageConnectionState connectionState = MessageConnectionState.disconnected;
   bool sending = false, uploadingImage = false, identityInvalid = false;
   UploadableImage? pendingImage;
-  final Set<int> _recallingIds = <int>{};
+  final ValueNotifier<Set<int>> _recallingIds = ValueNotifier<Set<int>>(
+    const <int>{},
+  );
+  ValueListenable<Set<int>> get recallingIds => _recallingIds;
   String? error;
 
-  bool isRecalling(int messageId) => _recallingIds.contains(messageId);
+  bool isRecalling(int messageId) => _recallingIds.value.contains(messageId);
 
   bool canRecall(ChatMessage message) =>
       canRecallMessages &&
       !identityInvalid &&
       isLoggedIn &&
-      !_recallingIds.contains(message.id) &&
+      !_recallingIds.value.contains(message.id) &&
       message.canRecall(now: _clock());
 
   void setPendingImage(UploadableImage? image) {
@@ -93,6 +97,16 @@ class ChatViewModel extends SessionViewModel {
     notifyListeners();
   }
 
+  static int _compareByIdDesc(ChatMessage a, ChatMessage b) =>
+      b.id.compareTo(a.id);
+
+  void _recordReadId(int id) {
+    _readIds.add(id);
+    while (_readIds.length > 4096) {
+      _readIds.remove(_readIds.first);
+    }
+  }
+
   ChatMessage _withRead(ChatMessage message) =>
       message.isMe &&
           (_readIds.contains(message.id) || message.id <= _readThrough)
@@ -103,9 +117,14 @@ class ChatViewModel extends SessionViewModel {
     final request = revision;
     final result = await repository.conversation(userId, page);
     if (disposed || request != revision) return result;
-    final rows = {
-      for (final message in result.items) message.id: _withRead(message),
-    };
+    final rows = <int, ChatMessage>{};
+    for (final message in result.items) {
+      final resolved = _withRead(message);
+      if (resolved.isMe && resolved.isRead) {
+        _recordReadId(resolved.id);
+      }
+      rows[resolved.id] = resolved;
+    }
     if (page == 1) {
       final oldest = rows.isEmpty
           ? 0
@@ -133,21 +152,29 @@ class ChatViewModel extends SessionViewModel {
 
   void _upsert(ChatMessage message) {
     var updated = _withRead(message);
-    final previous = messages.items
-        .where((item) => item.id == message.id)
-        .firstOrNull;
+    final previous = _live[message.id];
+    if (previous?.isRecalled == true && !updated.isRecalled) return;
     if (previous?.isRead == true) updated = updated.read;
+    if (updated.isMe && updated.isRead) _recordReadId(updated.id);
     _live[updated.id] = updated;
     if (_live.length > 128) _live.remove(_live.keys.first);
-    messages.prepend(updated, compare: (a, b) => b.id.compareTo(a.id));
+    if (messages.containsId(updated.id)) {
+      messages.replaceItem(updated);
+      return;
+    }
+    final items = messages.items;
+    if (items.isEmpty || _compareByIdDesc(updated, items.first) < 0) {
+      messages.prepend(updated);
+    } else {
+      messages.prepend(updated, compare: _compareByIdDesc);
+    }
   }
 
   void _applyRecall(ChatMessage message) {
     var updated = _withRead(message);
-    final previous = messages.items
-        .where((item) => item.id == message.id)
-        .firstOrNull;
+    final previous = _live[message.id];
     if (previous?.isRead == true) updated = updated.read;
+    if (updated.isMe && updated.isRead) _recordReadId(updated.id);
     _live[updated.id] = updated;
     if (_live.length > 128) _live.remove(_live.keys.first);
     messages.replaceItem(updated);
@@ -325,7 +352,7 @@ class ChatViewModel extends SessionViewModel {
     final recallRepo = repository;
     if (recallRepo is! MessageRecallRepository) return false;
     final request = revision;
-    _recallingIds.add(message.id);
+    _recallingIds.value = {..._recallingIds.value, message.id};
     error = null;
     notifyListeners();
     try {
@@ -339,7 +366,10 @@ class ChatViewModel extends SessionViewModel {
       }
       return false;
     } finally {
-      _recallingIds.remove(message.id);
+      if (!disposed && _recallingIds.value.contains(message.id)) {
+        final next = {..._recallingIds.value}..remove(message.id);
+        _recallingIds.value = next;
+      }
       if (!disposed && request == revision) {
         notifyListeners();
       }
@@ -354,7 +384,7 @@ class ChatViewModel extends SessionViewModel {
     _live.clear();
     _readIds.clear();
     _readThrough = 0;
-    _recallingIds.clear();
+    _recallingIds.value = const <int>{};
     pendingImage = null;
     uploadingImage = false;
     messages.reset();
@@ -365,6 +395,7 @@ class ChatViewModel extends SessionViewModel {
   @override
   void dispose() {
     unawaited(_subscription?.cancel());
+    _recallingIds.dispose();
     messages.dispose();
     super.dispose();
   }
