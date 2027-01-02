@@ -76,6 +76,8 @@ class ResourceDetailViewModel extends SessionViewModel {
 
   final Resource _summary;
   Resource resource;
+  int _contentVersion = 0;
+  int get contentVersion => _contentVersion;
   bool loading = true, saving = false, changed = false;
   String? error, actionError;
   int episode;
@@ -217,6 +219,7 @@ class ResourceDetailViewModel extends SessionViewModel {
         publicUrl: _summary.publicUrl,
         views: _summary.views,
       );
+      _contentVersion++;
       episode = 0;
       _pendingInitialEpisode = null;
       saving = false;
@@ -272,6 +275,7 @@ class ResourceDetailViewModel extends SessionViewModel {
               isFavorited: resolved.collected,
             )
           : result;
+      _contentVersion++;
       if (resource.literature != null) {
         if (resource.literature!.chapters.length == 1) {
           unawaited(loadInlineChapter());
