@@ -8,6 +8,7 @@ import '../../core/paging/paged_list_view_model.dart';
 import '../../core/utils/color_utils.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/paged_list.dart';
@@ -174,9 +175,7 @@ class _DecorationsScreenState extends State<DecorationsScreen>
 
   Future<void> _buyItem(DecorationItem item) async {
     if (widget.demo) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('离线演示不执行账号操作')));
+      showAppSnackBar(context, '离线演示不执行账号操作');
       return;
     }
     if (!widget.session.isLoggedIn) {
@@ -292,9 +291,7 @@ class _DecorationsScreenState extends State<DecorationsScreen>
         confirmedPrice: '$pricePoints',
       );
       if (!mounted || owner != widget.session.generation) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('已兑换「${item.name}」')));
+      showAppSnackBar(context, '已兑换「${item.name}」');
       await Future.wait([
         _loadWardrobe(),
         _shopModel.refresh(),
@@ -302,10 +299,9 @@ class _DecorationsScreenState extends State<DecorationsScreen>
       ]);
     } catch (exception) {
       if (!mounted || owner != widget.session.generation) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(formatUserError(exception, fallback: '兑换装扮失败，请稍后重试')),
-        ),
+      showAppSnackBar(
+        context,
+        formatUserError(exception, fallback: '兑换装扮失败，请稍后重试'),
       );
     } finally {
       if (mounted && owner == widget.session.generation) {
@@ -330,10 +326,9 @@ class _DecorationsScreenState extends State<DecorationsScreen>
       await Future.wait([_loadWardrobe(), _refreshProfile(owner)]);
     } catch (exception) {
       if (!mounted || owner != sessionGeneration) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(formatUserError(exception, fallback: '操作失败，请稍后重试')),
-        ),
+      showAppSnackBar(
+        context,
+        formatUserError(exception, fallback: '操作失败，请稍后重试'),
       );
     } finally {
       if (mounted && owner == sessionGeneration) setState(() => _busy = false);

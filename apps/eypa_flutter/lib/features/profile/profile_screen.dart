@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../app/app_settings.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/content_report_dialog.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
@@ -138,12 +139,9 @@ class _ProfileScreenState extends State<ProfileScreen>
     final reward = await widget.model.signIn();
     if (!mounted) return;
     if (reward != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '签到成功！获得 +${reward.rewardPoints} 积分、+${reward.rewardExp} 经验（连续 ${reward.continueDays} 天）',
-          ),
-        ),
+      showAppSnackBar(
+        context,
+        '签到成功！获得 +${reward.rewardPoints} 积分、+${reward.rewardExp} 经验（连续 ${reward.continueDays} 天）',
       );
     }
   }
@@ -151,10 +149,9 @@ class _ProfileScreenState extends State<ProfileScreen>
   Future<void> _pickImage(ProfileImageSlot slot) async {
     final updated = await widget.model.pickAndUploadImage(slot);
     if (!mounted || !updated) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(slot == ProfileImageSlot.avatar ? '头像已更新' : '个人头图已更新'),
-      ),
+    showAppSnackBar(
+      context,
+      slot == ProfileImageSlot.avatar ? '头像已更新' : '个人头图已更新',
     );
   }
 
@@ -177,9 +174,7 @@ class _ProfileScreenState extends State<ProfileScreen>
       ),
     );
     if (mounted && submitted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('举报已提交')));
+      showAppSnackBar(context, '举报已提交');
     }
   }
 
@@ -204,9 +199,7 @@ class _ProfileScreenState extends State<ProfileScreen>
     }
     final ok = await widget.model.toggleBlock();
     if (!mounted || !ok || owner != widget.model.session.generation) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(wasBlocked ? '已解除拉黑该用户' : '已拉黑该用户')));
+    showAppSnackBar(context, wasBlocked ? '已解除拉黑该用户' : '已拉黑该用户');
   }
 
   @override
