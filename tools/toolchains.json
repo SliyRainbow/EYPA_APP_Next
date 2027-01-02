@@ -1,4 +1,4 @@
-﻿{
+{
   "flutterOfficial":  {
                     "version":  "3.47.7",
                     "dart":  "3.13.5",
@@ -26,6 +26,7 @@
                     "minSdk":  27,
                     "gradle":  "8.14",
                     "agp":  "8.11.1",
+                    "kotlin":  "2.2.20",
                     "ndk":  "28.2.13676358"
                 },
     "harmonyos":  {

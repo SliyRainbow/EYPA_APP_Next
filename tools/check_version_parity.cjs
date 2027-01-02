@@ -28,20 +28,66 @@ function readJsonFile(filePath) {
   return JSON.parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''))
 }
 
+function extractPubspecGitRef(pubspecContent, packageName) {
+  const lines = pubspecContent.split('\n')
+  const packagePattern = new RegExp(`^([ \\t]*)${escapeRegex(packageName)}:\\s*(?:#.*)?$`)
+
+  for (let i = 0; i < lines.length; i++) {
+    const pkgMatch = lines[i].match(packagePattern)
+    if (!pkgMatch) {
+      continue
+    }
+    const baseIndent = pkgMatch[1].length
+    for (let j = i + 1; j < lines.length; j++) {
+      const line = lines[j]
+      if (/^\s*$/.test(line) || /^\s*#/.test(line)) {
+        continue
+      }
+      const indentMatch = line.match(/^([ \t]*)/)
+      const indent = indentMatch ? indentMatch[1].length : 0
+      if (indent <= baseIndent) {
+        break
+      }
+      const refMatch = line.match(/^\s+ref:\s*(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s#]+))\s*(?:#.*)?$/)
+      if (refMatch) {
+        return refMatch[1] ?? refMatch[2] ?? refMatch[3]
+      }
+    }
+    return null
+  }
+
+  return null
+}
+
 function verifyToolchainParity({
   toolchainsJsonPath = DEFAULT_TOOLCHAINS_JSON,
   androidSettingsGradlePath = DEFAULT_ANDROID_SETTINGS_GRADLE,
   gradleWrapperPropertiesPath = DEFAULT_GRADLE_WRAPPER_PROPERTIES,
+  pubspecYamlPath = DEFAULT_PUBSPEC_YAML,
 } = {}) {
   const toolchainsData = readJsonFile(toolchainsJsonPath)
   const androidAgp = toolchainsData?.android?.agp
   const androidGradle = toolchainsData?.android?.gradle
+  const androidKotlin = toolchainsData?.android?.kotlin
+  const videoPlayerOhosRevision = toolchainsData?.video_player_ohos?.revision
 
   if (typeof androidAgp !== 'string' || !androidAgp.trim() || !SAFE_SINGLE_LINE.test(androidAgp)) {
     throw new Error(`Invalid android.agp in ${toolchainsJsonPath}: ${JSON.stringify(androidAgp)}`)
   }
   if (typeof androidGradle !== 'string' || !androidGradle.trim() || !SAFE_SINGLE_LINE.test(androidGradle)) {
     throw new Error(`Invalid android.gradle in ${toolchainsJsonPath}: ${JSON.stringify(androidGradle)}`)
+  }
+  if (typeof androidKotlin !== 'string' || !androidKotlin.trim() || !SAFE_SINGLE_LINE.test(androidKotlin)) {
+    throw new Error(`Invalid android.kotlin in ${toolchainsJsonPath}: ${JSON.stringify(androidKotlin)}`)
+  }
+  if (
+    typeof videoPlayerOhosRevision !== 'string'
+    || !videoPlayerOhosRevision.trim()
+    || !SAFE_SINGLE_LINE.test(videoPlayerOhosRevision)
+  ) {
+    throw new Error(
+      `Invalid video_player_ohos.revision in ${toolchainsJsonPath}: ${JSON.stringify(videoPlayerOhosRevision)}`,
+    )
   }
 
   const settingsContent = fs.readFileSync(androidSettingsGradlePath, 'utf8').replace(/\r\n/g, '\n')
@@ -53,6 +99,17 @@ function verifyToolchainParity({
     throw new Error(
       `settings.gradle.kts com.android.application version does not match tools/toolchains.json `
       + `(expected ${JSON.stringify(androidAgp)}, found ${JSON.stringify(actualAgp)})`,
+    )
+  }
+
+  const kotlinMatch = settingsContent.match(
+    /^\s*id\(\s*["']org\.jetbrains\.kotlin\.android["']\s*\)\s+version\s+["']([^"']+)["']/m,
+  )
+  const actualKotlin = kotlinMatch ? kotlinMatch[1] : '<missing>'
+  if (actualKotlin !== androidKotlin) {
+    throw new Error(
+      `settings.gradle.kts org.jetbrains.kotlin.android version does not match tools/toolchains.json `
+      + `(expected ${JSON.stringify(androidKotlin)}, found ${JSON.stringify(actualKotlin)})`,
     )
   }
 
@@ -68,9 +125,20 @@ function verifyToolchainParity({
     )
   }
 
+  const pubspecContent = fs.readFileSync(pubspecYamlPath, 'utf8').replace(/\r\n/g, '\n')
+  const actualVideoPlayerOhosRevision = extractPubspecGitRef(pubspecContent, 'video_player_ohos') ?? '<missing>'
+  if (actualVideoPlayerOhosRevision !== videoPlayerOhosRevision) {
+    throw new Error(
+      `pubspec.yaml video_player_ohos ref does not match tools/toolchains.json `
+      + `(expected ${JSON.stringify(videoPlayerOhosRevision)}, found ${JSON.stringify(actualVideoPlayerOhosRevision)})`,
+    )
+  }
+
   return {
     androidAgp,
     androidGradle,
+    androidKotlin,
+    videoPlayerOhosRevision,
   }
 }
 
@@ -104,10 +172,16 @@ function verifyVersionParity({
     )
   }
 
-  const { androidAgp, androidGradle } = verifyToolchainParity({
+  const {
+    androidAgp,
+    androidGradle,
+    androidKotlin,
+    videoPlayerOhosRevision,
+  } = verifyToolchainParity({
     toolchainsJsonPath,
     androidSettingsGradlePath,
     gradleWrapperPropertiesPath,
+    pubspecYamlPath,
   })
 
   return {
@@ -116,6 +190,8 @@ function verifyVersionParity({
     versionCode,
     androidAgp,
     androidGradle,
+    androidKotlin,
+    videoPlayerOhosRevision,
   }
 }
 
@@ -132,7 +208,8 @@ if (require.main === module) {
     console.log(
       `Version parity OK: displayVersion=${result.displayVersion}, `
       + `pubspecVersion=${result.pubspecVersion}, versionCode=${result.versionCode}, `
-      + `androidAgp=${result.androidAgp}, androidGradle=${result.androidGradle}`,
+      + `androidAgp=${result.androidAgp}, androidGradle=${result.androidGradle}, `
+      + `androidKotlin=${result.androidKotlin}, videoPlayerOhosRevision=${result.videoPlayerOhosRevision}`,
     )
   } catch (error) {
     console.error(error?.message || String(error))
