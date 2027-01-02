@@ -107,8 +107,7 @@ class _WalletScreenState extends State<WalletScreen>
     if (_sheetOpen) return;
     final pending = _pendingRecharge;
     if (pending == null || !widget.session.isLoggedIn) return;
-    final payNo = uri.queryParameters['payNo'];
-    if (payNo == null || payNo == pending.payNo) {
+    if (matchesPaymentCallbackPayNo(uri, pending.payNo)) {
       unawaited(_syncPendingRecharge(automatic: true));
     }
   }

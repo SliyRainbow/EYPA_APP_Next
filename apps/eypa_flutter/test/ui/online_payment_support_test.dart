@@ -266,6 +266,55 @@ void main() {
     });
   });
 
+  group('matchesPaymentCallbackPayNo', () {
+    test('returns true when payNo query param is missing', () {
+      expect(
+        matchesPaymentCallbackPayNo(
+          Uri.parse('eypa://payment/return'),
+          'RCH-100',
+        ),
+        isTrue,
+      );
+      expect(
+        matchesPaymentCallbackPayNo(
+          Uri.parse('eypa://payment/return?status=ok'),
+          'RCH-100',
+        ),
+        isTrue,
+      );
+    });
+
+    test('returns true when payNo query param matches expectedPayNo', () {
+      expect(
+        matchesPaymentCallbackPayNo(
+          Uri.parse('eypa://payment/return?payNo=RCH-100'),
+          'RCH-100',
+        ),
+        isTrue,
+      );
+    });
+
+    test(
+      'returns false when payNo query param does not match expectedPayNo',
+      () {
+        expect(
+          matchesPaymentCallbackPayNo(
+            Uri.parse('eypa://payment/return?payNo=RCH-999'),
+            'RCH-100',
+          ),
+          isFalse,
+        );
+        expect(
+          matchesPaymentCallbackPayNo(
+            Uri.parse('eypa://payment/return?payNo='),
+            'RCH-100',
+          ),
+          isFalse,
+        );
+      },
+    );
+  });
+
   group('PaymentChannelSelector', () {
     testWidgets(
       'renders choice chips, reflects selection, and respects enabled state',

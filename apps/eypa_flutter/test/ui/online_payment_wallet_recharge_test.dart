@@ -927,4 +927,74 @@ void main() {
       expect(chipFor('¥100').selected, isTrue);
     },
   );
+
+  testWidgets(
+    'WalletRechargeSheet and WalletScreen ignore mismatched payNo callbacks and sync on matching or missing payNo',
+    (tester) async {
+      final commerce = _OnlinePaymentCommerce()
+        ..statusAfterRechargeSync = WalletRechargeStatus.pending;
+      final profiles = _MutableProfileRepository();
+      final userCenter = _MutableWalletUserCenter();
+      final oauth = FakeOAuthLauncher();
+      final deps = testDependencies(
+        commerce: commerce,
+        profiles: profiles,
+        userCenter: userCenter,
+      );
+      addTearDown(deps.dispose);
+      addTearDown(oauth.dispose);
+      await deps.session.authorize();
+      deps.session.syncProfile(await profiles.getMyProfile());
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: WalletScreen(
+            repository: userCenter,
+            session: deps.session,
+            onLogin: () {},
+            commerce: commerce,
+            profiles: profiles,
+            oauth: oauth,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('余额充值'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('使用支付宝充值'));
+      await tester.pumpAndSettle();
+
+      // While sheet is open, mismatched payNo is ignored; missing payNo syncs.
+      oauth.emitPaymentCallback(
+        Uri.parse('eypa://payment/return?payNo=RCH-OTHER'),
+      );
+      await tester.pumpAndSettle();
+      expect(commerce.syncedPayNos, isEmpty);
+
+      oauth.emitPaymentCallback(Uri.parse('eypa://payment/return'));
+      await tester.pumpAndSettle();
+      expect(commerce.syncedPayNos, ['RCH-100']);
+
+      // Close sheet so WalletScreen handles callbacks directly.
+      await tester.tap(find.byTooltip('关闭'));
+      await tester.pumpAndSettle();
+
+      oauth.emitPaymentCallback(
+        Uri.parse('eypa://payment/return?payNo=RCH-OTHER'),
+      );
+      await tester.pumpAndSettle();
+      expect(commerce.syncedPayNos, ['RCH-100']);
+
+      commerce.statusAfterRechargeSync = WalletRechargeStatus.paid;
+      profiles.balance = '42.00';
+      oauth.emitPaymentCallback(
+        Uri.parse('eypa://payment/return?payNo=RCH-100'),
+      );
+      await tester.pumpAndSettle();
+      expect(commerce.syncedPayNos, ['RCH-100', 'RCH-100']);
+      expect(find.text('¥42'), findsOneWidget);
+      expect(find.textContaining('待确认充值'), findsNothing);
+    },
+  );
 }
