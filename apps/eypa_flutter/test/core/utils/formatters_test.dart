@@ -96,4 +96,33 @@ void main() {
       );
     });
   });
+
+  group('formatByteSize', () {
+    test('returns empty string for zero or negative byte counts', () {
+      expect(formatByteSize(0), '');
+      expect(formatByteSize(-1), '');
+      expect(formatByteSize(-1024), '');
+    });
+
+    test('formats values below 1 MiB in whole KB', () {
+      expect(formatByteSize(1), '0 KB');
+      expect(formatByteSize(512), '1 KB');
+      expect(formatByteSize(1024), '1 KB');
+      expect(formatByteSize(512 * 1024), '512 KB');
+      expect(formatByteSize(1024 * 1024 - 1), '1024 KB');
+    });
+
+    test('formats values from 1 MiB up to 1 GiB in MB with one decimal', () {
+      expect(formatByteSize(1024 * 1024), '1.0 MB');
+      expect(formatByteSize((1.5 * 1024 * 1024).round()), '1.5 MB');
+      expect(formatByteSize(4 * 1024 * 1024), '4.0 MB');
+      expect(formatByteSize(1024 * 1024 * 1024 - 1), '1024.0 MB');
+    });
+
+    test('formats values at or above 1 GiB in GB with two decimals', () {
+      expect(formatByteSize(1024 * 1024 * 1024), '1.00 GB');
+      expect(formatByteSize((1.25 * 1024 * 1024 * 1024).round()), '1.25 GB');
+      expect(formatByteSize(3 * 1024 * 1024 * 1024), '3.00 GB');
+    });
+  });
 }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/utils/clipboard_utils.dart';
+import '../../core/utils/formatters.dart';
 import '../../domain/models/download_request.dart';
 import '../../domain/models/resource.dart';
 import 'resource_detail_view_model.dart';
@@ -41,17 +42,6 @@ class _ResourceDownloadSheet extends StatelessWidget {
   final ResourceDetailViewModel model;
   final ValueChanged<DownloadRequest> onDownload;
   final VoidCallback onLogin;
-
-  static String _formatBytes(int bytes) {
-    if (bytes <= 0) return '';
-    if (bytes < 1024 * 1024) {
-      return '${(bytes / 1024).toStringAsFixed(0)} KB';
-    }
-    if (bytes < 1024 * 1024 * 1024) {
-      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-    }
-    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
-  }
 
   static String? _policyLabel(String raw) => switch (raw.toUpperCase()) {
     'SIGNIN' => '登录可下载',
@@ -217,7 +207,7 @@ class _ResourceDownloadSheet extends StatelessWidget {
     DownloadRequest item,
     ResourceKind kind,
   ) {
-    final sizeText = _formatBytes(item.byteSize);
+    final sizeText = formatByteSize(item.byteSize);
     final policyText = _policyLabel(item.policy);
     final meta = <String>[if (sizeText.isNotEmpty) sizeText, ?policyText];
 
