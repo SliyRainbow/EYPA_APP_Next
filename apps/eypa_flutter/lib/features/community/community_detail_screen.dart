@@ -120,8 +120,13 @@ class _CommunityDetailScreenState extends State<CommunityDetailScreen> {
     }
   }
 
-  Widget _buildPollCard(ThemeData theme, ColorScheme scheme, ForumPoll poll) {
+  Widget _buildPollCard(
+    ThemeData theme,
+    ColorScheme scheme,
+    CommunityDetailPollState pollState,
+  ) {
     final model = widget.model;
+    final poll = pollState.poll!;
     final showResults = poll.hasVoted || poll.ended;
     final total = poll.totalOptionVotes;
     return Padding(
@@ -175,6 +180,7 @@ class _CommunityDetailScreenState extends State<CommunityDetailScreen> {
                       scheme,
                       poll,
                       option,
+                      selectedOptionIds: pollState.selectedOptionIds,
                       showResults: showResults,
                       totalVotes: total,
                     ),
@@ -184,7 +190,8 @@ class _CommunityDetailScreenState extends State<CommunityDetailScreen> {
                     padding: const EdgeInsets.only(top: 6),
                     child: FilledButton.tonal(
                       onPressed:
-                          model.pollVoting || model.selectedPollOptions.isEmpty
+                          pollState.submitting ||
+                              pollState.selectedOptionIds.isEmpty
                           ? null
                           : () {
                               if (!model.isLoggedIn) {
@@ -193,7 +200,7 @@ class _CommunityDetailScreenState extends State<CommunityDetailScreen> {
                                 model.submitPollVote();
                               }
                             },
-                      child: model.pollVoting
+                      child: pollState.submitting
                           ? const SizedBox.square(
                               dimension: 16,
                               child: CircularProgressIndicator(strokeWidth: 2),
@@ -214,13 +221,13 @@ class _CommunityDetailScreenState extends State<CommunityDetailScreen> {
     ColorScheme scheme,
     ForumPoll poll,
     ForumPollOption option, {
+    required Set<int> selectedOptionIds,
     required bool showResults,
     required int totalVotes,
   }) {
-    final model = widget.model;
     final selected = showResults
         ? poll.votedOptionIds.contains(option.id)
-        : model.selectedPollOptions.contains(option.id);
+        : selectedOptionIds.contains(option.id);
     final ratio = totalVotes > 0
         ? (option.voteCount / totalVotes).clamp(0.0, 1.0)
         : 0.0;
@@ -296,364 +303,508 @@ class _CommunityDetailScreenState extends State<CommunityDetailScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.model,
-    builder: (context, _) {
-      final model = widget.model,
-          post = model.post,
-          theme = Theme.of(context),
-          scheme = theme.colorScheme;
-      return Scaffold(
-        appBar: AppBar(
-          title: const Text('帖子'),
-          actions: [
-            if (post != null && model.isOwnTopic)
-              PopupMenuButton<String>(
-                tooltip: '帖子操作',
-                enabled: !model.deleting,
-                onSelected: (action) {
-                  if (action == 'edit') _editTopic();
-                  if (action == 'delete') _deleteTopic();
-                },
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'edit', child: Text('编辑帖子')),
-                  PopupMenuItem(value: 'delete', child: Text('删除帖子')),
-                ],
-              )
-            else if (post != null && model.profiles != null)
-              IconButton(
-                tooltip: '举报帖子',
-                onPressed: _reportTopic,
-                icon: const Icon(Icons.flag_outlined),
-              ),
-          ],
-        ),
-        body: model.loading
-            ? const Padding(
-                padding: EdgeInsets.all(20),
-                child: ShimmerSweep(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SkeletonBlock(width: 84, height: 20, radius: 999),
-                      SizedBox(height: 16),
-                      SkeletonBlock(height: 24),
-                      SizedBox(height: 10),
-                      SkeletonBlock(width: 220, height: 24),
-                      SizedBox(height: 24),
-                      ForumPostSkeleton(),
-                    ],
-                  ),
+  Widget build(BuildContext context) {
+    final model = widget.model;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('帖子'),
+        actions: [
+          ValueListenableBuilder<CommunityDetailAppBarState>(
+            valueListenable: model.appBarListenable,
+            builder: (context, appBarState, _) {
+              if (appBarState.hasPost && appBarState.isOwnTopic) {
+                return PopupMenuButton<String>(
+                  tooltip: '帖子操作',
+                  enabled: !appBarState.deleting,
+                  onSelected: (action) {
+                    if (action == 'edit') _editTopic();
+                    if (action == 'delete') _deleteTopic();
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'edit', child: Text('编辑帖子')),
+                    PopupMenuItem(value: 'delete', child: Text('删除帖子')),
+                  ],
+                );
+              }
+              if (appBarState.canReport) {
+                return IconButton(
+                  tooltip: '举报帖子',
+                  onPressed: _reportTopic,
+                  icon: const Icon(Icons.flag_outlined),
+                );
+              }
+              return const SizedBox.shrink();
+            },
+          ),
+        ],
+      ),
+      body: ValueListenableBuilder<CommunityDetailCoreState>(
+        valueListenable: model.coreStateListenable,
+        builder: (context, coreState, _) {
+          final post = coreState.post;
+          if (coreState.loading) {
+            return const Padding(
+              padding: EdgeInsets.all(20),
+              child: ShimmerSweep(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SkeletonBlock(width: 84, height: 20, radius: 999),
+                    SizedBox(height: 16),
+                    SkeletonBlock(height: 24),
+                    SizedBox(height: 10),
+                    SkeletonBlock(width: 220, height: 24),
+                    SizedBox(height: 24),
+                    ForumPostSkeleton(),
+                  ],
                 ),
-              )
-            : model.error != null
-            ? StatePanel(message: model.error!, action: model.load)
-            : post == null
-            ? const SizedBox.shrink()
-            : Align(
-                alignment: Alignment.topCenter,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 900),
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+              ),
+            );
+          }
+          if (coreState.error != null) {
+            return StatePanel(message: coreState.error!, action: model.load);
+          }
+          if (post == null) {
+            return const SizedBox.shrink();
+          }
+          return Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 900),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 6,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: scheme.primaryContainer,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            post.plate,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: scheme.onPrimaryContainer,
+                            ),
+                          ),
+                        ),
+                        if (post.isQuestion)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: post.solved
+                                  ? scheme.tertiaryContainer
+                                  : scheme.secondaryContainer,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              post.solved ? '提问 · 已解决' : '提问',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: post.solved
+                                    ? scheme.onTertiaryContainer
+                                    : scheme.onSecondaryContainer,
+                              ),
+                            ),
+                          ),
+                        if (post.isFeatured)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: scheme.tertiaryContainer,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              '精华',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: scheme.onTertiaryContainer,
+                              ),
+                            ),
+                          ),
+                        if (post.topicSubject.isNotEmpty)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: scheme.surfaceContainerHighest,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              '话题 · ${post.topicSubject}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      post.title,
+                      style: theme.textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        height: 1.35,
+                      ),
+                    ),
+                    if (post.tags.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final tag in post.tags)
+                            Material(
+                              color: scheme.secondaryContainer.withValues(
+                                alpha: 0.65,
+                              ),
+                              borderRadius: BorderRadius.circular(999),
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                key: ValueKey('community-topic-tag-$tag'),
+                                borderRadius: BorderRadius.circular(999),
+                                onTap: widget.onOpenTag == null
+                                    ? null
+                                    : () => widget.onOpenTag!(tag),
+                                onLongPress: () => copyToClipboard(
+                                  tag,
+                                  context: context,
+                                  feedbackMessage: '已复制标签 #$tag',
+                                ),
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    minHeight: 36,
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 11,
+                                      vertical: 6,
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          '#$tag',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w500,
+                                            color: scheme.onSecondaryContainer,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 16),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: UserAvatar(
+                        source: post.avatar,
+                        images: widget.images,
+                      ),
+                      title: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              post.author,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (post.authorLevel != null &&
+                              post.authorLevel! > 0) ...[
+                            const SizedBox(width: 6),
                             Container(
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 4,
+                                horizontal: 6,
+                                vertical: 1.5,
                               ),
                               decoration: BoxDecoration(
                                 color: scheme.primaryContainer,
-                                borderRadius: BorderRadius.circular(999),
+                                borderRadius: BorderRadius.circular(6),
                               ),
                               child: Text(
-                                post.plate,
+                                'Lv.${post.authorLevel}',
                                 style: TextStyle(
-                                  fontSize: 12,
+                                  fontSize: 11,
                                   fontWeight: FontWeight.w600,
                                   color: scheme.onPrimaryContainer,
                                 ),
                               ),
                             ),
-                            if (post.isQuestion)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 9,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: post.solved
-                                      ? scheme.tertiaryContainer
-                                      : scheme.secondaryContainer,
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: Text(
-                                  post.solved ? '提问 · 已解决' : '提问',
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: post.solved
-                                        ? scheme.onTertiaryContainer
-                                        : scheme.onSecondaryContainer,
-                                  ),
-                                ),
-                              ),
-                            if (post.isFeatured)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 9,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: scheme.tertiaryContainer,
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: Text(
-                                  '精华',
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: scheme.onTertiaryContainer,
-                                  ),
-                                ),
-                              ),
-                            if (post.topicSubject.isNotEmpty)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 9,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: scheme.surfaceContainerHighest,
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: Text(
-                                  '话题 · ${post.topicSubject}',
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                                ),
-                              ),
                           ],
-                        ),
-                        const SizedBox(height: 14),
-                        Text(
-                          post.title,
-                          style: theme.textTheme.headlineSmall?.copyWith(
-                            fontWeight: FontWeight.w700,
-                            height: 1.35,
-                          ),
-                        ),
-                        if (post.tags.isNotEmpty) ...[
-                          const SizedBox(height: 12),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: [
-                              for (final tag in post.tags)
-                                Material(
-                                  color: scheme.secondaryContainer.withValues(
-                                    alpha: 0.65,
-                                  ),
-                                  borderRadius: BorderRadius.circular(999),
-                                  clipBehavior: Clip.antiAlias,
-                                  child: InkWell(
-                                    key: ValueKey('community-topic-tag-$tag'),
-                                    borderRadius: BorderRadius.circular(999),
-                                    onTap: widget.onOpenTag == null
-                                        ? null
-                                        : () => widget.onOpenTag!(tag),
-                                    onLongPress: () => copyToClipboard(
-                                      tag,
-                                      context: context,
-                                      feedbackMessage: '已复制标签 #$tag',
-                                    ),
-                                    child: ConstrainedBox(
-                                      constraints: const BoxConstraints(
-                                        minHeight: 36,
-                                      ),
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 11,
-                                          vertical: 6,
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Text(
-                                              '#$tag',
-                                              style: TextStyle(
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w500,
-                                                color:
-                                                    scheme.onSecondaryContainer,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
                         ],
-                        const SizedBox(height: 16),
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: UserAvatar(
-                            source: post.avatar,
-                            images: widget.images,
-                          ),
-                          title: Row(
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  post.author,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                              if (post.authorLevel != null &&
-                                  post.authorLevel! > 0) ...[
-                                const SizedBox(width: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 1.5,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: scheme.primaryContainer,
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    'Lv.${post.authorLevel}',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                      color: scheme.onPrimaryContainer,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                          subtitle: Text(
-                            '${post.date}${post.views > 0 ? ' · ${post.views} 浏览' : ''}',
-                          ),
-                          trailing: post.authorId > 0
-                              ? const Icon(Icons.chevron_right)
-                              : null,
-                          onTap: post.authorId > 0
-                              ? () => widget.onAuthor(post.authorId)
-                              : null,
-                        ),
-                        const Divider(height: 24),
-                        ResourceBody(content: post.body, images: widget.images),
-                        if (post.poll != null)
-                          _buildPollCard(theme, scheme, post.poll!),
-                        if (model.highlightedReplies.isNotEmpty)
-                          _buildHighlightedRepliesSection(
-                            theme,
-                            scheme,
-                            model.highlightedReplies,
-                          ),
-                        if (model.relatedTopics.isNotEmpty &&
-                            widget.onOpenTopic != null)
-                          _buildRelatedTopicsSection(
-                            theme,
-                            scheme,
-                            model.relatedTopics,
-                          ),
-                        if (model.actionError != null)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 20),
-                            child: Text(
-                              model.actionError!,
-                              style: TextStyle(color: scheme.error),
-                            ),
-                          ),
-                      ],
+                      ),
+                      subtitle: Text(
+                        '${post.date}${post.views > 0 ? ' · ${post.views} 浏览' : ''}',
+                      ),
+                      trailing: post.authorId > 0
+                          ? const Icon(Icons.chevron_right)
+                          : null,
+                      onTap: post.authorId > 0
+                          ? () => widget.onAuthor(post.authorId)
+                          : null,
                     ),
-                  ),
+                    const Divider(height: 24),
+                    ResourceBody(content: post.body, images: widget.images),
+                    ValueListenableBuilder<CommunityDetailPollState>(
+                      valueListenable: model.pollListenable,
+                      builder: (context, pollState, _) {
+                        if (pollState.poll == null) {
+                          return const SizedBox.shrink();
+                        }
+                        return _buildPollCard(theme, scheme, pollState);
+                      },
+                    ),
+                    ValueListenableBuilder<List<ForumHighlightReply>>(
+                      valueListenable: model.highlightedRepliesListenable,
+                      builder: (context, replies, _) {
+                        if (replies.isEmpty) {
+                          return const SizedBox.shrink();
+                        }
+                        return _HighlightedRepliesSection(
+                          replies: replies,
+                          images: widget.images,
+                          onComments: widget.onComments,
+                        );
+                      },
+                    ),
+                    if (widget.onOpenTopic != null)
+                      ValueListenableBuilder<List<CommunityPost>>(
+                        valueListenable: model.relatedTopicsListenable,
+                        builder: (context, items, _) {
+                          if (items.isEmpty) {
+                            return const SizedBox.shrink();
+                          }
+                          return _buildRelatedTopicsSection(
+                            theme,
+                            scheme,
+                            items,
+                          );
+                        },
+                      ),
+                    ValueListenableBuilder<String?>(
+                      valueListenable: model.actionErrorListenable,
+                      builder: (context, actionError, _) {
+                        if (actionError == null) {
+                          return const SizedBox.shrink();
+                        }
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 20),
+                          child: Text(
+                            actionError,
+                            style: TextStyle(color: scheme.error),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
                 ),
               ),
-        bottomNavigationBar: SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            child: Row(
-              children: [
-                IconButton.filledTonal(
-                  tooltip: '赞同',
-                  onPressed: post == null || model.voting
-                      ? null
-                      : () => _vote(true),
-                  icon: Icon(
-                    model.score?.vote == CommunityVote.up
-                        ? Icons.thumb_up
-                        : Icons.thumb_up_outlined,
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Text((model.score?.score ?? 0).toString()),
-                ),
-                IconButton(
-                  tooltip: '不赞同',
-                  onPressed: post == null || model.voting
-                      ? null
-                      : () => _vote(false),
-                  icon: Icon(
-                    model.score?.vote == CommunityVote.down
-                        ? Icons.thumb_down
-                        : Icons.thumb_down_outlined,
-                  ),
-                ),
-                IconButton(
-                  tooltip: model.isFavorited ? '取消收藏' : '收藏帖子',
-                  onPressed: post == null || model.favoriting
-                      ? null
-                      : _favorite,
-                  icon: Icon(
-                    model.isFavorited ? Icons.star : Icons.star_outline,
-                    color: model.isFavorited ? scheme.primary : null,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: FilledButton.tonalIcon(
-                    onPressed: post == null ? null : widget.onComments,
-                    icon: const Icon(Icons.chat_bubble_outline),
-                    label: Text(
-                      post != null && post.replies > 0
-                          ? '查看回复 (${post.replies})'
-                          : '查看回复',
+            ),
+          );
+        },
+      ),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: ValueListenableBuilder<CommunityDetailActionBarState>(
+            valueListenable: model.actionBarListenable,
+            builder: (context, barState, _) {
+              final hasPost = barState.hasPost;
+              return Row(
+                children: [
+                  IconButton.filledTonal(
+                    tooltip: '赞同',
+                    onPressed: !hasPost || barState.voting
+                        ? null
+                        : () => _vote(true),
+                    icon: Icon(
+                      barState.vote == CommunityVote.up
+                          ? Icons.thumb_up
+                          : Icons.thumb_up_outlined,
                     ),
                   ),
-                ),
-              ],
-            ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Text(barState.score.toString()),
+                  ),
+                  IconButton(
+                    tooltip: '不赞同',
+                    onPressed: !hasPost || barState.voting
+                        ? null
+                        : () => _vote(false),
+                    icon: Icon(
+                      barState.vote == CommunityVote.down
+                          ? Icons.thumb_down
+                          : Icons.thumb_down_outlined,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: barState.isFavorited ? '取消收藏' : '收藏帖子',
+                    onPressed: !hasPost || barState.favoriting
+                        ? null
+                        : _favorite,
+                    icon: Icon(
+                      barState.isFavorited ? Icons.star : Icons.star_outline,
+                      color: barState.isFavorited ? scheme.primary : null,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      onPressed: !hasPost ? null : widget.onComments,
+                      icon: const Icon(Icons.chat_bubble_outline),
+                      label: Text(
+                        hasPost && barState.replies > 0
+                            ? '查看回复 (${barState.replies})'
+                            : '查看回复',
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ),
-      );
-    },
-  );
+      ),
+    );
+  }
 
-  Widget _buildHighlightedRepliesSection(
+  Widget _buildRelatedTopicsSection(
     ThemeData theme,
     ColorScheme scheme,
-    List<ForumHighlightReply> replies,
+    List<CommunityPost> items,
   ) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '相关讨论',
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 10),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              boxShadow: AppTheme.cardShadowOf(scheme),
+            ),
+            child: Card(
+              shape: AppTheme.cardShapeOf(scheme, radius: 16),
+              child: Column(
+                children: [
+                  for (var i = 0; i < items.length; i++) ...[
+                    if (i > 0)
+                      const Divider(height: 1, indent: 14, endIndent: 14),
+                    ListTile(
+                      dense: true,
+                      title: Text(
+                        items[i].title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: Text(
+                        '${items[i].plate} · ${items[i].replies} 回复',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      trailing: const Icon(Icons.chevron_right, size: 18),
+                      onTap: () => widget.onOpenTopic?.call(items[i]),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HighlightedRepliesSection extends StatefulWidget {
+  const _HighlightedRepliesSection({
+    required this.replies,
+    required this.images,
+    required this.onComments,
+  });
+
+  final List<ForumHighlightReply> replies;
+  final MediaImageCache images;
+  final VoidCallback onComments;
+
+  @override
+  State<_HighlightedRepliesSection> createState() =>
+      _HighlightedRepliesSectionState();
+}
+
+class _HighlightedRepliesSectionState
+    extends State<_HighlightedRepliesSection> {
+  List<ForumHighlightReply>? _cachedReplies;
+  Color? _cachedMentionColor;
+  List<List<InlineSpan>> _mentionSpans = const [];
+
+  void _ensureMentionSpans(Color mentionColor) {
+    if (identical(_cachedReplies, widget.replies) &&
+        _cachedMentionColor == mentionColor) {
+      return;
+    }
+    _cachedReplies = widget.replies;
+    _cachedMentionColor = mentionColor;
+    final mentionStyle = TextStyle(
+      color: mentionColor,
+      fontWeight: FontWeight.w600,
+    );
+    _mentionSpans = [
+      for (final reply in widget.replies)
+        buildMentionTextSpans(reply.text, mentionStyle: mentionStyle),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final replies = widget.replies;
+    _ensureMentionSpans(scheme.primary);
     return Padding(
       padding: const EdgeInsets.only(top: 24),
       child: DecoratedBox(
@@ -751,15 +902,7 @@ class _CommunityDetailScreenState extends State<CommunityDetailScreen> {
                             ),
                             const SizedBox(height: 4),
                             Text.rich(
-                              TextSpan(
-                                children: buildMentionTextSpans(
-                                  replies[i].text,
-                                  mentionStyle: TextStyle(
-                                    color: scheme.primary,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
+                              TextSpan(children: _mentionSpans[i]),
                               maxLines: 4,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.bodyMedium?.copyWith(
@@ -776,63 +919,6 @@ class _CommunityDetailScreenState extends State<CommunityDetailScreen> {
             ),
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildRelatedTopicsSection(
-    ThemeData theme,
-    ColorScheme scheme,
-    List<CommunityPost> items,
-  ) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '相关讨论',
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 10),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              boxShadow: AppTheme.cardShadowOf(scheme),
-            ),
-            child: Card(
-              shape: AppTheme.cardShapeOf(scheme, radius: 16),
-              child: Column(
-                children: [
-                  for (var i = 0; i < items.length; i++) ...[
-                    if (i > 0)
-                      const Divider(height: 1, indent: 14, endIndent: 14),
-                    ListTile(
-                      dense: true,
-                      title: Text(
-                        items[i].title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                      subtitle: Text(
-                        '${items[i].plate} · ${items[i].replies} 回复',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                      trailing: const Icon(Icons.chevron_right, size: 18),
-                      onTap: () => widget.onOpenTopic?.call(items[i]),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }
