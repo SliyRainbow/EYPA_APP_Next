@@ -1080,10 +1080,11 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
   void _selectEpisode() {
     showEpisodePickerSheet(
       context,
-      listenable: Listenable.merge([widget.model, _settings]),
+      listenable: widget.model,
       episodesBuilder: () => widget.model.resource.episodes,
       activeIndexBuilder: () => widget.model.episode,
       onSelect: widget.model.selectEpisode,
+      autoPlayNextListenable: _settings,
       autoPlayNextBuilder: () => _settings.autoPlayNextEpisode,
       onToggleAutoPlayNext: _settings.setAutoPlayNextEpisode,
       isMusic: widget.model.resource.kind == ResourceKind.music,
