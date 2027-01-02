@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:eypa/app/app_settings.dart';
 import 'package:eypa/data/demo/demo_repositories.dart';
 import 'package:eypa/domain/models/community_post.dart';
@@ -7,6 +8,7 @@ import 'package:eypa/domain/models/resource.dart';
 import 'package:eypa/domain/models/user_profile.dart';
 import 'package:eypa/features/discover/discover_screen.dart';
 import 'package:eypa/features/discover/discover_view_model.dart';
+import 'package:eypa/features/resources/resource_feed.dart';
 import 'package:eypa/platform/preferences/preferences_store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -602,6 +604,243 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'DiscoverScreen isolates loadNext pagination from TabBar and search chip bars, and isolates search metadata updates from ResourceFeed and TabBar',
+    (tester) async {
+      _setViewport(tester, const Size(420, 860));
+      final repo = _PaginatedIsolationRepository();
+      final model = DiscoverViewModel(repo);
+      final deps = testDependencies();
+      addTearDown(deps.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DiscoverScreen(
+              model: model,
+              images: deps.images,
+              openResource: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final tabBarBeforeLoadNext = tester.widget<TabBar>(find.byType(TabBar));
+      final resourceFeedBeforeLoadNext = tester.widget<ResourceFeed>(
+        find.byType(ResourceFeed),
+      );
+      final scrollViewBeforeLoadNext = tester.widget<CustomScrollView>(
+        find.descendant(
+          of: find.byType(ResourceFeed),
+          matching: find.byType(CustomScrollView),
+        ),
+      );
+
+      // Pause page 2 to verify shuffle button reflects loading state without
+      // rebuilding TabBar or the main content switcher.
+      repo.nextPageCompleter = Completer<PageSlice<Resource>>();
+      final nextFuture = model.loadNext();
+      await tester.pump();
+
+      final shuffleButtonLoading = tester.widget<FilledButton>(
+        find.ancestor(
+          of: find.text('换一换'),
+          matching: find.byType(FilledButton),
+        ),
+      );
+      expect(shuffleButtonLoading.onPressed, isNull);
+      expect(
+        tester.widget<TabBar>(find.byType(TabBar)),
+        same(tabBarBeforeLoadNext),
+      );
+      expect(
+        tester.widget<ResourceFeed>(find.byType(ResourceFeed)),
+        same(resourceFeedBeforeLoadNext),
+      );
+
+      repo.nextPageCompleter!.complete(
+        PageSlice([
+          Resource(
+            id: 201,
+            title: '第二页作品',
+            cover: '',
+            author: '作者',
+            authorId: 1,
+            avatar: '',
+            kind: ResourceKind.video,
+          ),
+        ], true),
+      );
+      repo.nextPageCompleter = null;
+      await nextFuture;
+      await tester.pumpAndSettle();
+
+      final shuffleButtonReady = tester.widget<FilledButton>(
+        find.ancestor(
+          of: find.text('换一换'),
+          matching: find.byType(FilledButton),
+        ),
+      );
+      expect(shuffleButtonReady.onPressed, isNotNull);
+      expect(
+        tester.widget<TabBar>(find.byType(TabBar)),
+        same(tabBarBeforeLoadNext),
+      );
+      expect(
+        tester.widget<ResourceFeed>(find.byType(ResourceFeed)),
+        same(resourceFeedBeforeLoadNext),
+      );
+      expect(
+        tester.widget<CustomScrollView>(
+          find.descendant(
+            of: find.byType(ResourceFeed),
+            matching: find.byType(CustomScrollView),
+          ),
+        ),
+        isNot(same(scrollViewBeforeLoadNext)),
+      );
+
+      // Enter search mode: verify loadTrendingTerms and updateSearchMeta do not
+      // rebuild ResourceFeed or the collapsed section TabBar, and loadNext does
+      // not rebuild TabBar or the search filter/time chip bars.
+      await tester.tap(find.byTooltip('搜索'));
+      await tester.pumpAndSettle();
+
+      final tabBarInSearch = tester.widget<TabBar>(find.byType(TabBar));
+      final filterBarInSearch = tester.widget<SingleChildScrollView>(
+        find.byKey(const ValueKey('discover-search-filter-bar')),
+      );
+      final timeBarInSearch = tester.widget<SingleChildScrollView>(
+        find.byKey(const ValueKey('discover-search-time-bar')),
+      );
+      final feedScrollViewInSearch = tester.widget<CustomScrollView>(
+        find.descendant(
+          of: find.byType(ResourceFeed),
+          matching: find.byType(CustomScrollView),
+        ),
+      );
+
+      await model.loadTrendingTerms(force: true);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TabBar>(find.byType(TabBar)), same(tabBarInSearch));
+      expect(
+        tester.widget<SingleChildScrollView>(
+          find.byKey(const ValueKey('discover-search-filter-bar')),
+        ),
+        same(filterBarInSearch),
+      );
+      expect(
+        tester.widget<SingleChildScrollView>(
+          find.byKey(const ValueKey('discover-search-time-bar')),
+        ),
+        same(timeBarInSearch),
+      );
+      expect(
+        tester.widget<CustomScrollView>(
+          find.descendant(
+            of: find.byType(ResourceFeed),
+            matching: find.byType(CustomScrollView),
+          ),
+        ),
+        same(feedScrollViewInSearch),
+      );
+
+      await model.updateSearchMeta('小马');
+      await tester.pumpAndSettle();
+      expect(tester.widget<TabBar>(find.byType(TabBar)), same(tabBarInSearch));
+      expect(
+        tester.widget<SingleChildScrollView>(
+          find.byKey(const ValueKey('discover-search-filter-bar')),
+        ),
+        same(filterBarInSearch),
+      );
+      expect(
+        tester.widget<SingleChildScrollView>(
+          find.byKey(const ValueKey('discover-search-time-bar')),
+        ),
+        same(timeBarInSearch),
+      );
+      expect(
+        tester.widget<CustomScrollView>(
+          find.descendant(
+            of: find.byType(ResourceFeed),
+            matching: find.byType(CustomScrollView),
+          ),
+        ),
+        same(feedScrollViewInSearch),
+      );
+
+      await model.loadNext();
+      await tester.pumpAndSettle();
+      expect(tester.widget<TabBar>(find.byType(TabBar)), same(tabBarInSearch));
+      expect(
+        tester.widget<SingleChildScrollView>(
+          find.byKey(const ValueKey('discover-search-filter-bar')),
+        ),
+        same(filterBarInSearch),
+      );
+      expect(
+        tester.widget<SingleChildScrollView>(
+          find.byKey(const ValueKey('discover-search-time-bar')),
+        ),
+        same(timeBarInSearch),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+}
+
+class _PaginatedIsolationRepository extends DemoResourceRepository {
+  Completer<PageSlice<Resource>>? nextPageCompleter;
+
+  @override
+  Future<PageSlice<Resource>> recommendations(int page, {required int seed}) {
+    if (nextPageCompleter != null) {
+      return nextPageCompleter!.future;
+    }
+    return Future.value(
+      PageSlice(
+        List.generate(
+          12,
+          (index) => Resource(
+            id: page * 100 + index + 1,
+            title: '推荐作品第$page页-$index',
+            cover: '',
+            author: '作者',
+            authorId: 1,
+            avatar: '',
+            kind: ResourceKind.video,
+          ),
+        ),
+        page < 4,
+      ),
+    );
+  }
+
+  @override
+  Future<List<TrendingSearchTerm>> trendingSearchTerms({
+    int limit = 10,
+  }) async => const [
+    TrendingSearchTerm(term: '动画', tagId: '101', count: 15, score: 9.5),
+    TrendingSearchTerm(term: '音乐', tagId: '102', count: 11, score: 7.2),
+  ];
+
+  @override
+  Future<List<String>> searchSuggestions(String keyword) async => [
+    '$keyword动画',
+    '$keyword音乐',
+  ];
+
+  @override
+  Future<SearchOverview> searchOverview(String keyword) async =>
+      const SearchOverview(
+        videoCount: 8,
+        musicCount: 4,
+        topicCount: 3,
+        userCount: 2,
+      );
 }
 
 class _RecordingCommunityRepository extends DemoCommunityRepository {

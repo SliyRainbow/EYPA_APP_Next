@@ -564,13 +564,18 @@ void main() {
       await initial;
       expect(model.items.map((r) => r.id), [1, 2, 3]);
 
-      var notifications = 0;
-      model.addListener(() => notifications++);
+      var rootNotifications = 0;
+      var contentSwitchNotifications = 0;
+      model.addListener(() => rootNotifications++);
+      model.contentSwitchListenable.addListener(
+        () => contentSwitchNotifications++,
+      );
 
       // Sync query for Topics/Users without firing any resource request.
       model.setSearchQuery('  beta  ');
       expect(model.query, 'beta');
-      expect(notifications, 1);
+      expect(rootNotifications, 0);
+      expect(contentSwitchNotifications, 1);
       expect(repository.calls, hasLength(1));
       expect(repository.requests, hasLength(1));
       expect(repository.searchRequests, isEmpty);
@@ -598,6 +603,159 @@ void main() {
       expect(repository.calls, hasLength(2));
     },
   );
+
+  test(
+    'non-feed mutations emit zero root notifications and fire their scoped listenables',
+    () async {
+      final repository = _ScopedMetaTestRepository();
+      final model = DiscoverViewModel(repository);
+      addTearDown(model.dispose);
+
+      var rootCount = 0;
+      var sectionsCount = 0;
+      var taxonomyCount = 0;
+      var historyTrendingCount = 0;
+      var searchMetaCount = 0;
+      var searchFiltersCount = 0;
+      var contentSwitchCount = 0;
+
+      model.addListener(() => rootCount++);
+      model.sectionsListenable.addListener(() => sectionsCount++);
+      model.taxonomyListenable.addListener(() => taxonomyCount++);
+      model.searchHistoryTrendingListenable.addListener(
+        () => historyTrendingCount++,
+      );
+      model.searchMetaListenable.addListener(() => searchMetaCount++);
+      model.searchFiltersListenable.addListener(() => searchFiltersCount++);
+      model.contentSwitchListenable.addListener(() => contentSwitchCount++);
+
+      await model.loadSections();
+      expect(rootCount, 0);
+      expect(sectionsCount, 1);
+
+      await model.ensureTaxonomyLoaded();
+      expect(rootCount, 0);
+      expect(taxonomyCount, 1);
+      expect(contentSwitchCount, 1);
+
+      await model.loadTrendingTerms();
+      expect(rootCount, 0);
+      expect(historyTrendingCount, 2);
+
+      await model.updateSearchMeta('demo');
+      expect(rootCount, 0);
+      expect(searchMetaCount, 1);
+      expect(model.suggestions, isNotEmpty);
+
+      model.clearSearchMeta();
+      expect(rootCount, 0);
+      expect(searchMetaCount, 2);
+      expect(model.suggestions, isEmpty);
+
+      model.recordSearchQuery('flutter');
+      model.removeRecentSearch('flutter');
+      model.recordSearchQuery('dart');
+      model.clearRecentSearches();
+      expect(rootCount, 0);
+      expect(historyTrendingCount, 6);
+
+      await model.setSearchSort(SearchSort.popular);
+      await model.setPublishedWithin(SearchPublishedWithin.week);
+      await model.clearSearchFilters();
+      expect(rootCount, 0);
+      expect(searchFiltersCount, 3);
+      expect(contentSwitchCount, 4);
+
+      // Verify AppSettings-backed recent-search changes also stay off root.
+      final settings = AppSettings(store: MemoryPreferencesStore());
+      addTearDown(settings.dispose);
+      final settingsModel = DiscoverViewModel(repository, settings: settings);
+      addTearDown(settingsModel.dispose);
+      var settingsRootCount = 0;
+      var settingsHistoryCount = 0;
+      settingsModel.addListener(() => settingsRootCount++);
+      settingsModel.searchHistoryTrendingListenable.addListener(
+        () => settingsHistoryCount++,
+      );
+
+      settingsModel.recordSearchQuery('pony');
+      settingsModel.removeRecentSearch('pony');
+      settingsModel.recordSearchQuery('music');
+      settingsModel.clearRecentSearches();
+      expect(settingsRootCount, 0);
+      expect(settingsHistoryCount, 4);
+    },
+  );
+
+  test(
+    'activeTaxonomyTerms returns identical cached unmodifiable list per category',
+    () async {
+      final repository = _ScopedMetaTestRepository();
+      final model = DiscoverViewModel(repository);
+      addTearDown(model.dispose);
+
+      await model.ensureTaxonomyLoaded();
+
+      await model.refresh(category: ResourceKind.video.index);
+      final videoFirst = model.activeTaxonomyTerms;
+      final videoSecond = model.activeTaxonomyTerms;
+      expect(videoFirst, hasLength(2));
+      expect(identical(videoFirst, videoSecond), isTrue);
+      expect(
+        () => videoFirst.add(
+          const TaxonomyTerm(
+            id: 99,
+            kind: ResourceKind.video,
+            key: 'extra',
+            nameZh: '额外',
+          ),
+        ),
+        throwsUnsupportedError,
+      );
+
+      await model.refresh(category: ResourceKind.music.index);
+      final musicFirst = model.activeTaxonomyTerms;
+      final musicSecond = model.activeTaxonomyTerms;
+      expect(musicFirst, hasLength(1));
+      expect(identical(musicFirst, musicSecond), isTrue);
+      expect(identical(videoFirst, musicFirst), isFalse);
+
+      // Category without terms returns the empty constant list without allocating.
+      await model.refresh(category: ResourceKind.game.index);
+      final gameFirst = model.activeTaxonomyTerms;
+      final gameSecond = model.activeTaxonomyTerms;
+      expect(gameFirst, isEmpty);
+      expect(identical(gameFirst, gameSecond), isTrue);
+    },
+  );
+}
+
+class _ScopedMetaTestRepository extends DemoResourceRepository {
+  @override
+  Future<List<TaxonomyTerm>> taxonomyTerms({ResourceKind? kind}) async {
+    const terms = [
+      TaxonomyTerm(id: 1, kind: ResourceKind.video, key: 'pmv', nameZh: 'PMV'),
+      TaxonomyTerm(
+        id: 2,
+        kind: ResourceKind.video,
+        key: 'animation',
+        nameZh: '动画',
+      ),
+      TaxonomyTerm(id: 3, kind: ResourceKind.music, key: 'ost', nameZh: '原声'),
+    ];
+    if (kind == null) return terms;
+    return terms.where((t) => t.kind == kind).toList(growable: false);
+  }
+
+  @override
+  Future<List<String>> searchSuggestions(String keyword) async => [
+    '$keyword-1',
+    '$keyword-2',
+  ];
+
+  @override
+  Future<SearchOverview> searchOverview(String keyword) async =>
+      const SearchOverview(videoCount: 3, topicCount: 1);
 }
 
 class _RecordingCommunityRepository extends DemoCommunityRepository {
