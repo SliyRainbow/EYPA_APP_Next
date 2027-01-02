@@ -1452,9 +1452,7 @@ class _CheckoutResultsScreenState extends State<CheckoutResultsScreen> {
       }
       totalCents += yuan * 100 + (yuan < 0 ? -cents : cents);
     }
-    final sign = totalCents < 0 ? '-' : '';
-    final abs = totalCents.abs();
-    return '$sign${abs ~/ 100}.${(abs % 100).toString().padLeft(2, '0')}';
+    return formatMoneyCents(totalCents);
   }
 
   @override

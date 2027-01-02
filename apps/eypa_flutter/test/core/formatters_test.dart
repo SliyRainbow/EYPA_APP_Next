@@ -86,6 +86,20 @@ void main() {
     });
   });
 
+  group('formatMoneyCents', () {
+    test(
+      'formats zero, positive, and negative cents without currency symbol',
+      () {
+        expect(formatMoneyCents(0), '0.00');
+        expect(formatMoneyCents(5), '0.05');
+        expect(formatMoneyCents(100), '1.00');
+        expect(formatMoneyCents(10790), '107.90');
+        expect(formatMoneyCents(-5), '-0.05');
+        expect(formatMoneyCents(-505), '-5.05');
+      },
+    );
+  });
+
   group('formatDualCurrency', () {
     test('formats cash-only quotes and orders', () {
       expect(
