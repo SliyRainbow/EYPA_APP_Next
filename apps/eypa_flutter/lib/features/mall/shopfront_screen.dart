@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/network/api_client.dart';
@@ -13,6 +14,68 @@ import 'storefront_catalog_widgets.dart';
 import 'storefront_filter_sheet.dart';
 import 'storefront_seller_helpers.dart';
 
+@immutable
+class ShopfrontShopState {
+  const ShopfrontShopState({
+    this.shop,
+    this.offers,
+    this.loading = false,
+    this.error,
+    this.unavailable = false,
+    this.unavailableMessage = '该店铺已关闭或暂未营业',
+  });
+
+  final StorefrontShop? shop;
+  final ShopOffers? offers;
+  final bool loading;
+  final String? error;
+  final bool unavailable;
+  final String unavailableMessage;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ShopfrontShopState &&
+      other.shop == shop &&
+      other.offers == offers &&
+      other.loading == loading &&
+      other.error == error &&
+      other.unavailable == unavailable &&
+      other.unavailableMessage == unavailableMessage;
+
+  @override
+  int get hashCode => Object.hash(
+    shop,
+    offers,
+    loading,
+    error,
+    unavailable,
+    unavailableMessage,
+  );
+}
+
+@immutable
+class ShopfrontQueryState {
+  const ShopfrontQueryState({
+    this.sort = StorefrontSort.latest,
+    this.keyword,
+    this.filter = StorefrontFilter.empty,
+  });
+
+  final StorefrontSort sort;
+  final String? keyword;
+  final StorefrontFilter filter;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ShopfrontQueryState &&
+      other.sort == sort &&
+      other.keyword == keyword &&
+      other.filter == filter;
+
+  @override
+  int get hashCode => Object.hash(sort, keyword, filter);
+}
+
 class ShopfrontViewModel extends StorefrontCatalogViewModel {
   ShopfrontViewModel(
     super.repository, {
@@ -21,8 +84,9 @@ class ShopfrontViewModel extends StorefrontCatalogViewModel {
     StorefrontShop? initialShop,
     ShopOffers? initialOffers,
     this.demo = false,
-  }) : shop = initialShop,
-       offers = initialOffers;
+  }) : _shopStateNotifier = ValueNotifier(
+         ShopfrontShopState(shop: initialShop, offers: initialOffers),
+       );
 
   final int merchantId;
   final bool demo;
@@ -30,14 +94,59 @@ class ShopfrontViewModel extends StorefrontCatalogViewModel {
   @override
   String? get catalogMerchantId => '$merchantId';
 
-  StorefrontShop? shop;
-  ShopOffers? offers;
-  bool shopLoading = false;
-  String? shopError;
-  bool shopUnavailable = false;
-  String shopUnavailableMessage = '该店铺已关闭或暂未营业';
-  bool contacting = false;
+  final ValueNotifier<ShopfrontShopState> _shopStateNotifier;
+  final ValueNotifier<bool> _contactingNotifier = ValueNotifier(false);
+  final ValueNotifier<ShopfrontQueryState> _queryNotifier = ValueNotifier(
+    const ShopfrontQueryState(),
+  );
   int _shopRev = 0;
+
+  ValueListenable<ShopfrontShopState> get shopStateListenable =>
+      _shopStateNotifier;
+  ValueListenable<bool> get contactingListenable => _contactingNotifier;
+  ValueListenable<ShopfrontQueryState> get queryListenable => _queryNotifier;
+
+  StorefrontShop? get shop => _shopStateNotifier.value.shop;
+  ShopOffers? get offers => _shopStateNotifier.value.offers;
+  bool get shopLoading => _shopStateNotifier.value.loading;
+  String? get shopError => _shopStateNotifier.value.error;
+  bool get shopUnavailable => _shopStateNotifier.value.unavailable;
+  String get shopUnavailableMessage =>
+      _shopStateNotifier.value.unavailableMessage;
+  bool get contacting => _contactingNotifier.value;
+
+  void _syncQuery() {
+    if (isClosed) return;
+    final next = ShopfrontQueryState(
+      sort: sort,
+      keyword: keyword,
+      filter: filter,
+    );
+    if (_queryNotifier.value != next) {
+      _queryNotifier.value = next;
+    }
+  }
+
+  @override
+  Future<void> selectSort(StorefrontSort next) {
+    final future = super.selectSort(next);
+    _syncQuery();
+    return future;
+  }
+
+  @override
+  Future<void> applyKeyword(String raw) {
+    final future = super.applyKeyword(raw);
+    _syncQuery();
+    return future;
+  }
+
+  @override
+  Future<void> applyFilter(StorefrontFilter next) {
+    final future = super.applyFilter(next);
+    _syncQuery();
+    return future;
+  }
 
   Future<void> initialize() async {
     await Future.wait([loadShop(), refresh()]);
@@ -50,10 +159,19 @@ class ShopfrontViewModel extends StorefrontCatalogViewModel {
   Future<void> loadShop() async {
     if (isClosed) return;
     final rev = ++_shopRev;
-    shopLoading = true;
-    shopError = null;
-    shopUnavailable = false;
-    notifyListeners();
+    var nextShop = shop;
+    var nextOffers = offers;
+    String? nextError;
+    var nextUnavailable = false;
+    var nextUnavailableMessage = shopUnavailableMessage;
+    _shopStateNotifier.value = ShopfrontShopState(
+      shop: nextShop,
+      offers: nextOffers,
+      loading: true,
+      error: null,
+      unavailable: false,
+      unavailableMessage: nextUnavailableMessage,
+    );
     try {
       final offersFuture = repository
           .shopOffers(merchantId)
@@ -62,33 +180,39 @@ class ShopfrontViewModel extends StorefrontCatalogViewModel {
       final loadedOffers = await offersFuture;
       if (isClosed || rev != _shopRev) return;
       if (loadedShop == null) {
-        shopUnavailable = true;
-        shopUnavailableMessage = '该店铺已关闭或暂未营业';
+        nextUnavailable = true;
+        nextUnavailableMessage = '该店铺已关闭或暂未营业';
       } else {
-        shop = loadedShop;
+        nextShop = loadedShop;
         if (loadedOffers != null) {
-          offers = loadedOffers;
+          nextOffers = loadedOffers;
         }
       }
     } on ApiException catch (e) {
       if (isClosed || rev != _shopRev) return;
       if (e.statusCode == 404) {
-        shopUnavailable = true;
-        shopUnavailableMessage = '该店铺已关闭或暂未营业';
+        nextUnavailable = true;
+        nextUnavailableMessage = '该店铺已关闭或暂未营业';
       } else if (e.statusCode == 403) {
-        shopUnavailable = true;
+        nextUnavailable = true;
         final msg = e.message.trim();
-        shopUnavailableMessage = msg.isNotEmpty ? msg : '店铺暂不可访问';
+        nextUnavailableMessage = msg.isNotEmpty ? msg : '店铺暂不可访问';
       } else {
-        shopError = formatUserError(e, fallback: '加载店铺信息失败，请稍后重试');
+        nextError = formatUserError(e, fallback: '加载店铺信息失败，请稍后重试');
       }
     } catch (e) {
       if (isClosed || rev != _shopRev) return;
-      shopError = formatUserError(e, fallback: '加载店铺信息失败，请稍后重试');
+      nextError = formatUserError(e, fallback: '加载店铺信息失败，请稍后重试');
     } finally {
       if (!isClosed && rev == _shopRev) {
-        shopLoading = false;
-        notifyListeners();
+        _shopStateNotifier.value = ShopfrontShopState(
+          shop: nextShop,
+          offers: nextOffers,
+          loading: false,
+          error: nextError,
+          unavailable: nextUnavailable,
+          unavailableMessage: nextUnavailableMessage,
+        );
       }
     }
   }
@@ -97,16 +221,22 @@ class ShopfrontViewModel extends StorefrontCatalogViewModel {
     if (isClosed || contacting || !isLoggedIn || demo || merchantId <= 0) {
       return null;
     }
-    contacting = true;
-    notifyListeners();
+    _contactingNotifier.value = true;
     try {
       return await repository.shopContact(merchantId);
     } finally {
       if (!isClosed) {
-        contacting = false;
-        notifyListeners();
+        _contactingNotifier.value = false;
       }
     }
+  }
+
+  @override
+  void dispose() {
+    _shopStateNotifier.dispose();
+    _contactingNotifier.dispose();
+    _queryNotifier.dispose();
+    super.dispose();
   }
 }
 
@@ -189,48 +319,59 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return ListenableBuilder(
-      listenable: widget.model,
-      builder: (context, _) {
-        final model = widget.model;
-        final shopTitle =
-            model.shop != null && model.shop!.displayName.isNotEmpty
-            ? model.shop!.displayName
-            : '店铺主页';
-        final canSearch =
-            !model.shopUnavailable &&
-            !(model.shopError != null && model.shop == null);
+    final model = widget.model;
 
-        return Scaffold(
-          appBar: AppBar(
-            titleSpacing: _catalogController.searching ? 8 : null,
-            title: _catalogController.searching
-                ? SearchBar(
-                    key: const ValueKey('shopfront-search-bar'),
-                    controller: _catalogController.searchController,
-                    autoFocus: true,
-                    hintText: '搜索店内商品…',
-                    constraints: const BoxConstraints(minHeight: 42),
-                    leading: const Icon(Icons.search, size: 19),
-                    onChanged: _catalogController.onSearchChanged,
-                    onSubmitted: model.applyKeyword,
-                  )
-                : Text(shopTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
-            actions: [
-              if (_catalogController.searching)
-                TextButton(onPressed: _closeSearch, child: const Text('取消'))
-              else if (canSearch)
-                IconButton(
+    return Scaffold(
+      appBar: AppBar(
+        titleSpacing: _catalogController.searching ? 8 : null,
+        title: _catalogController.searching
+            ? SearchBar(
+                key: const ValueKey('shopfront-search-bar'),
+                controller: _catalogController.searchController,
+                autoFocus: true,
+                hintText: '搜索店内商品…',
+                constraints: const BoxConstraints(minHeight: 42),
+                leading: const Icon(Icons.search, size: 19),
+                onChanged: _catalogController.onSearchChanged,
+                onSubmitted: model.applyKeyword,
+              )
+            : ValueListenableBuilder<ShopfrontShopState>(
+                valueListenable: model.shopStateListenable,
+                builder: (context, shopState, _) {
+                  final shopTitle =
+                      shopState.shop != null &&
+                          shopState.shop!.displayName.isNotEmpty
+                      ? shopState.shop!.displayName
+                      : '店铺主页';
+                  return Text(
+                    shopTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  );
+                },
+              ),
+        actions: [
+          if (_catalogController.searching)
+            TextButton(onPressed: _closeSearch, child: const Text('取消'))
+          else
+            ValueListenableBuilder<ShopfrontShopState>(
+              valueListenable: model.shopStateListenable,
+              builder: (context, shopState, _) {
+                final canSearch =
+                    !shopState.unavailable &&
+                    !(shopState.error != null && shopState.shop == null);
+                if (!canSearch) return const SizedBox.shrink();
+                return IconButton(
                   key: const ValueKey('shopfront-search-trigger'),
                   tooltip: '搜索店内商品',
                   onPressed: () => setState(_catalogController.openSearch),
                   icon: const Icon(Icons.search_rounded),
-                ),
-            ],
-          ),
-          body: _buildBody(context, theme, scheme, model),
-        );
-      },
+                );
+              },
+            ),
+        ],
+      ),
+      body: _buildBody(context, theme, scheme, model),
     );
   }
 
@@ -240,30 +381,44 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
     ColorScheme scheme,
     ShopfrontViewModel model,
   ) {
-    if (model.shopUnavailable) {
-      return StatePanel(
-        key: const ValueKey('shopfront-unavailable'),
-        icon: Icons.store_mall_directory_outlined,
-        message: model.shopUnavailableMessage,
-        actionLabel: '返回',
-        action: Navigator.of(context).canPop()
-            ? () => Navigator.of(context).maybePop()
-            : null,
-      );
-    }
+    return ValueListenableBuilder<ShopfrontShopState>(
+      valueListenable: model.shopStateListenable,
+      builder: (context, shopState, contentShell) {
+        if (shopState.unavailable) {
+          return StatePanel(
+            key: const ValueKey('shopfront-unavailable'),
+            icon: Icons.store_mall_directory_outlined,
+            message: shopState.unavailableMessage,
+            actionLabel: '返回',
+            action: Navigator.of(context).canPop()
+                ? () => Navigator.of(context).maybePop()
+                : null,
+          );
+        }
 
-    if (model.shopLoading && model.shop == null) {
-      return _buildLoadingSkeleton();
-    }
+        if (shopState.loading && shopState.shop == null) {
+          return _buildLoadingSkeleton();
+        }
 
-    if (model.shopError != null && model.shop == null) {
-      return StatePanel(
-        key: const ValueKey('shopfront-error'),
-        message: model.shopError!,
-        action: model.refreshAll,
-      );
-    }
+        if (shopState.error != null && shopState.shop == null) {
+          return StatePanel(
+            key: const ValueKey('shopfront-error'),
+            message: shopState.error!,
+            action: model.refreshAll,
+          );
+        }
 
+        return contentShell!;
+      },
+      child: _buildContentShell(theme, scheme, model),
+    );
+  }
+
+  Widget _buildContentShell(
+    ThemeData theme,
+    ColorScheme scheme,
+    ShopfrontViewModel model,
+  ) {
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 1160),
@@ -279,8 +434,7 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
                 textScaleInfoFactor: 48.0,
               );
 
-              final showCatalogSkeleton = model.loading && model.items.isEmpty;
-              final scrollView = CustomScrollView(
+              return CustomScrollView(
                 controller: _catalogController.scrollController,
                 physics: const AlwaysScrollableScrollPhysics(),
                 slivers: [
@@ -292,7 +446,16 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
                         metrics.horizontalPadding,
                         8,
                       ),
-                      child: _buildMerchantHeader(theme, scheme, model),
+                      child: ValueListenableBuilder<ShopfrontShopState>(
+                        valueListenable: model.shopStateListenable,
+                        builder: (context, shopState, _) =>
+                            _buildMerchantHeader(
+                              theme,
+                              scheme,
+                              model,
+                              shopState,
+                            ),
+                      ),
                     ),
                   ),
                   SliverToBoxAdapter(
@@ -303,64 +466,85 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
                         metrics.horizontalPadding,
                         6,
                       ),
-                      child: _buildFilterToolbar(theme, scheme, model),
+                      child: ValueListenableBuilder<ShopfrontQueryState>(
+                        valueListenable: model.queryListenable,
+                        builder: (context, query, _) =>
+                            _buildFilterToolbar(theme, scheme, model, query),
+                      ),
                     ),
                   ),
-                  if (showCatalogSkeleton)
-                    StorefrontCatalogSkeletonSliver(
-                      metrics: metrics,
-                      topPadding: 4,
-                      skeletonHeight: 240,
-                    )
-                  else if (model.error != null && model.items.isEmpty)
-                    SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: StatePanel(
-                        key: const ValueKey('shopfront-catalog-error'),
-                        message: model.error!,
-                        action: model.refresh,
-                      ),
-                    )
-                  else if (model.items.isEmpty)
-                    SliverFillRemaining(
-                      hasScrollBody: false,
-                      child: StatePanel(
-                        key: const ValueKey('shopfront-empty'),
-                        icon: Icons.storefront_outlined,
-                        message: model.keyword != null
-                            ? '未找到与“${model.keyword}”相关的店内商品'
-                            : model.filter.isNotEmpty
-                            ? '当前没有符合筛选条件的店内商品'
-                            : '该店铺暂未上架商品',
-                        actionLabel: model.keyword != null ? '清除搜索' : '重置筛选',
-                        action: model.keyword != null
-                            ? _clearKeyword
-                            : (model.filter.isNotEmpty
-                                  ? model.resetFilters
-                                  : null),
-                      ),
-                    )
-                  else ...[
-                    StorefrontCatalogGridSliver(
-                      metrics: metrics,
-                      items: model.items,
-                      images: widget.images,
-                      onOpenProduct: widget.onOpenProduct,
-                      topPadding: 4,
-                      showMerchant: false,
-                    ),
-                    if (model.loading || model.error != null)
-                      StorefrontCatalogFooterSliver(
+                  ListenableBuilder(
+                    listenable: model,
+                    builder: (context, _) {
+                      if (model.loading && model.items.isEmpty) {
+                        return ShimmerSweep(
+                          child: StorefrontCatalogSkeletonSliver(
+                            metrics: metrics,
+                            topPadding: 4,
+                            skeletonHeight: 240,
+                          ),
+                        );
+                      }
+                      if (model.error != null && model.items.isEmpty) {
+                        return SliverFillRemaining(
+                          hasScrollBody: false,
+                          child: StatePanel(
+                            key: const ValueKey('shopfront-catalog-error'),
+                            message: model.error!,
+                            action: model.refresh,
+                          ),
+                        );
+                      }
+                      if (model.items.isEmpty) {
+                        return SliverFillRemaining(
+                          hasScrollBody: false,
+                          child: StatePanel(
+                            key: const ValueKey('shopfront-empty'),
+                            icon: Icons.storefront_outlined,
+                            message: model.keyword != null
+                                ? '未找到与“${model.keyword}”相关的店内商品'
+                                : model.filter.isNotEmpty
+                                ? '当前没有符合筛选条件的店内商品'
+                                : '该店铺暂未上架商品',
+                            actionLabel: model.keyword != null
+                                ? '清除搜索'
+                                : '重置筛选',
+                            action: model.keyword != null
+                                ? _clearKeyword
+                                : (model.filter.isNotEmpty
+                                      ? model.resetFilters
+                                      : null),
+                          ),
+                        );
+                      }
+                      return StorefrontCatalogGridSliver(
+                        metrics: metrics,
+                        items: model.items,
+                        images: widget.images,
+                        onOpenProduct: widget.onOpenProduct,
+                        topPadding: 4,
+                        showMerchant: false,
+                      );
+                    },
+                  ),
+                  ListenableBuilder(
+                    listenable: model,
+                    builder: (context, _) {
+                      if (model.items.isEmpty ||
+                          (!model.loading && model.error == null)) {
+                        return const SliverToBoxAdapter(
+                          child: SizedBox.shrink(),
+                        );
+                      }
+                      return StorefrontCatalogFooterSliver(
                         loading: model.loading,
                         error: model.error,
                         onRetry: model.loadNext,
-                      ),
-                  ],
+                      );
+                    },
+                  ),
                 ],
               );
-              return showCatalogSkeleton
-                  ? ShimmerSweep(child: scrollView)
-                  : scrollView;
             },
           ),
         ),
@@ -399,15 +583,16 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
     ThemeData theme,
     ColorScheme scheme,
     ShopfrontViewModel model,
+    ShopfrontShopState shopState,
   ) {
-    final shop = model.shop;
+    final shop = shopState.shop;
     final shopName = shop != null && shop.displayName.isNotEmpty
         ? shop.displayName
         : '官方认证店铺';
     final summary = shop != null && shop.summary.isNotEmpty
         ? shop.summary
         : '官方认证周边店铺';
-    final offers = model.offers;
+    final offers = shopState.offers;
 
     return DecoratedBox(
       key: const ValueKey('shopfront-header'),
@@ -460,18 +645,24 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
                   if (widget.onContactSeller != null &&
                       model.merchantId > 0) ...[
                     const SizedBox(width: 8),
-                    FilledButton.tonalIcon(
-                      key: const ValueKey('shopfront-contact-button'),
-                      style: FilledButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                      ),
-                      onPressed: model.contacting ? null : _contactSeller,
-                      icon: const Icon(
-                        Icons.chat_bubble_outline_rounded,
-                        size: 15,
-                      ),
-                      label: const Text('联系店主'),
+                    ValueListenableBuilder<bool>(
+                      valueListenable: model.contactingListenable,
+                      builder: (context, contacting, _) =>
+                          FilledButton.tonalIcon(
+                            key: const ValueKey('shopfront-contact-button'),
+                            style: FilledButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                              ),
+                            ),
+                            onPressed: contacting ? null : _contactSeller,
+                            icon: const Icon(
+                              Icons.chat_bubble_outline_rounded,
+                              size: 15,
+                            ),
+                            label: const Text('联系店主'),
+                          ),
                     ),
                   ],
                 ],
@@ -521,11 +712,12 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
     ThemeData theme,
     ColorScheme scheme,
     ShopfrontViewModel model,
+    ShopfrontQueryState query,
   ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (model.keyword != null)
+        if (query.keyword != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 6),
             child: Container(
@@ -544,7 +736,7 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      '搜索：${model.keyword}',
+                      '搜索：${query.keyword}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall,
@@ -577,7 +769,7 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: StorefrontSortControls(
-                  sort: model.sort,
+                  sort: query.sort,
                   onSelectSort: model.selectSort,
                   onTogglePriceSort: model.togglePriceSort,
                   latestKey: const ValueKey('shopfront-sort-latest'),
@@ -596,13 +788,13 @@ class _ShopfrontScreenState extends State<ShopfrontScreen> {
             const SizedBox(width: 4),
             StorefrontFilterButton(
               key: const ValueKey('shopfront-filter-button'),
-              filter: model.filter,
+              filter: query.filter,
               onPressed: _openFilterSheet,
             ),
           ],
         ),
         StorefrontActiveFilterBar(
-          filter: model.filter,
+          filter: query.filter,
           onChanged: model.applyFilter,
           onReset: model.resetFilters,
           padding: const EdgeInsets.only(top: 4),
