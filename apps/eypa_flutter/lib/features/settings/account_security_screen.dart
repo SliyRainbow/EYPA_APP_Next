@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
 import '../../core/auth/session_generation_listener_mixin.dart';
 import '../../core/utils/snackbar_utils.dart';
+import '../../design_system/components/confirm_dialog.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../domain/models/active_session.dart';
@@ -59,24 +60,13 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen>
 
   Future<void> _confirmRevokeSession(ActiveSession session) async {
     if (session.current) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('下线该设备'),
-        content: Text('确定要下线该${session.channel.label}会话吗？下线后该设备将立即退出登录。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('确认下线'),
-          ),
-        ],
-      ),
+    final confirmed = await showConfirmDialog(
+      context,
+      title: '下线该设备',
+      content: '确定要下线该${session.channel.label}会话吗？下线后该设备将立即退出登录。',
+      confirmLabel: '确认下线',
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
     final error = await _model.revokeSession(session);
     if (!mounted) return;
     showAppSnackBar(context, error ?? '已下线该设备会话', replaceCurrent: true);
@@ -85,24 +75,13 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen>
   Future<void> _confirmRevokeOthers() async {
     final otherCount = _model.otherSessions.length;
     if (otherCount == 0) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('下线所有其他设备'),
-        content: Text('确定要下线除当前设备外的全部 $otherCount 个活跃会话吗？这些设备将立即退出登录。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('全部下线'),
-          ),
-        ],
-      ),
+    final confirmed = await showConfirmDialog(
+      context,
+      title: '下线所有其他设备',
+      content: '确定要下线除当前设备外的全部 $otherCount 个活跃会话吗？这些设备将立即退出登录。',
+      confirmLabel: '全部下线',
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
     final error = await _model.revokeOtherSessions();
     if (!mounted) return;
     showAppSnackBar(context, error ?? '已下线所有其他设备', replaceCurrent: true);
