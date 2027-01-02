@@ -83,11 +83,14 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     _isEmptySearch.value = _search.text.trim().isEmpty;
     _search.addListener(_onSearchTextChanged);
     _recentTrendingListenable = Listenable.merge([
-      widget.model,
+      widget.model.searchHistoryTrendingListenable,
       _isEmptySearch,
     ]);
-    _suggestionsListenable = Listenable.merge([widget.model, _search]);
-    widget.model.addListener(_onModelChanged);
+    _suggestionsListenable = Listenable.merge([
+      widget.model.searchMetaListenable,
+      _search,
+    ]);
+    widget.model.contentSwitchListenable.addListener(_onModelChanged);
     final initialTags = widget.initialTag == null
         ? const <String>[]
         : SearchFilter.normalizeTags([widget.initialTag!]);
@@ -110,13 +113,16 @@ class _DiscoverScreenState extends State<DiscoverScreen>
   void didUpdateWidget(covariant DiscoverScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.model != widget.model) {
-      oldWidget.model.removeListener(_onModelChanged);
-      widget.model.addListener(_onModelChanged);
+      oldWidget.model.contentSwitchListenable.removeListener(_onModelChanged);
+      widget.model.contentSwitchListenable.addListener(_onModelChanged);
       _recentTrendingListenable = Listenable.merge([
-        widget.model,
+        widget.model.searchHistoryTrendingListenable,
         _isEmptySearch,
       ]);
-      _suggestionsListenable = Listenable.merge([widget.model, _search]);
+      _suggestionsListenable = Listenable.merge([
+        widget.model.searchMetaListenable,
+        _search,
+      ]);
     }
     if (!oldWidget.active && widget.active) {
       unawaited(_maybeShowInterestOnboarding());
@@ -437,7 +443,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
 
   @override
   void dispose() {
-    widget.model.removeListener(_onModelChanged);
+    widget.model.contentSwitchListenable.removeListener(_onModelChanged);
     _debounce.dispose();
     _spinController.dispose();
     _searchCurve.dispose();
@@ -620,35 +626,38 @@ class _DiscoverScreenState extends State<DiscoverScreen>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         ListenableBuilder(
-          listenable: widget.model,
-          builder: (context, _) {
-            final filter = widget.model.searchFilter;
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          listenable: widget.model.searchMetaListenable,
+          builder: (context, _) => SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+            child: Row(
               children: [
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
-                  child: Row(
-                    children: [
-                      for (final scope in scopes)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ChoiceChip(
-                            label: Text(_scopeChipLabel(scope)),
-                            selected: _searchScope == scope,
-                            onSelected: (_) {
-                              if (_searchScope == scope) return;
-                              setState(() => _searchScope = scope);
-                              _debounce.cancel();
-                              _applyQuery(_search.text);
-                            },
-                          ),
-                        ),
-                    ],
+                for (final scope in scopes)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text(_scopeChipLabel(scope)),
+                      selected: _searchScope == scope,
+                      onSelected: (_) {
+                        if (_searchScope == scope) return;
+                        setState(() => _searchScope = scope);
+                        _debounce.cancel();
+                        _applyQuery(_search.text);
+                      },
+                    ),
                   ),
-                ),
-                if (_isContentScope) ...[
+              ],
+            ),
+          ),
+        ),
+        if (_isContentScope)
+          ListenableBuilder(
+            listenable: widget.model.searchFiltersListenable,
+            builder: (context, _) {
+              final filter = widget.model.searchFilter;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   SingleChildScrollView(
                     key: const ValueKey('discover-search-filter-bar'),
                     scrollDirection: Axis.horizontal,
@@ -765,10 +774,9 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                       ),
                     ),
                 ],
-              ],
-            );
-          },
-        ),
+              );
+            },
+          ),
         ListenableBuilder(
           listenable: _recentTrendingListenable,
           builder: (context, _) {
@@ -1073,18 +1081,24 @@ class _DiscoverScreenState extends State<DiscoverScreen>
         ),
         if (currentMode == HomeFeedMode.recommended) ...[
           const SizedBox(width: 8),
-          FilledButton.tonalIcon(
-            onPressed: widget.model.loading ? null : _shuffleBatch,
-            style: FilledButton.styleFrom(
-              minimumSize: const Size(40, 36),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              visualDensity: VisualDensity.compact,
+          ListenableBuilder(
+            listenable: widget.model,
+            builder: (context, _) => FilledButton.tonalIcon(
+              onPressed: widget.model.loading ? null : _shuffleBatch,
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(40, 36),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                visualDensity: VisualDensity.compact,
+              ),
+              icon: RotationTransition(
+                turns: _spinController,
+                child: const Icon(Icons.sync, size: 16),
+              ),
+              label: const Text('换一换', style: TextStyle(fontSize: 12.5)),
             ),
-            icon: RotationTransition(
-              turns: _spinController,
-              child: const Icon(Icons.sync, size: 16),
-            ),
-            label: const Text('换一换', style: TextStyle(fontSize: 12.5)),
           ),
         ],
       ],
@@ -1251,7 +1265,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
                 child: ExcludeSemantics(
                   excluding: _searching,
                   child: ListenableBuilder(
-                    listenable: widget.model,
+                    listenable: widget.model.sectionsListenable,
                     builder: (context, _) {
                       final sections = widget.model.sections;
                       final selected = sections.indexWhere(
@@ -1322,7 +1336,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
           ),
           Expanded(
             child: ListenableBuilder(
-              listenable: widget.model,
+              listenable: widget.model.contentSwitchListenable,
               builder: (context, _) {
                 if (_searching &&
                     widget.model.query != null &&

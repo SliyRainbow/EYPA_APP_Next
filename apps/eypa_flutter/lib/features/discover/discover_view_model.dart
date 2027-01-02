@@ -102,9 +102,66 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
   final ValueNotifier<int> _followingMeta = ValueNotifier<int>(0);
   Listenable get followingMetaListenable => _followingMeta;
 
+  final ValueNotifier<int> _sectionsNotifier = ValueNotifier<int>(0);
+  Listenable get sectionsListenable => _sectionsNotifier;
+
+  final ValueNotifier<int> _taxonomyNotifier = ValueNotifier<int>(0);
+  Listenable get taxonomyListenable => _taxonomyNotifier;
+
+  final ValueNotifier<int> _searchHistoryTrendingNotifier = ValueNotifier<int>(
+    0,
+  );
+  Listenable get searchHistoryTrendingListenable =>
+      _searchHistoryTrendingNotifier;
+
+  final ValueNotifier<int> _searchMetaNotifier = ValueNotifier<int>(0);
+  Listenable get searchMetaListenable => _searchMetaNotifier;
+
+  final ValueNotifier<int> _searchFiltersNotifier = ValueNotifier<int>(0);
+  Listenable get searchFiltersListenable => _searchFiltersNotifier;
+
+  final ValueNotifier<int> _contentSwitchNotifier = ValueNotifier<int>(0);
+  Listenable get contentSwitchListenable => _contentSwitchNotifier;
+
   void _notifyFollowingMeta() {
     if (!_closed) {
       _followingMeta.value++;
+    }
+  }
+
+  void _notifySections() {
+    if (!_closed) {
+      _sectionsNotifier.value++;
+    }
+  }
+
+  void _notifyTaxonomy() {
+    if (!_closed) {
+      _taxonomyNotifier.value++;
+    }
+  }
+
+  void _notifySearchHistoryTrending() {
+    if (!_closed) {
+      _searchHistoryTrendingNotifier.value++;
+    }
+  }
+
+  void _notifySearchMeta() {
+    if (!_closed) {
+      _searchMetaNotifier.value++;
+    }
+  }
+
+  void _notifySearchFilters() {
+    if (!_closed) {
+      _searchFiltersNotifier.value++;
+    }
+  }
+
+  void _notifyContentSwitch() {
+    if (!_closed) {
+      _contentSwitchNotifier.value++;
     }
   }
 
@@ -304,7 +361,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
   }
 
   List<ContentSection> _sections = const [ContentSection(null, '推荐')];
-  List<TaxonomyTerm> _allTaxonomy = const [];
+  Map<ResourceKind, List<TaxonomyTerm>> _taxonomyByKind = const {};
   List<String> suggestions = const [];
   List<TrendingSearchTerm> _trendingTerms = const [];
   SearchOverview? searchOverview;
@@ -341,8 +398,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     if (cat == null || cat < 0 || cat >= ResourceKind.values.length) {
       return const [];
     }
-    final kind = ResourceKind.values[cat];
-    return _allTaxonomy.where((t) => t.kind == kind).toList(growable: false);
+    return _taxonomyByKind[ResourceKind.values[cat]] ?? const [];
   }
 
   bool _closed = false,
@@ -375,7 +431,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     final next = _settings.recentSearches;
     if (listEquals(_lastSettingsHistory, next)) return;
     _lastSettingsHistory = next;
-    notifyListeners();
+    _notifySearchHistoryTrending();
   }
 
   void _onSessionChanged() {
@@ -389,7 +445,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     if (_trendingTerms.isNotEmpty || _trendingLoading) {
       _trendingTerms = const [];
       _trendingLoading = false;
-      notifyListeners();
+      _notifySearchHistoryTrending();
     }
     if (_inSearchMode) {
       unawaited(loadTrendingTerms(force: true));
@@ -412,14 +468,13 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     _followPendingIds.clear();
     _notifyFollowingMeta();
     followingItems.reset();
+    _notifyContentSwitch();
     if (query == null && category == null) {
       if (_request.homeMode == HomeFeedMode.following) {
         refreshFollowing(discard: true);
       } else {
         refresh(discard: true);
       }
-    } else {
-      notifyListeners();
     }
   }
 
@@ -610,7 +665,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     }
     final rev = ++_trendingRevision;
     _trendingLoading = true;
-    notifyListeners();
+    _notifySearchHistoryTrending();
     try {
       final terms = await _request.repository.trendingSearchTerms(limit: limit);
       if (_closed || rev != _trendingRevision) return;
@@ -626,7 +681,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     } finally {
       if (!_closed && rev == _trendingRevision) {
         _trendingLoading = false;
-        notifyListeners();
+        _notifySearchHistoryTrending();
       }
     }
   }
@@ -639,7 +694,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
       return;
     }
     if (_fallbackHistory.record(rawQuery)) {
-      notifyListeners();
+      _notifySearchHistoryTrending();
     }
   }
 
@@ -651,7 +706,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
       return;
     }
     if (_fallbackHistory.remove(query)) {
-      notifyListeners();
+      _notifySearchHistoryTrending();
     }
   }
 
@@ -663,7 +718,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
       return;
     }
     if (_fallbackHistory.clear()) {
-      notifyListeners();
+      _notifySearchHistoryTrending();
     }
   }
 
@@ -692,7 +747,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     } catch (_) {
       if (!_closed) sectionsError = '分类暂时不可用，仍可浏览推荐';
     } finally {
-      if (!_closed) notifyListeners();
+      _notifySections();
     }
   }
 
@@ -702,8 +757,18 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     try {
       final terms = await _request.repository.taxonomyTerms();
       if (_closed) return;
-      _allTaxonomy = List.unmodifiable(terms);
-      if (_allTaxonomy.isNotEmpty) notifyListeners();
+      final grouped = <ResourceKind, List<TaxonomyTerm>>{};
+      for (final term in terms) {
+        (grouped[term.kind] ??= []).add(term);
+      }
+      _taxonomyByKind = {
+        for (final entry in grouped.entries)
+          entry.key: List.unmodifiable(entry.value),
+      };
+      if (terms.isNotEmpty) {
+        _notifyTaxonomy();
+        _notifyContentSwitch();
+      }
     } catch (_) {
       _taxonomyLoaded = false;
     }
@@ -717,7 +782,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
       if (suggestions.isNotEmpty || searchOverview != null) {
         suggestions = const [];
         searchOverview = null;
-        notifyListeners();
+        _notifySearchMeta();
       }
       return;
     }
@@ -729,7 +794,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
       if (_closed || rev != _metaRevision) return;
       suggestions = results[0] as List<String>;
       searchOverview = results[1] as SearchOverview?;
-      notifyListeners();
+      _notifySearchMeta();
     } catch (_) {}
   }
 
@@ -738,13 +803,19 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     if (suggestions.isEmpty && searchOverview == null) return;
     suggestions = const [];
     searchOverview = null;
-    if (!_closed) notifyListeners();
+    _notifySearchMeta();
   }
 
   Future<void> setHomeMode(HomeFeedMode mode) {
     if (_closed || (_request.homeMode == mode && category == null)) {
       return Future.value();
     }
+    final categoryChanged = _request.category != null;
+    final taxonomyChanged =
+        categoryChanged ||
+        _request.taxonomyKey != null ||
+        _request.categorySort != CategoryFeedSort.latest;
+    final filtersChanged = _request.searchFilter != SearchFilter.empty;
     _request.homeMode = mode;
     _request.category = null;
     _request.taxonomyKey = null;
@@ -754,7 +825,10 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     if (mode == HomeFeedMode.recommended) {
       _request.renewRecommendations();
     }
-    notifyListeners();
+    if (categoryChanged) _notifySections();
+    if (taxonomyChanged) _notifyTaxonomy();
+    if (filtersChanged) _notifySearchFilters();
+    _notifyContentSwitch();
     if (mode == HomeFeedMode.following) {
       return refreshFollowing(discard: true);
     }
@@ -766,7 +840,8 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     final normalized = key != null && key.trim().isNotEmpty ? key.trim() : null;
     if (_request.taxonomyKey == normalized) return Future.value();
     _request.taxonomyKey = normalized;
-    notifyListeners();
+    _notifyTaxonomy();
+    _notifyContentSwitch();
     return super.refresh(discard: true);
   }
 
@@ -774,7 +849,8 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     if (_closed || category == null) return Future.value();
     if (_request.categorySort == sort) return Future.value();
     _request.categorySort = sort;
-    notifyListeners();
+    _notifyTaxonomy();
+    _notifyContentSwitch();
     return super.refresh(discard: true);
   }
 
@@ -783,7 +859,8 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
       return Future.value();
     }
     _request.searchFilter = _request.searchFilter.copyWith(sort: sort);
-    notifyListeners();
+    _notifySearchFilters();
+    _notifyContentSwitch();
     if (hasActiveSearch) {
       return super.refresh(discard: true);
     }
@@ -797,7 +874,8 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     _request.searchFilter = _request.searchFilter.copyWith(
       publishedWithin: window,
     );
-    notifyListeners();
+    _notifySearchFilters();
+    _notifyContentSwitch();
     if (hasActiveSearch) {
       return super.refresh(discard: true);
     }
@@ -823,7 +901,8 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     }
     final hadSearch = hasActiveSearch;
     _request.searchFilter = nextFilter;
-    notifyListeners();
+    _notifySearchFilters();
+    _notifyContentSwitch();
     if (hasActiveSearch || hadSearch) {
       return super.refresh(discard: true);
     }
@@ -848,7 +927,8 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     }
     final hadSearch = hasActiveSearch;
     _request.searchFilter = SearchFilter.empty;
-    notifyListeners();
+    _notifySearchFilters();
+    _notifyContentSwitch();
     if (hasActiveSearch || hadSearch) {
       return super.refresh(discard: true);
     }
@@ -863,7 +943,7 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
         : normalized;
     _request.query = nextQuery;
     _resourceFeedStale = true;
-    notifyListeners();
+    _notifyContentSwitch();
   }
 
   @override
@@ -901,14 +981,19 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
               (nextCategory == _request.category
                   ? _request.categorySort
                   : CategoryFeedSort.latest));
+    final queryChanged = nextQuery != _request.query;
+    final categoryChanged = nextCategory != _request.category;
+    final taxonomyChanged = nextTaxonomy != _request.taxonomyKey;
+    final categorySortChanged = nextCategorySort != _request.categorySort;
+    final filterChanged = nextFilter != _request.searchFilter;
     final changed =
         _resourceFeedStale ||
-        nextQuery != _request.query ||
-        nextCategory != _request.category ||
-        nextTaxonomy != _request.taxonomyKey ||
-        nextCategorySort != _request.categorySort ||
+        queryChanged ||
+        categoryChanged ||
+        taxonomyChanged ||
+        categorySortChanged ||
         searchAllCategories != _request.searchAllCategories ||
-        nextFilter != _request.searchFilter;
+        filterChanged;
     _resourceFeedStale = false;
     _request.query = nextQuery;
     _request.category = nextCategory;
@@ -916,6 +1001,18 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     _request.categorySort = nextCategorySort;
     _request.searchAllCategories = searchAllCategories;
     _request.searchFilter = nextFilter;
+    if (categoryChanged) _notifySections();
+    if (categoryChanged || taxonomyChanged || categorySortChanged) {
+      _notifyTaxonomy();
+    }
+    if (filterChanged) _notifySearchFilters();
+    if (queryChanged ||
+        categoryChanged ||
+        taxonomyChanged ||
+        categorySortChanged ||
+        filterChanged) {
+      _notifyContentSwitch();
+    }
     if (nextCategory != null && !inSearch) {
       unawaited(ensureTaxonomyLoaded());
     }
@@ -952,6 +1049,12 @@ class DiscoverViewModel extends PagedListViewModel<Resource> {
     userResults.dispose();
     followingItems.dispose();
     _followingMeta.dispose();
+    _sectionsNotifier.dispose();
+    _taxonomyNotifier.dispose();
+    _searchHistoryTrendingNotifier.dispose();
+    _searchMetaNotifier.dispose();
+    _searchFiltersNotifier.dispose();
+    _contentSwitchNotifier.dispose();
     super.dispose();
   }
 }
