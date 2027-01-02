@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import '../../core/auth/session_view_model.dart';
 import '../../core/paging/paged_list_view_model.dart';
 import '../../core/utils/error_formatter.dart';
@@ -18,6 +19,161 @@ import '../../platform/images/image_picker_service.dart';
 
 enum PublicProfileTab { works, posts, collections, comments }
 
+enum ProfileShellMode {
+  guest,
+  loading,
+  error,
+  publicTabbed,
+  restrictedPublic,
+  account,
+}
+
+@immutable
+class ProfileShellState {
+  const ProfileShellState({
+    required this.mode,
+    required this.sessionGeneration,
+    this.profileId,
+    this.authorName = '',
+    this.authorAvatar = '',
+    this.error,
+  });
+
+  final ProfileShellMode mode;
+  final int sessionGeneration;
+  final int? profileId;
+  final String authorName;
+  final String authorAvatar;
+  final String? error;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProfileShellState &&
+          mode == other.mode &&
+          sessionGeneration == other.sessionGeneration &&
+          profileId == other.profileId &&
+          authorName == other.authorName &&
+          authorAvatar == other.authorAvatar &&
+          error == other.error;
+
+  @override
+  int get hashCode => Object.hash(
+    mode,
+    sessionGeneration,
+    profileId,
+    authorName,
+    authorAvatar,
+    error,
+  );
+}
+
+@immutable
+class ProfileBlockState {
+  const ProfileBlockState({
+    required this.isOwnProfile,
+    required this.blocked,
+    required this.blockBusy,
+  });
+
+  final bool isOwnProfile;
+  final bool blocked;
+  final bool blockBusy;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProfileBlockState &&
+          isOwnProfile == other.isOwnProfile &&
+          blocked == other.blocked &&
+          blockBusy == other.blockBusy;
+
+  @override
+  int get hashCode => Object.hash(isOwnProfile, blocked, blockBusy);
+}
+
+@immutable
+class ProfileHeaderState {
+  const ProfileHeaderState({
+    required this.profile,
+    required this.followers,
+    required this.following,
+    required this.busy,
+    required this.isLoggedIn,
+    required this.isOwnProfile,
+    required this.showPublicTabs,
+    required this.isRestrictedProfile,
+    required this.uploadingAvatar,
+    required this.uploadingBanner,
+  });
+
+  final UserProfile? profile;
+  final int followers;
+  final bool following;
+  final bool busy;
+  final bool isLoggedIn;
+  final bool isOwnProfile;
+  final bool showPublicTabs;
+  final bool isRestrictedProfile;
+  final bool uploadingAvatar;
+  final bool uploadingBanner;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProfileHeaderState &&
+          profile == other.profile &&
+          followers == other.followers &&
+          following == other.following &&
+          busy == other.busy &&
+          isLoggedIn == other.isLoggedIn &&
+          isOwnProfile == other.isOwnProfile &&
+          showPublicTabs == other.showPublicTabs &&
+          isRestrictedProfile == other.isRestrictedProfile &&
+          uploadingAvatar == other.uploadingAvatar &&
+          uploadingBanner == other.uploadingBanner;
+
+  @override
+  int get hashCode => Object.hash(
+    profile,
+    followers,
+    following,
+    busy,
+    isLoggedIn,
+    isOwnProfile,
+    showPublicTabs,
+    isRestrictedProfile,
+    uploadingAvatar,
+    uploadingBanner,
+  );
+}
+
+@immutable
+class ProfileGrowthState {
+  const ProfileGrowthState({
+    required this.isLoggedIn,
+    required this.growth,
+    required this.signingIn,
+  });
+
+  final bool isLoggedIn;
+  final UserGrowthSummary? growth;
+  final bool signingIn;
+
+  bool get hasGrowthCard => isLoggedIn && growth != null;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProfileGrowthState &&
+          isLoggedIn == other.isLoggedIn &&
+          growth == other.growth &&
+          signingIn == other.signingIn;
+
+  @override
+  int get hashCode => Object.hash(isLoggedIn, growth, signingIn);
+}
+
 class ProfileViewModel extends SessionViewModel {
   ProfileViewModel(
     this.repository,
@@ -36,6 +192,11 @@ class ProfileViewModel extends SessionViewModel {
       (item) => item.id,
     );
     userComments = PagedListViewModel(_loadUserCommentsPage, (item) => item.id);
+    _shellState = ValueNotifier<ProfileShellState>(_computeShellState());
+    _blockState = ValueNotifier<ProfileBlockState>(_computeBlockState());
+    _headerState = ValueNotifier<ProfileHeaderState>(_computeHeaderState());
+    _actionError = ValueNotifier<String?>(actionError);
+    _growthState = ValueNotifier<ProfileGrowthState>(_computeGrowthState());
   }
 
   final ProfileRepository repository;
@@ -50,6 +211,18 @@ class ProfileViewModel extends SessionViewModel {
   late final PagedListViewModel<CommunityPost> forumTopics;
   late final PagedListViewModel<Resource> publicFavorites;
   late final PagedListViewModel<UserProfileComment> userComments;
+
+  late final ValueNotifier<ProfileShellState> _shellState;
+  late final ValueNotifier<ProfileBlockState> _blockState;
+  late final ValueNotifier<ProfileHeaderState> _headerState;
+  late final ValueNotifier<String?> _actionError;
+  late final ValueNotifier<ProfileGrowthState> _growthState;
+
+  ValueListenable<ProfileShellState> get shellListenable => _shellState;
+  ValueListenable<ProfileBlockState> get blockStateListenable => _blockState;
+  ValueListenable<ProfileHeaderState> get headerStateListenable => _headerState;
+  ValueListenable<String?> get actionErrorListenable => _actionError;
+  ValueListenable<ProfileGrowthState> get growthStateListenable => _growthState;
 
   UserProfile? profile;
   UserGrowthSummary? growth;
@@ -556,6 +729,76 @@ class ProfileViewModel extends SessionViewModel {
     }
   }
 
+  ProfileShellState _computeShellState() {
+    final currentProfile = profile;
+    final ProfileShellMode mode;
+    if (id == null) {
+      mode = ProfileShellMode.guest;
+    } else if (loading && currentProfile == null) {
+      mode = ProfileShellMode.loading;
+    } else if (currentProfile == null) {
+      mode = ProfileShellMode.error;
+    } else if (showPublicTabs) {
+      mode = ProfileShellMode.publicTabbed;
+    } else if (isPublicProfile && isRestrictedProfile) {
+      mode = ProfileShellMode.restrictedPublic;
+    } else {
+      mode = ProfileShellMode.account;
+    }
+    return ProfileShellState(
+      mode: mode,
+      sessionGeneration: session.generation,
+      profileId: currentProfile?.id,
+      authorName: mode == ProfileShellMode.publicTabbed
+          ? currentProfile!.name
+          : '',
+      authorAvatar: mode == ProfileShellMode.publicTabbed
+          ? currentProfile!.avatar
+          : '',
+      error: mode == ProfileShellMode.error ? error : null,
+    );
+  }
+
+  ProfileBlockState _computeBlockState() => ProfileBlockState(
+    isOwnProfile: isOwnProfile,
+    blocked: blocked,
+    blockBusy: blockBusy,
+  );
+
+  ProfileHeaderState _computeHeaderState() => ProfileHeaderState(
+    profile: profile,
+    followers: followers,
+    following: following,
+    busy: busy,
+    isLoggedIn: isLoggedIn,
+    isOwnProfile: isOwnProfile,
+    showPublicTabs: showPublicTabs,
+    isRestrictedProfile: isRestrictedProfile,
+    uploadingAvatar: uploadingAvatar,
+    uploadingBanner: uploadingBanner,
+  );
+
+  ProfileGrowthState _computeGrowthState() => ProfileGrowthState(
+    isLoggedIn: isLoggedIn,
+    growth: growth,
+    signingIn: signingIn,
+  );
+
+  void _syncStateSlices() {
+    if (disposed) return;
+    _shellState.value = _computeShellState();
+    _blockState.value = _computeBlockState();
+    _headerState.value = _computeHeaderState();
+    _actionError.value = actionError;
+    _growthState.value = _computeGrowthState();
+  }
+
+  @override
+  void notifyListeners() {
+    _syncStateSlices();
+    super.notifyListeners();
+  }
+
   @override
   void onIdentityChanged() {
     profile = null;
@@ -570,6 +813,7 @@ class ProfileViewModel extends SessionViewModel {
     error = null;
     actionError = null;
     _resetPublicTabs();
+    _syncStateSlices();
     if (id != null) load();
   }
 
@@ -579,6 +823,11 @@ class ProfileViewModel extends SessionViewModel {
     forumTopics.dispose();
     publicFavorites.dispose();
     userComments.dispose();
+    _shellState.dispose();
+    _blockState.dispose();
+    _headerState.dispose();
+    _actionError.dispose();
+    _growthState.dispose();
     super.dispose();
   }
 }
