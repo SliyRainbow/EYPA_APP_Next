@@ -7,7 +7,7 @@ const REPO_ROOT = path.resolve(__dirname, '..')
 const DEFAULT_REPO = 'SliyRainbow/EYPA_APP_Next'
 const DEFAULT_API_BASE = 'https://api.github.com'
 const DEFAULT_MANIFEST = path.join(REPO_ROOT, '.github', 'rulesets', 'main-protection.json')
-const FORBIDDEN_DIRECT_CHECK_CONTEXTS = new Set(['shared-and-android'])
+const FORBIDDEN_DIRECT_CHECK_CONTEXTS = new Set(['shared-and-android', 'shared-checks', 'android-preview'])
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 
 function readJsonFile(filePath) {

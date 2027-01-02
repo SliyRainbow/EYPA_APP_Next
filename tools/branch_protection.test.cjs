@@ -104,18 +104,22 @@ test('compareRulesets detects missing flutter-ci-gate or wrong integration_id', 
   assert.ok(wrongResult.drifts.some(drift => /integration_id drift/.test(drift)))
 })
 
-test('compareRulesets rejects shared-and-android as a direct required status check', () => {
+test('compareRulesets rejects conditional Flutter jobs as direct required status checks', () => {
   const manifest = loadManifest(DEFAULT_MANIFEST)
-  const live = makeLiveRuleset()
-  const statusRule = live.rules.find(rule => rule.type === 'required_status_checks')
-  statusRule.parameters.required_status_checks.push({
-    context: 'shared-and-android',
-    integration_id: 15368,
-  })
+  for (const forbiddenContext of ['shared-and-android', 'shared-checks', 'android-preview']) {
+    const live = makeLiveRuleset()
+    const statusRule = live.rules.find(rule => rule.type === 'required_status_checks')
+    statusRule.parameters.required_status_checks.push({
+      context: forbiddenContext,
+      integration_id: 15368,
+    })
 
-  const result = compareRulesets(manifest, [live])
-  assert.equal(result.ok, false)
-  assert.ok(result.drifts.some(drift => /Forbidden direct required status check "shared-and-android"/.test(drift)))
+    const result = compareRulesets(manifest, [live])
+    assert.equal(result.ok, false)
+    assert.ok(
+      result.drifts.some(drift => drift.includes(`Forbidden direct required status check "${forbiddenContext}"`)),
+    )
+  }
 })
 
 test('compareRulesets detects missing deletion, non_fast_forward, or pull_request rules', () => {
@@ -129,14 +133,19 @@ test('compareRulesets detects missing deletion, non_fast_forward, or pull_reques
   }
 })
 
-test('validateManifest rejects manifest that requires shared-and-android directly', () => {
-  const invalid = clone(loadManifest(DEFAULT_MANIFEST))
-  const statusRule = invalid.rules.find(rule => rule.type === 'required_status_checks')
-  statusRule.parameters.required_status_checks.push({
-    context: 'shared-and-android',
-    integration_id: 15368,
-  })
-  assert.throws(() => validateManifest(invalid), /must not require "shared-and-android" directly/)
+test('validateManifest rejects manifest that requires conditional Flutter jobs directly', () => {
+  for (const forbiddenContext of ['shared-and-android', 'shared-checks', 'android-preview']) {
+    const invalid = clone(loadManifest(DEFAULT_MANIFEST))
+    const statusRule = invalid.rules.find(rule => rule.type === 'required_status_checks')
+    statusRule.parameters.required_status_checks.push({
+      context: forbiddenContext,
+      integration_id: 15368,
+    })
+    assert.throws(
+      () => validateManifest(invalid),
+      new RegExp(`must not require "${forbiddenContext}" directly`),
+    )
+  }
 })
 
 test('fetchLiveRulesets hydrates ruleset summaries via detail endpoint and sends optional token', async () => {
