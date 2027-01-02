@@ -100,10 +100,26 @@ class CheckoutViewModel extends SessionViewModel {
       !uncertain &&
       !loading;
 
+  List<OrderQuote>? _cachedMerchantGroupsQuotes;
+  List<CheckoutMerchantGroup> _cachedMerchantGroups = const [];
+  List<OrderQuote>? _cachedGrandTotalQuotes;
+  CheckoutGrandTotal _cachedCombinedGrandTotal = const CheckoutGrandTotal(
+    cashPayable: false,
+    pointsPayable: false,
+  );
+
   /// Groups propagated display metadata by `merchantId` and overlays
   /// authoritative `OrderQuote.lines` unit prices and quantities by `skuId`.
   /// Falls back cleanly to SKU quantity rows when metadata is absent.
   List<CheckoutMerchantGroup> get merchantGroups {
+    if (!identical(_cachedMerchantGroupsQuotes, quotes)) {
+      _cachedMerchantGroups = _computeMerchantGroups();
+      _cachedMerchantGroupsQuotes = quotes;
+    }
+    return _cachedMerchantGroups;
+  }
+
+  List<CheckoutMerchantGroup> _computeMerchantGroups() {
     if (quotes.isEmpty) return const [];
     final byMerchant = <int, List<CheckoutItemDisplay>>{};
     final bySku = <int, CheckoutItemDisplay>{};
@@ -209,6 +225,14 @@ class CheckoutViewModel extends SessionViewModel {
 
   /// Combined payable grand total across all merchant quotes.
   CheckoutGrandTotal get combinedGrandTotal {
+    if (!identical(_cachedGrandTotalQuotes, quotes)) {
+      _cachedCombinedGrandTotal = _computeCombinedGrandTotal();
+      _cachedGrandTotalQuotes = quotes;
+    }
+    return _cachedCombinedGrandTotal;
+  }
+
+  CheckoutGrandTotal _computeCombinedGrandTotal() {
     var cashCents = 0;
     var hasCash = false;
     var totalPoints = 0;

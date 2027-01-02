@@ -51,11 +51,9 @@ class _CartScreenState extends State<CartScreen> {
   @override
   void initState() {
     super.initState();
-    model = CartViewModel(widget.repository, widget.session, demo: widget.demo)
-      ..addListener(_changed);
+    model = CartViewModel(widget.repository, widget.session, demo: widget.demo);
   }
 
-  void _changed() => setState(() {});
   @override
   void dispose() {
     model.dispose();
@@ -131,21 +129,24 @@ class _CartScreenState extends State<CartScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    if (!widget.session.isLoggedIn) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('购物车')),
-        body: StatePanel(
-          message: widget.demo ? '离线演示不包含购物车' : '登录后管理购物车商品',
-          icon: Icons.shopping_cart_outlined,
-          actionLabel: '登录',
-          action: widget.demo ? null : widget.onLogin,
-        ),
-      );
-    }
     return Scaffold(
       appBar: AppBar(title: const Text('购物车')),
-      body: model.loading
-          ? ShimmerSweep(
+      body: _SelectListenableBuilder<(bool, bool, String?, List<CartItem>)>(
+        listenable: model,
+        selector: () =>
+            (model.isLoggedIn, model.loading, model.error, model.items),
+        builder: (context, slice) {
+          final (isLoggedIn, loading, error, items) = slice;
+          if (!isLoggedIn) {
+            return StatePanel(
+              message: widget.demo ? '离线演示不包含购物车' : '登录后管理购物车商品',
+              icon: Icons.shopping_cart_outlined,
+              actionLabel: '登录',
+              action: widget.demo ? null : widget.onLogin,
+            );
+          }
+          if (loading) {
+            return ShimmerSweep(
               child: ListView.separated(
                 physics: const NeverScrollableScrollPhysics(),
                 padding: const EdgeInsets.all(16),
@@ -154,289 +155,348 @@ class _CartScreenState extends State<CartScreen> {
                 itemBuilder: (_, _) =>
                     const ProductCardSkeleton(showLeadingCheckbox: true),
               ),
-            )
-          : model.error != null
-          ? StatePanel(message: model.error!, action: model.load)
-          : model.items.isEmpty
-          ? const StatePanel(
+            );
+          }
+          if (error != null) {
+            return StatePanel(message: error, action: model.load);
+          }
+          if (items.isEmpty) {
+            return const StatePanel(
               message: '购物车还是空的，去商城逛逛吧',
               icon: Icons.shopping_cart_outlined,
-            )
-          : RefreshIndicator(
-              onRefresh: model.load,
-              child: ListView.builder(
-                padding: const EdgeInsets.all(16),
-                itemCount: model.items.length,
-                itemBuilder: (_, index) {
-                  final item = model.items[index];
-                  final checked = model.selectedIds.contains(item.itemId);
-                  final isBusyItem =
-                      model.busy && model.busyItemId == item.itemId;
-                  final isUpdatingQty =
-                      isBusyItem &&
-                      model.busyAction == CartItemAction.updateQuantity;
-                  final isRemoving =
-                      isBusyItem && model.busyAction == CartItemAction.remove;
-                  final canOpenProduct =
-                      item.productId != null &&
-                      item.productId! > 0 &&
-                      widget.onOpenProduct != null;
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: Card(
-                      shape: AppTheme.cardShapeOf(scheme, radius: 16),
-                      clipBehavior: Clip.antiAlias,
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: Row(
-                          children: [
-                            Checkbox(
-                              value: checked,
-                              onChanged: !item.available || model.busy
-                                  ? null
-                                  : (v) => model.select(item, v == true),
+            );
+          }
+          return RefreshIndicator(
+            onRefresh: model.load,
+            child: ListView.builder(
+              padding: const EdgeInsets.all(16),
+              itemCount: items.length,
+              itemBuilder: (_, index) {
+                final item = items[index];
+                final canOpenProduct =
+                    item.productId != null &&
+                    item.productId! > 0 &&
+                    widget.onOpenProduct != null;
+                return Padding(
+                  key: ValueKey('cart-item-${item.itemId}'),
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Card(
+                    shape: AppTheme.cardShapeOf(scheme, radius: 16),
+                    clipBehavior: Clip.antiAlias,
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Row(
+                        children: [
+                          _SelectListenableBuilder<(bool, bool)>(
+                            listenable: model,
+                            selector: () => (
+                              model.selectedIds.contains(item.itemId),
+                              model.busy,
                             ),
-                            Expanded(
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(10),
-                                onTap: canOpenProduct
-                                    ? () => _openProduct(item)
-                                    : null,
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 2,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      ClipRRect(
-                                        borderRadius: BorderRadius.circular(10),
-                                        child: SizedBox.square(
-                                          dimension: 64,
-                                          child: item.coverUrl.isEmpty
-                                              ? ColoredBox(
-                                                  color: scheme
-                                                      .surfaceContainerHighest,
-                                                )
-                                              : MediaImage(
-                                                  source: item.coverUrl,
-                                                  cache: widget.images,
-                                                ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              item.productTitle,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: theme.textTheme.titleSmall,
-                                            ),
-                                            if (item.skuName.isNotEmpty)
-                                              Text(
-                                                item.skuName,
-                                                style: theme.textTheme.bodySmall
-                                                    ?.copyWith(
-                                                      color: scheme
-                                                          .onSurfaceVariant,
-                                                    ),
+                            builder: (_, state) {
+                              final (checked, busy) = state;
+                              return Checkbox(
+                                value: checked,
+                                onChanged: !item.available || busy
+                                    ? null
+                                    : (v) => model.select(item, v == true),
+                              );
+                            },
+                          ),
+                          Expanded(
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(10),
+                              onTap: canOpenProduct
+                                  ? () => _openProduct(item)
+                                  : null,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 2,
+                                ),
+                                child: Row(
+                                  children: [
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(10),
+                                      child: SizedBox.square(
+                                        dimension: 64,
+                                        child: item.coverUrl.isEmpty
+                                            ? ColoredBox(
+                                                color: scheme
+                                                    .surfaceContainerHighest,
+                                              )
+                                            : MediaImage(
+                                                source: item.coverUrl,
+                                                cache: widget.images,
                                               ),
-                                            const SizedBox(height: 4),
-                                            Text(
-                                              !item.available
-                                                  ? (item
-                                                            .unavailableReason
-                                                            .isNotEmpty
-                                                        ? item.unavailableReason
-                                                        : '暂不可购买')
-                                                  : [
-                                                      if (item.priceAmount !=
-                                                          null)
-                                                        '¥${item.priceAmount}',
-                                                      if (item.pricePoints !=
-                                                          null)
-                                                        '${item.pricePoints} 积分',
-                                                    ].join(' / '),
-                                              style: TextStyle(
-                                                fontSize: 13,
-                                                fontWeight: FontWeight.w600,
-                                                color: item.available
-                                                    ? scheme.primary
-                                                    : scheme.error,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
                                       ),
-                                    ],
-                                  ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            item.productTitle,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.titleSmall,
+                                          ),
+                                          if (item.skuName.isNotEmpty)
+                                            Text(
+                                              item.skuName,
+                                              style: theme.textTheme.bodySmall
+                                                  ?.copyWith(
+                                                    color:
+                                                        scheme.onSurfaceVariant,
+                                                  ),
+                                            ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            !item.available
+                                                ? (item
+                                                          .unavailableReason
+                                                          .isNotEmpty
+                                                      ? item.unavailableReason
+                                                      : '暂不可购买')
+                                                : [
+                                                    if (item.priceAmount !=
+                                                        null)
+                                                      '¥${item.priceAmount}',
+                                                    if (item.pricePoints !=
+                                                        null)
+                                                      '${item.pricePoints} 积分',
+                                                  ].join(' / '),
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w600,
+                                              color: item.available
+                                                  ? scheme.primary
+                                                  : scheme.error,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ),
-                            if (item.available)
-                              Row(
+                          ),
+                          _SelectListenableBuilder<(bool, CartItemAction?)>(
+                            listenable: model,
+                            selector: () => (
+                              model.busy,
+                              model.busy && model.busyItemId == item.itemId
+                                  ? model.busyAction
+                                  : null,
+                            ),
+                            builder: (_, busyState) {
+                              final (busy, itemAction) = busyState;
+                              final isUpdatingQty =
+                                  itemAction == CartItemAction.updateQuantity;
+                              final isRemoving =
+                                  itemAction == CartItemAction.remove;
+                              return Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  IconButton(
-                                    visualDensity: VisualDensity.compact,
-                                    onPressed: model.busy || item.quantity <= 1
-                                        ? null
-                                        : () => _changeQuantity(
-                                            item,
-                                            item.quantity - 1,
+                                  if (item.available)
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        IconButton(
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: busy || item.quantity <= 1
+                                              ? null
+                                              : () => _changeQuantity(
+                                                  item,
+                                                  item.quantity - 1,
+                                                ),
+                                          icon: const Icon(
+                                            Icons.remove,
+                                            size: 16,
                                           ),
-                                    icon: const Icon(Icons.remove, size: 16),
-                                  ),
-                                  SizedBox(
-                                    width: 24,
-                                    child: Center(
-                                      child: isUpdatingQty
-                                          ? const SizedBox.square(
-                                              dimension: 16,
-                                              child: CircularProgressIndicator(
-                                                strokeWidth: 2,
-                                              ),
-                                            )
-                                          : Text('${item.quantity}'),
+                                        ),
+                                        SizedBox(
+                                          width: 24,
+                                          child: Center(
+                                            child: isUpdatingQty
+                                                ? const SizedBox.square(
+                                                    dimension: 16,
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                          strokeWidth: 2,
+                                                        ),
+                                                  )
+                                                : Text('${item.quantity}'),
+                                          ),
+                                        ),
+                                        IconButton(
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed:
+                                              busy ||
+                                                  item.quantity >=
+                                                      item.maxQuantity
+                                              ? null
+                                              : () => _changeQuantity(
+                                                  item,
+                                                  item.quantity + 1,
+                                                ),
+                                          icon: const Icon(Icons.add, size: 16),
+                                        ),
+                                      ],
                                     ),
-                                  ),
                                   IconButton(
-                                    visualDensity: VisualDensity.compact,
-                                    onPressed:
-                                        model.busy ||
-                                            item.quantity >= item.maxQuantity
+                                    tooltip: '删除',
+                                    onPressed: busy
                                         ? null
-                                        : () => _changeQuantity(
-                                            item,
-                                            item.quantity + 1,
+                                        : () => _remove(item),
+                                    icon: isRemoving
+                                        ? const SizedBox.square(
+                                            dimension: 18,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : const Icon(
+                                            Icons.delete_outline,
+                                            size: 20,
                                           ),
-                                    icon: const Icon(Icons.add, size: 16),
                                   ),
                                 ],
-                              ),
-                            IconButton(
-                              tooltip: '删除',
-                              onPressed: model.busy
-                                  ? null
-                                  : () => _remove(item),
-                              icon: isRemoving
-                                  ? const SizedBox.square(
-                                      dimension: 18,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    )
-                                  : const Icon(Icons.delete_outline, size: 20),
-                            ),
-                          ],
-                        ),
+                              );
+                            },
+                          ),
+                        ],
                       ),
                     ),
-                  );
-                },
-              ),
+                  ),
+                );
+              },
             ),
+          );
+        },
+      ),
       bottomNavigationBar:
-          model.items.isEmpty || model.loading || model.error != null
-          ? null
-          : DecoratedBox(
-              decoration: BoxDecoration(
-                color: AppTheme.cardColorOf(scheme),
-                boxShadow: AppTheme.cardShadowOf(scheme),
-              ),
-              child: SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 16, 12),
-                  child: Row(
-                    children: [
-                      InkWell(
-                        borderRadius: BorderRadius.circular(8),
-                        onTap: model.busy || model.availableItems.isEmpty
-                            ? null
-                            : () => model.toggleSelectAll(!model.allSelected),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Checkbox(
-                              value: model.allSelected,
-                              onChanged:
-                                  model.busy || model.availableItems.isEmpty
-                                  ? null
-                                  : (v) => model.toggleSelectAll(v == true),
-                            ),
-                            Text('全选', style: theme.textTheme.bodyMedium),
-                            const SizedBox(width: 4),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Text(
-                              '合计',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: scheme.onSurfaceVariant,
+          _SelectListenableBuilder<(bool, bool, bool, bool, String, int)>(
+            listenable: model,
+            selector: () => (
+              model.isLoggedIn &&
+                  !model.loading &&
+                  model.error == null &&
+                  model.items.isNotEmpty,
+              model.busy,
+              model.availableItems.isNotEmpty,
+              model.allSelected,
+              model.selectedSubtotalLabel,
+              model.selectedIds.length,
+            ),
+            builder: (_, bar) {
+              final (
+                visible,
+                busy,
+                hasAvailable,
+                allSelected,
+                subtotalLabel,
+                selectedCount,
+              ) = bar;
+              if (!visible) return const SizedBox.shrink();
+              return DecoratedBox(
+                decoration: BoxDecoration(
+                  color: AppTheme.cardColorOf(scheme),
+                  boxShadow: AppTheme.cardShadowOf(scheme),
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 16, 12),
+                    child: Row(
+                      children: [
+                        InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: busy || !hasAvailable
+                              ? null
+                              : () => model.toggleSelectAll(!allSelected),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Checkbox(
+                                value: allSelected,
+                                onChanged: busy || !hasAvailable
+                                    ? null
+                                    : (v) => model.toggleSelectAll(v == true),
                               ),
-                            ),
-                            Text(
-                              model.selectedSubtotalLabel,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.titleSmall?.copyWith(
-                                color: scheme.primary,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
+                              Text('全选', style: theme.textTheme.bodyMedium),
+                              const SizedBox(width: 4),
+                            ],
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      FilledButton(
-                        onPressed: model.busy || model.selectedIds.isEmpty
-                            ? null
-                            : () async {
-                                final selectedIds = model.selectedIds.toList(
-                                  growable: false,
-                                );
-                                final onCheckout = widget.onCheckout;
-                                if (onCheckout != null) {
-                                  final displayItems = [
-                                    for (final item in model.items)
-                                      if (model.selectedIds.contains(
-                                        item.itemId,
-                                      ))
-                                        CheckoutItemDisplay(
-                                          merchantId: item.merchantId ?? 0,
-                                          merchantName: item.merchantName,
-                                          skuId: item.skuId,
-                                          productTitle: item.productTitle,
-                                          skuName: item.skuName,
-                                          coverImageUrl: item.coverUrl,
-                                          quantity: item.quantity,
-                                          unitPriceAmount: item.priceAmount,
-                                          unitPricePoints: item.pricePoints,
-                                        ),
-                                  ];
-                                  await onCheckout(selectedIds, displayItems);
-                                } else {
-                                  await widget.onCheckoutCart(selectedIds);
-                                }
-                                if (mounted) await model.load();
-                              },
-                        child: Text('去结算 (${model.selectedIds.length})'),
-                      ),
-                    ],
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                '合计',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                              Text(
+                                subtotalLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  color: scheme.primary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        FilledButton(
+                          onPressed: busy || selectedCount == 0
+                              ? null
+                              : () async {
+                                  final selectedIds = model.selectedIds.toList(
+                                    growable: false,
+                                  );
+                                  final onCheckout = widget.onCheckout;
+                                  if (onCheckout != null) {
+                                    final displayItems = [
+                                      for (final item in model.items)
+                                        if (model.selectedIds.contains(
+                                          item.itemId,
+                                        ))
+                                          CheckoutItemDisplay(
+                                            merchantId: item.merchantId ?? 0,
+                                            merchantName: item.merchantName,
+                                            skuId: item.skuId,
+                                            productTitle: item.productTitle,
+                                            skuName: item.skuName,
+                                            coverImageUrl: item.coverUrl,
+                                            quantity: item.quantity,
+                                            unitPriceAmount: item.priceAmount,
+                                            unitPricePoints: item.pricePoints,
+                                          ),
+                                    ];
+                                    await onCheckout(selectedIds, displayItems);
+                                  } else {
+                                    await widget.onCheckoutCart(selectedIds);
+                                  }
+                                  if (mounted) await model.load();
+                                },
+                          child: Text('去结算 ($selectedCount)'),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            ),
+              );
+            },
+          ),
     );
   }
 }
@@ -480,10 +540,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       items: widget.items,
       cartItemIds: widget.cartItemIds,
       displayItems: widget.displayItems,
-    )..addListener(_changed);
+    );
   }
 
-  void _changed() => setState(() {});
   @override
   void dispose() {
     model.dispose();
@@ -544,15 +603,35 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       appBar: AppBar(
         title: const Text('确认订单'),
         actions: [
-          if (model.uncertain && widget.onReviewOrders != null)
-            TextButton(
-              onPressed: model.submitting ? null : widget.onReviewOrders,
-              child: const Text('我的订单'),
+          _SelectListenableBuilder<(bool, bool)>(
+            listenable: model,
+            selector: () => (
+              model.uncertain && widget.onReviewOrders != null,
+              model.submitting,
             ),
+            builder: (_, state) {
+              final (showReview, submitting) = state;
+              if (!showReview) return const SizedBox.shrink();
+              return TextButton(
+                onPressed: submitting ? null : widget.onReviewOrders,
+                child: const Text('我的订单'),
+              );
+            },
+          ),
         ],
       ),
-      body: model.loading
-          ? ShimmerSweep(
+      body: _SelectListenableBuilder<(bool, bool, String?, bool)>(
+        listenable: model,
+        selector: () => (
+          model.loading,
+          model.error != null && model.quotes.isEmpty,
+          model.quotes.isEmpty ? model.error : null,
+          model.invalid,
+        ),
+        builder: (context, mode) {
+          final (loading, emptyError, errorIfEmpty, invalid) = mode;
+          if (loading) {
+            return ShimmerSweep(
               child: ListView(
                 physics: const NeverScrollableScrollPhysics(),
                 padding: const EdgeInsets.all(20),
@@ -566,83 +645,175 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   ),
                 ],
               ),
-            )
-          : model.error != null && model.quotes.isEmpty
-          ? StatePanel(
-              message: model.error!,
-              action: model.invalid ? null : model.load,
-            )
-          : ListView(
-              padding: const EdgeInsets.all(20),
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text('收货地址', style: theme.textTheme.titleMedium),
-                    ),
-                    TextButton(
-                      onPressed: model.editable ? _manageAddresses : null,
-                      child: const Text('管理地址'),
-                    ),
-                    TextButton.icon(
-                      onPressed: model.editable ? _addNewAddress : null,
-                      icon: const Icon(Icons.add, size: 18),
-                      label: const Text('新增地址'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                if (model.addresses.isEmpty)
-                  Card(
-                    child: ListTile(
-                      leading: const Icon(Icons.location_on_outlined),
-                      title: const Text('添加收货地址'),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: model.editable ? _addNewAddress : null,
-                    ),
-                  )
-                else
-                  for (final addr in model.addresses)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Card(
-                        shape: AppTheme.cardShapeOf(scheme, radius: 16),
-                        child: ListTile(
-                          leading: Icon(
-                            model.selectedAddressId == addr.id
-                                ? Icons.radio_button_checked
-                                : Icons.radio_button_off,
-                            color: model.selectedAddressId == addr.id
-                                ? scheme.primary
-                                : null,
-                          ),
-                          title: Text(
-                            '${addr.receiverName} · ${addr.receiverPhone}',
-                          ),
-                          subtitle: Text(addr.fullAddress),
-                          onTap: !model.editable
-                              ? null
-                              : () => model.selectAddress(addr.id),
+            );
+          }
+          if (emptyError) {
+            return StatePanel(
+              message: errorIfEmpty!,
+              action: invalid ? null : model.load,
+            );
+          }
+          return CustomScrollView(
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+                sliver: SliverToBoxAdapter(
+                  child:
+                      _SelectListenableBuilder<
+                        (List<ShippingAddress>, int?, bool)
+                      >(
+                        listenable: model,
+                        selector: () => (
+                          model.addresses,
+                          model.selectedAddressId,
+                          model.editable,
                         ),
+                        builder: (_, addrState) {
+                          final (addresses, selectedAddressId, editable) =
+                              addrState;
+                          return _buildAddressSection(
+                            theme,
+                            scheme,
+                            addresses: addresses,
+                            selectedAddressId: selectedAddressId,
+                            editable: editable,
+                          );
+                        },
                       ),
-                    ),
-                const SizedBox(height: 20),
-                Text('结算明细', style: theme.textTheme.titleMedium),
-                const SizedBox(height: 8),
-                for (final group in model.merchantGroups)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: _buildMerchantQuoteCard(theme, scheme, group),
+                ),
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+                sliver: SliverToBoxAdapter(
+                  child: Text('结算明细', style: theme.textTheme.titleMedium),
+                ),
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                sliver: _SelectListenableBuilder<List<CheckoutMerchantGroup>>(
+                  listenable: model,
+                  selector: () => model.merchantGroups,
+                  builder: (_, groups) => SliverList.builder(
+                    itemCount: groups.length,
+                    itemBuilder: (_, index) {
+                      final group = groups[index];
+                      return Padding(
+                        key: ValueKey(
+                          'checkout-merchant-${group.quote.merchantId}',
+                        ),
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: _buildMerchantQuoteCard(theme, scheme, group),
+                      );
+                    },
                   ),
-                if (model.error != null) ...[
-                  const SizedBox(height: 10),
-                  Text(model.error!, style: TextStyle(color: scheme.error)),
-                ],
-              ],
+                ),
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                sliver: SliverToBoxAdapter(
+                  child: _SelectListenableBuilder<String?>(
+                    listenable: model,
+                    selector: () => model.error,
+                    builder: (_, error) {
+                      if (error == null) return const SizedBox.shrink();
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Text(
+                          error,
+                          style: TextStyle(color: scheme.error),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+      bottomNavigationBar:
+          _SelectListenableBuilder<
+            (bool, CheckoutGrandTotal, bool, bool, bool)
+          >(
+            listenable: model,
+            selector: () => (
+              model.quotes.isNotEmpty,
+              model.combinedGrandTotal,
+              model.submitting,
+              model.completed,
+              model.uncertain,
             ),
-      bottomNavigationBar: model.quotes.isEmpty
-          ? null
-          : _buildStickyBottomBar(theme, scheme),
+            builder: (_, bar) {
+              final (hasQuotes, grandTotal, submitting, completed, uncertain) =
+                  bar;
+              if (!hasQuotes) return const SizedBox.shrink();
+              return _buildStickyBottomBar(
+                theme,
+                scheme,
+                grandTotal: grandTotal,
+                submitting: submitting,
+                completed: completed,
+                uncertain: uncertain,
+              );
+            },
+          ),
+    );
+  }
+
+  Widget _buildAddressSection(
+    ThemeData theme,
+    ColorScheme scheme, {
+    required List<ShippingAddress> addresses,
+    required int? selectedAddressId,
+    required bool editable,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(child: Text('收货地址', style: theme.textTheme.titleMedium)),
+            TextButton(
+              onPressed: editable ? _manageAddresses : null,
+              child: const Text('管理地址'),
+            ),
+            TextButton.icon(
+              onPressed: editable ? _addNewAddress : null,
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text('新增地址'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (addresses.isEmpty)
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.location_on_outlined),
+              title: const Text('添加收货地址'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: editable ? _addNewAddress : null,
+            ),
+          )
+        else
+          for (final addr in addresses)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Card(
+                shape: AppTheme.cardShapeOf(scheme, radius: 16),
+                child: ListTile(
+                  leading: Icon(
+                    selectedAddressId == addr.id
+                        ? Icons.radio_button_checked
+                        : Icons.radio_button_off,
+                    color: selectedAddressId == addr.id ? scheme.primary : null,
+                  ),
+                  title: Text('${addr.receiverName} · ${addr.receiverPhone}'),
+                  subtitle: Text(addr.fullAddress),
+                  onTap: !editable ? null : () => model.selectAddress(addr.id),
+                ),
+              ),
+            ),
+      ],
     );
   }
 
@@ -903,9 +1074,16 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     );
   }
 
-  Widget _buildStickyBottomBar(ThemeData theme, ColorScheme scheme) {
-    final grandTotal = model.combinedGrandTotal;
+  Widget _buildStickyBottomBar(
+    ThemeData theme,
+    ColorScheme scheme, {
+    required CheckoutGrandTotal grandTotal,
+    required bool submitting,
+    required bool completed,
+    required bool uncertain,
+  }) {
     return DecoratedBox(
+      key: const ValueKey('checkout-summary-bar'),
       decoration: BoxDecoration(
         color: AppTheme.cardColorOf(scheme),
         boxShadow: AppTheme.cardShadowOf(scheme),
@@ -943,15 +1121,13 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               ),
               const SizedBox(width: 12),
               FilledButton(
-                onPressed: model.submitting || model.completed
-                    ? null
-                    : _submitCheckout,
-                child: model.submitting
+                onPressed: submitting || completed ? null : _submitCheckout,
+                child: submitting
                     ? const SizedBox.square(
                         dimension: 18,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : Text(model.uncertain ? '按原信息重试' : '提交订单'),
+                    : Text(uncertain ? '按原信息重试' : '提交订单'),
               ),
             ],
           ),
@@ -959,4 +1135,58 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       ),
     );
   }
+}
+
+class _SelectListenableBuilder<T> extends StatefulWidget {
+  const _SelectListenableBuilder({
+    required this.listenable,
+    required this.selector,
+    required this.builder,
+  });
+
+  final Listenable listenable;
+  final T Function() selector;
+  final Widget Function(BuildContext context, T value) builder;
+
+  @override
+  State<_SelectListenableBuilder<T>> createState() =>
+      _SelectListenableBuilderState<T>();
+}
+
+class _SelectListenableBuilderState<T>
+    extends State<_SelectListenableBuilder<T>> {
+  late T _value;
+
+  @override
+  void initState() {
+    super.initState();
+    _value = widget.selector();
+    widget.listenable.addListener(_handleChange);
+  }
+
+  @override
+  void didUpdateWidget(covariant _SelectListenableBuilder<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.listenable != widget.listenable) {
+      oldWidget.listenable.removeListener(_handleChange);
+      widget.listenable.addListener(_handleChange);
+    }
+    _value = widget.selector();
+  }
+
+  @override
+  void dispose() {
+    widget.listenable.removeListener(_handleChange);
+    super.dispose();
+  }
+
+  void _handleChange() {
+    final next = widget.selector();
+    if (_value != next) {
+      setState(() => _value = next);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _value);
 }
