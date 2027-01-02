@@ -48,10 +48,15 @@ jobs:
           fi
 
   shared-checks:
+    name: shared-checks (${{ matrix.shard }}/2)
     needs: changes
     if: needs.changes.outputs.run_flutter == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     env:
       GIT_LFS_SKIP_SMUDGE: '1'
     defaults:
@@ -66,8 +71,10 @@ jobs:
         with:
           node-version: '22'
       - name: Verify version parity
+        if: matrix.shard == 1
         run: node ../../tools/check_version_parity.cjs
       - name: Check HarmonyOS signing, plugins, and tooling tests
+        if: matrix.shard == 1
         run: |
           node --test ../../tools/harmony_signing.test.cjs ../../tools/harmony_plugins.test.cjs ../../tools/audit_dependencies.test.cjs ../../tools/version_parity.test.cjs ../../tools/branch_protection.test.cjs
           node ../../tools/harmony_signing.cjs init
@@ -98,11 +105,23 @@ jobs:
             pub-cache-${{ runner.os }}-
       - name: Resolve locked dependencies
         run: flutter pub get --enforce-lockfile
-      - name: Check formatting, analysis and behavior
+      - name: Check formatting and analysis
+        if: matrix.shard == 1
         run: |
           dart format --output=none --set-exit-if-changed lib test integration_test verification
           flutter analyze --no-pub
-          flutter test --no-pub
+      - name: Run Flutter tests (shard ${{ matrix.shard }}/2)
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          mapfile -t test_files < <(find test -type f -name '*_test.dart' | LC_ALL=C sort | awk -v shard="$SHARD" -v total=2 '(NR - 1) % total == shard - 1')
+          if [ "${#test_files[@]}" -eq 0 ]; then
+            echo "No Flutter test files matched shard ${SHARD}/2." >&2
+            exit 1
+          fi
+          echo "Running Flutter test shard ${SHARD}/2 (${#test_files[@]} files)"
+          flutter test --no-pub -- "${test_files[@]}"
 
   web-preview:
     needs: changes
