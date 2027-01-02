@@ -20,6 +20,10 @@ class _TrackingFeedRepository extends DemoResourceRepository {
 
   final List<Resource>? customResources;
   int interestOverviewCalls = 0;
+  int recommendationPrivacyCalls = 0;
+  int dismissedArticlesCalls = 0;
+  int mutedAuthorsCalls = 0;
+  int mutedTagsCalls = 0;
   final declaredCalls = <List<int>>[];
   int skipCalls = 0;
   final dismissedArticleIds = <int>[];
@@ -33,6 +37,10 @@ class _TrackingFeedRepository extends DemoResourceRepository {
     RecommendationPrivacySettings next,
   )?
   onUpdatePrivacy;
+  Future<PageSlice<DismissedRecommendationArticle>> Function(int page)?
+  onDismissedArticles;
+  Future<List<MutedRecommendationAuthor>> Function()? onMutedAuthors;
+  Future<List<MutedRecommendationTag>> Function()? onMutedTags;
 
   @override
   Future<PageSlice<Resource>> recommendations(
@@ -50,6 +58,43 @@ class _TrackingFeedRepository extends DemoResourceRepository {
   Future<InterestOverview> interestOverview() {
     interestOverviewCalls++;
     return super.interestOverview();
+  }
+
+  @override
+  Future<RecommendationPrivacySettings> recommendationPrivacy() {
+    recommendationPrivacyCalls++;
+    return super.recommendationPrivacy();
+  }
+
+  @override
+  Future<PageSlice<DismissedRecommendationArticle>>
+  dismissedRecommendationArticles(int page, {int size = 20}) {
+    dismissedArticlesCalls++;
+    final handler = onDismissedArticles;
+    if (handler != null) {
+      return handler(page);
+    }
+    return super.dismissedRecommendationArticles(page, size: size);
+  }
+
+  @override
+  Future<List<MutedRecommendationAuthor>> mutedRecommendationAuthors() {
+    mutedAuthorsCalls++;
+    final handler = onMutedAuthors;
+    if (handler != null) {
+      return handler();
+    }
+    return super.mutedRecommendationAuthors();
+  }
+
+  @override
+  Future<List<MutedRecommendationTag>> mutedRecommendationTags() {
+    mutedTagsCalls++;
+    final handler = onMutedTags;
+    if (handler != null) {
+      return handler();
+    }
+    return super.mutedRecommendationTags();
   }
 
   @override
@@ -558,6 +603,106 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(tester.widget<SwitchListTile>(switchFinder).value, isTrue);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'FeedPreferencesScreen lazy-loads muted tab once and isolates muted endpoint failures from Tab 0',
+    (tester) async {
+      _setPhoneSize(tester);
+      final repo = _TrackingFeedRepository();
+      await repo.dismissRecommendationArticle(1);
+      await repo.muteRecommendationAuthor(1);
+      await repo.muteRecommendationTag(102);
+
+      // Fail muted endpoints initially to verify Tab 0 still renders normally.
+      repo.onMutedAuthors = () => Future<List<MutedRecommendationAuthor>>.error(
+        Exception('muted authors unavailable'),
+      );
+
+      final deps = testDependencies(resources: repo);
+      addTearDown(deps.dispose);
+      await deps.session.authorize();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: FeedPreferencesScreen(
+            resources: repo,
+            session: deps.session,
+            images: deps.images,
+            onLogin: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Opening the screen issues only the 2 preferences endpoints, not the 3 muted endpoints.
+      expect(repo.interestOverviewCalls, 1);
+      expect(repo.recommendationPrivacyCalls, 1);
+      expect(repo.dismissedArticlesCalls, 0);
+      expect(repo.mutedAuthorsCalls, 0);
+      expect(repo.mutedTagsCalls, 0);
+
+      // Tab 0 renders normally even though a muted endpoint is configured to fail.
+      expect(
+        find.byKey(const ValueKey('feed-pref-personalized-switch')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('settings-interest-chip-101')),
+        findsOneWidget,
+      );
+
+      // Switching to Tab 1 triggers the 3 muted endpoints and shows Tab 1's error panel.
+      await tester.tap(find.byKey(const ValueKey('feed-pref-tab-muted')));
+      await tester.pumpAndSettle();
+
+      expect(repo.dismissedArticlesCalls, 1);
+      expect(repo.mutedAuthorsCalls, 1);
+      expect(repo.mutedTagsCalls, 1);
+      expect(find.text('重试'), findsOneWidget);
+
+      // Tab 0 remains intact when switching back.
+      await tester.tap(find.byKey(const ValueKey('feed-pref-tab-interests')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('feed-pref-personalized-switch')),
+        findsOneWidget,
+      );
+      expect(repo.interestOverviewCalls, 1);
+      expect(repo.recommendationPrivacyCalls, 1);
+
+      // Clear error, switch back to Tab 1, and tap Retry to load muted lists.
+      repo.onMutedAuthors = null;
+      await tester.tap(find.byKey(const ValueKey('feed-pref-tab-muted')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('重试'));
+      await tester.pumpAndSettle();
+
+      expect(repo.dismissedArticlesCalls, 2);
+      expect(repo.mutedAuthorsCalls, 2);
+      expect(repo.mutedTagsCalls, 2);
+      expect(find.byType(CustomScrollView), findsOneWidget);
+      expect(find.byType(SliverList), findsNWidgets(3));
+      expect(
+        find.byKey(const ValueKey('dismissed-article-tile-1')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('muted-author-tile-1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('muted-tag-tile-102')), findsOneWidget);
+
+      // Subsequent tab switches must not re-fetch either tab.
+      await tester.tap(find.byKey(const ValueKey('feed-pref-tab-interests')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('feed-pref-tab-muted')));
+      await tester.pumpAndSettle();
+
+      expect(repo.interestOverviewCalls, 1);
+      expect(repo.recommendationPrivacyCalls, 1);
+      expect(repo.dismissedArticlesCalls, 2);
+      expect(repo.mutedAuthorsCalls, 2);
+      expect(repo.mutedTagsCalls, 2);
       expect(tester.takeException(), isNull);
     },
   );

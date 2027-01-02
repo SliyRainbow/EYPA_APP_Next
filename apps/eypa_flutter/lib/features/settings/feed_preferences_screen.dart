@@ -5,6 +5,7 @@ import '../../core/auth/session_generation_listener_mixin.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../core/utils/snackbar_utils.dart';
+import '../../design_system/app_theme.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../design_system/components/user_avatar.dart';
@@ -32,7 +33,8 @@ class FeedPreferencesScreen extends StatefulWidget {
 }
 
 class _FeedPreferencesScreenState extends State<FeedPreferencesScreen>
-    with SessionGenerationListenerMixin {
+    with SingleTickerProviderStateMixin, SessionGenerationListenerMixin {
+  late final TabController _tabs;
   InterestOverview? _overview;
   RecommendationPrivacySettings _privacy =
       const RecommendationPrivacySettings();
@@ -43,7 +45,12 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen>
   bool _loadingMoreArticles = false;
   List<MutedRecommendationAuthor> _mutedAuthors = const [];
   List<MutedRecommendationTag> _mutedTags = const [];
-  bool _loading = true;
+  bool _preferencesLoading = true;
+  bool _preferencesLoaded = false;
+  String? _preferencesError;
+  bool _mutedLoading = false;
+  bool _mutedLoaded = false;
+  String? _mutedError;
   bool _savingInterests = false;
   bool _savingPrivacy = false;
   bool _restoringAllArticles = false;
@@ -51,7 +58,6 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen>
   Set<int> _busyAuthorIds = const {};
   Set<int> _busyTagIds = const {};
   Set<int> _removingDeclaredIds = const {};
-  String? _error;
 
   @override
   Session get watchedSession => widget.session;
@@ -59,15 +65,37 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen>
   @override
   void initState() {
     super.initState();
+    _tabs = TabController(length: 2, vsync: this)
+      ..addListener(_handleTabChanged);
     if (widget.session.isLoggedIn) {
-      unawaited(_load());
+      unawaited(_loadPreferencesTab());
     } else {
-      _loading = false;
+      _preferencesLoading = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _tabs.removeListener(_handleTabChanged);
+    _tabs.dispose();
+    super.dispose();
+  }
+
+  void _handleTabChanged() {
+    if (!widget.session.isLoggedIn) return;
+    if (_tabs.index == 1 &&
+        !_mutedLoaded &&
+        !_mutedLoading &&
+        _mutedError == null) {
+      unawaited(_loadMutedTab());
     }
   }
 
   @override
   void onSessionGenerationChanged() {
+    if (!widget.session.isLoggedIn && _tabs.index != 0) {
+      _tabs.index = 0;
+    }
     setState(() {
       _overview = null;
       _privacy = const RecommendationPrivacySettings();
@@ -78,6 +106,12 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen>
       _loadingMoreArticles = false;
       _mutedAuthors = const [];
       _mutedTags = const [];
+      _preferencesLoading = widget.session.isLoggedIn;
+      _preferencesLoaded = false;
+      _preferencesError = null;
+      _mutedLoading = false;
+      _mutedLoaded = false;
+      _mutedError = null;
       _savingInterests = false;
       _savingPrivacy = false;
       _restoringAllArticles = false;
@@ -85,36 +119,31 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen>
       _busyAuthorIds = const {};
       _busyTagIds = const {};
       _removingDeclaredIds = const {};
-      _error = null;
     });
     if (widget.session.isLoggedIn) {
-      unawaited(_load());
-    } else {
-      setState(() => _loading = false);
+      unawaited(_loadPreferencesTab());
+      if (_tabs.index == 1) {
+        unawaited(_loadMutedTab());
+      }
     }
   }
 
-  Future<void> _load() async {
+  Future<void> _loadPreferencesTab({bool refresh = false}) async {
     final owner = widget.session.generation;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    if (!refresh) {
+      setState(() {
+        _preferencesLoading = true;
+        _preferencesError = null;
+      });
+    }
     try {
       final results = await Future.wait<Object>([
         widget.resources.interestOverview(),
         widget.resources.recommendationPrivacy(),
-        widget.resources.dismissedRecommendationArticles(1),
-        widget.resources.mutedRecommendationAuthors(),
-        widget.resources.mutedRecommendationTags(),
       ]);
       if (!mounted || owner != widget.session.generation) return;
       final overview = results[0] as InterestOverview;
       final privacy = results[1] as RecommendationPrivacySettings;
-      final articlesSlice =
-          results[2] as PageSlice<DismissedRecommendationArticle>;
-      final authors = results[3] as List<MutedRecommendationAuthor>;
-      final tags = results[4] as List<MutedRecommendationTag>;
       setState(() {
         _overview = overview;
         _privacy = privacy;
@@ -123,19 +152,66 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen>
           for (final option in overview.options)
             if (option.selected) option.tagId,
         };
+        _preferencesLoaded = true;
+        _preferencesError = null;
+        _preferencesLoading = false;
+      });
+    } catch (exception) {
+      if (!mounted || owner != widget.session.generation) return;
+      final message = formatUserError(exception, fallback: '加载推荐偏好失败，请稍后重试');
+      if (refresh && _preferencesLoaded) {
+        showAppSnackBar(context, message);
+      } else {
+        setState(() {
+          _preferencesError = message;
+          _preferencesLoading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _loadMutedTab({bool refresh = false}) async {
+    if (_mutedLoading) return;
+    final owner = widget.session.generation;
+    setState(() {
+      _mutedLoading = true;
+      if (!refresh) {
+        _mutedError = null;
+      }
+    });
+    try {
+      final results = await Future.wait<Object>([
+        widget.resources.dismissedRecommendationArticles(1),
+        widget.resources.mutedRecommendationAuthors(),
+        widget.resources.mutedRecommendationTags(),
+      ]);
+      if (!mounted || owner != widget.session.generation) return;
+      final articlesSlice =
+          results[0] as PageSlice<DismissedRecommendationArticle>;
+      final authors = results[1] as List<MutedRecommendationAuthor>;
+      final tags = results[2] as List<MutedRecommendationTag>;
+      setState(() {
         _dismissedArticles = articlesSlice.items;
         _hasMoreDismissedArticles = articlesSlice.hasMore;
         _dismissedPage = 1;
         _mutedAuthors = authors;
         _mutedTags = tags;
-        _loading = false;
+        _mutedLoaded = true;
+        _mutedError = null;
+        _mutedLoading = false;
       });
     } catch (exception) {
       if (!mounted || owner != widget.session.generation) return;
-      setState(() {
-        _error = formatUserError(exception, fallback: '加载推荐偏好失败，请稍后重试');
-        _loading = false;
-      });
+      final message = formatUserError(exception, fallback: '加载不想看的内容失败，请稍后重试');
+      if (refresh && _mutedLoaded) {
+        setState(() => _mutedLoading = false);
+        showAppSnackBar(context, message);
+      } else {
+        setState(() {
+          _mutedError = message;
+          _mutedLoading = false;
+        });
+      }
     }
   }
 
@@ -345,7 +421,56 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen>
         errorFallback: '恢复推荐标签失败，请稍后重试',
       );
 
+  Widget _buildLoadingSkeleton() => Center(
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 720),
+      child: ShimmerSweep(
+        child: ListView(
+          physics: const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(20),
+          children: const [
+            DetailSectionSkeleton(lineCount: 3, radius: 18),
+            SizedBox(height: 20),
+            SettingsGroupSkeleton(rowCount: 4),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Widget _buildSliverCardRow({
+    required ColorScheme scheme,
+    required bool isFirst,
+    required bool isLast,
+    required Widget child,
+  }) {
+    const corner = Radius.circular(20);
+    final borderRadius = BorderRadius.vertical(
+      top: isFirst ? corner : Radius.zero,
+      bottom: isLast ? corner : Radius.zero,
+    );
+    return Material(
+      color: AppTheme.cardColorOf(scheme),
+      shape: AppTheme.cardShapeOf(scheme, borderRadius: borderRadius),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [child, if (!isLast) const Divider(height: 1)],
+      ),
+    );
+  }
+
   Widget _buildInterestsTab(ThemeData theme, ColorScheme scheme) {
+    if (_preferencesLoading && !_preferencesLoaded) {
+      return _buildLoadingSkeleton();
+    }
+    if (_preferencesError != null && !_preferencesLoaded) {
+      return StatePanel(
+        message: _preferencesError!,
+        action: () => unawaited(_loadPreferencesTab()),
+      );
+    }
+
     final overview = _overview;
     final optionIds = {
       for (final option in overview?.options ?? const <InterestOption>[])
@@ -360,7 +485,7 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen>
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 720),
         child: RefreshIndicator(
-          onRefresh: _load,
+          onRefresh: () => _loadPreferencesTab(refresh: true),
           child: ListView(
             padding: const EdgeInsets.all(20),
             children: [
@@ -489,173 +614,254 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen>
     );
   }
 
-  Widget _buildMutedTab(ThemeData theme, ColorScheme scheme) => Center(
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 720),
-      child: RefreshIndicator(
-        onRefresh: _load,
-        child: ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            Row(
-              children: [
-                Expanded(
+  Widget _buildMutedTab(ThemeData theme, ColorScheme scheme) {
+    if ((_mutedLoading && !_mutedLoaded) ||
+        (!_mutedLoaded && _mutedError == null)) {
+      return _buildLoadingSkeleton();
+    }
+    if (_mutedError != null && !_mutedLoaded) {
+      return StatePanel(
+        message: _mutedError!,
+        action: () => unawaited(_loadMutedTab()),
+      );
+    }
+
+    final articleRowCount =
+        _dismissedArticles.length + (_hasMoreDismissedArticles ? 1 : 0);
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: RefreshIndicator(
+          onRefresh: () => _loadMutedTab(refresh: true),
+          child: CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+                sliver: SliverToBoxAdapter(
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '不想看的作品 (${_dismissedArticles.length})',
+                          style: theme.textTheme.titleLarge,
+                        ),
+                      ),
+                      if (_dismissedArticles.isNotEmpty)
+                        TextButton(
+                          key: const ValueKey('restore-all-articles-button'),
+                          onPressed: _restoringAllArticles
+                              ? null
+                              : _restoreAllArticles,
+                          child: const Text('全部恢复'),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              if (_dismissedArticles.isEmpty)
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  sliver: SliverToBoxAdapter(
+                    child: SettingsSectionCard(
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Text(
+                          '暂无隐藏的作品',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  sliver: SliverList.builder(
+                    itemCount: articleRowCount,
+                    itemBuilder: (context, index) {
+                      final isFirst = index == 0;
+                      final isLast = index == articleRowCount - 1;
+                      if (index == _dismissedArticles.length) {
+                        return _buildSliverCardRow(
+                          scheme: scheme,
+                          isFirst: isFirst,
+                          isLast: isLast,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Center(
+                              child: TextButton(
+                                onPressed: _loadingMoreArticles
+                                    ? null
+                                    : _loadMoreDismissedArticles,
+                                child: Text(
+                                  _loadingMoreArticles ? '加载中…' : '加载更多',
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      }
+                      final entry = _dismissedArticles[index];
+                      return _buildSliverCardRow(
+                        scheme: scheme,
+                        isFirst: isFirst,
+                        isLast: isLast,
+                        child: ListTile(
+                          key: ValueKey(
+                            'dismissed-article-tile-${entry.content.id}',
+                          ),
+                          title: Text(
+                            entry.content.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            entry.dismissedAt.isEmpty
+                                ? entry.content.author
+                                : '${entry.content.author} · 隐藏于 ${entry.dismissedAt}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: OutlinedButton(
+                            key: ValueKey(
+                              'restore-article-${entry.content.id}',
+                            ),
+                            onPressed:
+                                _busyArticleIds.contains(entry.content.id)
+                                ? null
+                                : () => _restoreArticle(entry),
+                            child: const Text('恢复'),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
+                sliver: SliverToBoxAdapter(
                   child: Text(
-                    '不想看的作品 (${_dismissedArticles.length})',
+                    '减少推荐的作者 (${_mutedAuthors.length})',
                     style: theme.textTheme.titleLarge,
                   ),
                 ),
-                if (_dismissedArticles.isNotEmpty)
-                  TextButton(
-                    key: const ValueKey('restore-all-articles-button'),
-                    onPressed: _restoringAllArticles
-                        ? null
-                        : _restoreAllArticles,
-                    child: const Text('全部恢复'),
+              ),
+              if (_mutedAuthors.isEmpty)
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  sliver: SliverToBoxAdapter(
+                    child: SettingsSectionCard(
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Text(
+                          '暂无减少推荐的作者',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            SettingsSectionCard(
-              child: _dismissedArticles.isEmpty
-                  ? Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Text(
-                        '暂无隐藏的作品',
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    )
-                  : Column(
-                      children: [
-                        for (final entry in _dismissedArticles)
-                          ListTile(
-                            key: ValueKey(
-                              'dismissed-article-tile-${entry.content.id}',
-                            ),
-                            title: Text(
-                              entry.content.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            subtitle: Text(
-                              entry.dismissedAt.isEmpty
-                                  ? entry.content.author
-                                  : '${entry.content.author} · 隐藏于 ${entry.dismissedAt}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            trailing: OutlinedButton(
-                              key: ValueKey(
-                                'restore-article-${entry.content.id}',
-                              ),
-                              onPressed:
-                                  _busyArticleIds.contains(entry.content.id)
-                                  ? null
-                                  : () => _restoreArticle(entry),
-                              child: const Text('恢复'),
-                            ),
+                )
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  sliver: SliverList.builder(
+                    itemCount: _mutedAuthors.length,
+                    itemBuilder: (context, index) {
+                      final author = _mutedAuthors[index];
+                      return _buildSliverCardRow(
+                        scheme: scheme,
+                        isFirst: index == 0,
+                        isLast: index == _mutedAuthors.length - 1,
+                        child: ListTile(
+                          key: ValueKey('muted-author-tile-${author.id}'),
+                          leading: UserAvatar(
+                            source: author.avatarUrl,
+                            images: widget.images,
                           ),
-                        if (_hasMoreDismissedArticles)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: TextButton(
-                              onPressed: _loadingMoreArticles
-                                  ? null
-                                  : _loadMoreDismissedArticles,
-                              child: Text(
-                                _loadingMoreArticles ? '加载中…' : '加载更多',
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-            ),
-            const SizedBox(height: 24),
-            Text(
-              '减少推荐的作者 (${_mutedAuthors.length})',
-              style: theme.textTheme.titleLarge,
-            ),
-            const SizedBox(height: 12),
-            SettingsSectionCard(
-              child: _mutedAuthors.isEmpty
-                  ? Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Text(
-                        '暂无减少推荐的作者',
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    )
-                  : Column(
-                      children: [
-                        for (final author in _mutedAuthors)
-                          ListTile(
-                            key: ValueKey('muted-author-tile-${author.id}'),
-                            leading: UserAvatar(
-                              source: author.avatarUrl,
-                              images: widget.images,
-                            ),
-                            title: Text(author.displayName),
-                            subtitle: author.mutedAt.isEmpty
+                          title: Text(author.displayName),
+                          subtitle: author.mutedAt.isEmpty
+                              ? null
+                              : Text('设置于 ${author.mutedAt}'),
+                          trailing: OutlinedButton(
+                            key: ValueKey('unmute-author-${author.id}'),
+                            onPressed: _busyAuthorIds.contains(author.id)
                                 ? null
-                                : Text('设置于 ${author.mutedAt}'),
-                            trailing: OutlinedButton(
-                              key: ValueKey('unmute-author-${author.id}'),
-                              onPressed: _busyAuthorIds.contains(author.id)
-                                  ? null
-                                  : () => _unmuteAuthor(author),
-                              child: const Text('恢复'),
-                            ),
+                                : () => _unmuteAuthor(author),
+                            child: const Text('恢复'),
                           ),
-                      ],
-                    ),
-            ),
-            const SizedBox(height: 24),
-            Text(
-              '减少推荐的标签 (${_mutedTags.length})',
-              style: theme.textTheme.titleLarge,
-            ),
-            const SizedBox(height: 12),
-            SettingsSectionCard(
-              child: _mutedTags.isEmpty
-                  ? Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Text(
-                        '暂无减少推荐的标签',
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: scheme.onSurfaceVariant,
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
+                sliver: SliverToBoxAdapter(
+                  child: Text(
+                    '减少推荐的标签 (${_mutedTags.length})',
+                    style: theme.textTheme.titleLarge,
+                  ),
+                ),
+              ),
+              if (_mutedTags.isEmpty)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                  sliver: SliverToBoxAdapter(
+                    child: SettingsSectionCard(
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Text(
+                          '暂无减少推荐的标签',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
                         ),
                       ),
-                    )
-                  : Column(
-                      children: [
-                        for (final tag in _mutedTags)
-                          ListTile(
-                            key: ValueKey('muted-tag-tile-${tag.id}'),
-                            leading: const Icon(Icons.label_off_outlined),
-                            title: Text(tag.name),
-                            subtitle: tag.mutedAt.isEmpty
-                                ? null
-                                : Text('设置于 ${tag.mutedAt}'),
-                            trailing: OutlinedButton(
-                              key: ValueKey('unmute-tag-${tag.id}'),
-                              onPressed: _busyTagIds.contains(tag.id)
-                                  ? null
-                                  : () => _unmuteTag(tag),
-                              child: const Text('恢复'),
-                            ),
-                          ),
-                      ],
                     ),
-            ),
-          ],
+                  ),
+                )
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                  sliver: SliverList.builder(
+                    itemCount: _mutedTags.length,
+                    itemBuilder: (context, index) {
+                      final tag = _mutedTags[index];
+                      return _buildSliverCardRow(
+                        scheme: scheme,
+                        isFirst: index == 0,
+                        isLast: index == _mutedTags.length - 1,
+                        child: ListTile(
+                          key: ValueKey('muted-tag-tile-${tag.id}'),
+                          leading: const Icon(Icons.label_off_outlined),
+                          title: Text(tag.name),
+                          subtitle: tag.mutedAt.isEmpty
+                              ? null
+                              : Text('设置于 ${tag.mutedAt}'),
+                          trailing: OutlinedButton(
+                            key: ValueKey('unmute-tag-${tag.id}'),
+                            onPressed: _busyTagIds.contains(tag.id)
+                                ? null
+                                : () => _unmuteTag(tag),
+                            child: const Text('恢复'),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -672,43 +878,23 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen>
         ),
       );
     }
-    return DefaultTabController(
-      length: 2,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('兴趣与推荐偏好'),
-          bottom: const TabBar(
-            tabs: [
-              Tab(key: ValueKey('feed-pref-tab-interests'), text: '兴趣标签'),
-              Tab(key: ValueKey('feed-pref-tab-muted'), text: '不想看的内容'),
-            ],
-          ),
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('兴趣与推荐偏好'),
+        bottom: TabBar(
+          controller: _tabs,
+          tabs: const [
+            Tab(key: ValueKey('feed-pref-tab-interests'), text: '兴趣标签'),
+            Tab(key: ValueKey('feed-pref-tab-muted'), text: '不想看的内容'),
+          ],
         ),
-        body: _loading
-            ? Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 720),
-                  child: ShimmerSweep(
-                    child: ListView(
-                      physics: const NeverScrollableScrollPhysics(),
-                      padding: const EdgeInsets.all(20),
-                      children: const [
-                        DetailSectionSkeleton(lineCount: 3, radius: 18),
-                        SizedBox(height: 20),
-                        SettingsGroupSkeleton(rowCount: 4),
-                      ],
-                    ),
-                  ),
-                ),
-              )
-            : _error != null
-            ? StatePanel(message: _error!, action: _load)
-            : TabBarView(
-                children: [
-                  _buildInterestsTab(theme, scheme),
-                  _buildMutedTab(theme, scheme),
-                ],
-              ),
+      ),
+      body: TabBarView(
+        controller: _tabs,
+        children: [
+          _buildInterestsTab(theme, scheme),
+          _buildMutedTab(theme, scheme),
+        ],
       ),
     );
   }
