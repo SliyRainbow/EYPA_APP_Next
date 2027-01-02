@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import '../../core/auth/session.dart';
 import '../../core/auth/session_view_model.dart';
 import '../../core/paging/paged_list_view_model.dart';
@@ -7,8 +8,98 @@ import '../../domain/models/message_summary.dart';
 import '../../domain/models/message_event.dart';
 import '../../domain/repositories/message_repository.dart';
 
+/// Notification preference modal slice.
+@immutable
+class MessagePreferencesState {
+  const MessagePreferencesState({
+    this.preferences = const NotificationPreferences(),
+    this.loaded = false,
+    this.loading = false,
+    this.saving = false,
+    this.error,
+  });
+
+  final NotificationPreferences preferences;
+  final bool loaded;
+  final bool loading;
+  final bool saving;
+  final String? error;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MessagePreferencesState &&
+          other.preferences == preferences &&
+          other.loaded == loaded &&
+          other.loading == loading &&
+          other.saving == saving &&
+          other.error == error;
+
+  @override
+  int get hashCode => Object.hash(preferences, loaded, loading, saving, error);
+}
+
+/// AppBar action state slice (mark-all-read and preferences buttons).
+@immutable
+class MessagesAppBarState {
+  const MessagesAppBarState({
+    required this.isLoggedIn,
+    required this.privateSelected,
+    required this.folder,
+    required this.marking,
+  });
+
+  final bool isLoggedIn;
+  final bool privateSelected;
+  final MessageFolder folder;
+  final bool marking;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MessagesAppBarState &&
+          other.isLoggedIn == isLoggedIn &&
+          other.privateSelected == privateSelected &&
+          other.folder == folder &&
+          other.marking == marking;
+
+  @override
+  int get hashCode => Object.hash(isLoggedIn, privateSelected, folder, marking);
+}
+
+/// Notice folder chip bar slice (active folder + split unread counts).
+@immutable
+class MessagesNoticeFilterState {
+  const MessagesNoticeFilterState({
+    required this.folder,
+    required this.unreadCounts,
+  });
+
+  final MessageFolder folder;
+  final MessageUnreadCounts unreadCounts;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MessagesNoticeFilterState &&
+          other.folder == folder &&
+          other.unreadCounts == unreadCounts;
+
+  @override
+  int get hashCode => Object.hash(folder, unreadCounts);
+}
+
 class MessagesViewModel extends SessionViewModel {
   MessagesViewModel(this.repository, Session session) : super(session) {
+    _isLoggedIn = ValueNotifier<bool>(isLoggedIn);
+    _appBarState = ValueNotifier<MessagesAppBarState>(
+      MessagesAppBarState(
+        isLoggedIn: isLoggedIn,
+        privateSelected: privateSelected,
+        folder: folder,
+        marking: marking,
+      ),
+    );
     conversations = PagedListViewModel(
       (page) => repository.page(page, private: true),
       (item) => item.id,
@@ -42,6 +133,77 @@ class MessagesViewModel extends SessionViewModel {
   bool savingPreferences = false;
   String? preferencesError;
 
+  final ValueNotifier<int> _totalUnread = ValueNotifier<int>(0);
+  final ValueNotifier<MessageUnreadCounts> _unreadCounts =
+      ValueNotifier<MessageUnreadCounts>(const MessageUnreadCounts());
+  late final ValueNotifier<bool> _isLoggedIn;
+  final ValueNotifier<bool> _privateSelected = ValueNotifier<bool>(true);
+  final ValueNotifier<MessagePreferencesState> _preferences =
+      ValueNotifier<MessagePreferencesState>(const MessagePreferencesState());
+  late final ValueNotifier<MessagesAppBarState> _appBarState;
+  final ValueNotifier<MessagesNoticeFilterState> _noticeFilter =
+      ValueNotifier<MessagesNoticeFilterState>(
+        const MessagesNoticeFilterState(
+          folder: MessageFolder.all,
+          unreadCounts: MessageUnreadCounts(),
+        ),
+      );
+  final ValueNotifier<String?> _error = ValueNotifier<String?>(null);
+
+  ValueListenable<int> get totalUnreadListenable => _totalUnread;
+  ValueListenable<MessageUnreadCounts> get unreadCountsListenable =>
+      _unreadCounts;
+  ValueListenable<bool> get isLoggedInListenable => _isLoggedIn;
+  ValueListenable<bool> get privateSelectedListenable => _privateSelected;
+  ValueListenable<MessagePreferencesState> get preferencesListenable =>
+      _preferences;
+  ValueListenable<MessagesAppBarState> get appBarStateListenable =>
+      _appBarState;
+  ValueListenable<MessagesNoticeFilterState> get noticeFilterListenable =>
+      _noticeFilter;
+  ValueListenable<String?> get errorListenable => _error;
+
+  void _syncUnreadCounts() {
+    if (disposed) return;
+    _unreadCounts.value = unreadCounts;
+    _totalUnread.value = unreadCounts.total;
+    _syncNoticeFilter();
+  }
+
+  void _syncNoticeFilter() {
+    if (disposed) return;
+    _noticeFilter.value = MessagesNoticeFilterState(
+      folder: folder,
+      unreadCounts: unreadCounts,
+    );
+  }
+
+  void _syncAppBarState() {
+    if (disposed) return;
+    _appBarState.value = MessagesAppBarState(
+      isLoggedIn: isLoggedIn,
+      privateSelected: privateSelected,
+      folder: folder,
+      marking: marking,
+    );
+  }
+
+  void _syncPreferences() {
+    if (disposed) return;
+    _preferences.value = MessagePreferencesState(
+      preferences: notificationPreferences,
+      loaded: preferencesLoaded,
+      loading: loadingPreferences,
+      saving: savingPreferences,
+      error: preferencesError,
+    );
+  }
+
+  void _syncError() {
+    if (disposed) return;
+    _error.value = error;
+  }
+
   Future<void>? _badgeRefresh;
   bool _badgeDirty = false;
   Future<void> refreshUnreadCounts() {
@@ -71,6 +233,7 @@ class MessagesViewModel extends SessionViewModel {
           if (_badgeDirty) continue;
           if (unreadCounts != counts) {
             unreadCounts = counts;
+            _syncUnreadCounts();
             notifyListeners();
           }
         } catch (_) {
@@ -100,6 +263,7 @@ class MessagesViewModel extends SessionViewModel {
           unreadCounts = unreadCounts.copyWith(
             privateMessages: unreadCounts.privateMessages + 1,
           );
+          _syncUnreadCounts();
           notifyListeners();
         }
         if (conversations.started) {
@@ -144,6 +308,7 @@ class MessagesViewModel extends SessionViewModel {
           unreadCounts = unreadCounts.copyWith(
             notifications: unreadCounts.notifications + 1,
           );
+          _syncUnreadCounts();
           notifyListeners();
         }
         if (notices.started && folder == MessageFolder.all) {
@@ -213,6 +378,8 @@ class MessagesViewModel extends SessionViewModel {
   void selectPrivate(bool value) {
     if (value == privateSelected) return;
     privateSelected = value;
+    if (!disposed) _privateSelected.value = privateSelected;
+    _syncAppBarState();
     notifyListeners();
   }
 
@@ -220,6 +387,8 @@ class MessagesViewModel extends SessionViewModel {
     if (folder == value) return;
     folder = value;
     notices.refresh(discard: true);
+    _syncAppBarState();
+    _syncNoticeFilter();
     notifyListeners();
   }
 
@@ -244,6 +413,7 @@ class MessagesViewModel extends SessionViewModel {
     }
     final request = revision;
     error = null;
+    _syncError();
     try {
       await hider.hideConversation(otherUserId);
       if (disposed || request != revision) return false;
@@ -255,6 +425,7 @@ class MessagesViewModel extends SessionViewModel {
     } catch (exception) {
       if (!disposed && request == revision) {
         error = formatUserError(exception, fallback: '隐藏会话失败，请稍后重试');
+        _syncError();
         notifyListeners();
       }
       return false;
@@ -267,6 +438,7 @@ class MessagesViewModel extends SessionViewModel {
     final request = revision;
     loadingPreferences = true;
     preferencesError = null;
+    _syncPreferences();
     notifyListeners();
     try {
       final loaded = await repository.fetchNotificationPreferences();
@@ -283,6 +455,7 @@ class MessagesViewModel extends SessionViewModel {
     } finally {
       if (!disposed && request == revision) {
         loadingPreferences = false;
+        _syncPreferences();
         notifyListeners();
       }
     }
@@ -297,6 +470,7 @@ class MessagesViewModel extends SessionViewModel {
     savingPreferences = true;
     preferencesError = null;
     notificationPreferences = next;
+    _syncPreferences();
     notifyListeners();
     try {
       final updated = await repository.updateNotificationPreferences(next);
@@ -316,6 +490,7 @@ class MessagesViewModel extends SessionViewModel {
     } finally {
       if (!disposed && request == revision) {
         savingPreferences = false;
+        _syncPreferences();
         notifyListeners();
       }
     }
@@ -387,16 +562,20 @@ class MessagesViewModel extends SessionViewModel {
     final targetFolder = folder;
     marking = true;
     error = null;
+    _syncAppBarState();
+    _syncError();
     notifyListeners();
     try {
       await repository.markRead(id: id, folder: targetFolder);
       if (disposed || request != revision) return;
       if (id == null) {
         unreadCounts = _optimisticMarkReadCounts(targetFolder);
+        _syncUnreadCounts();
       } else if (unreadCounts.notifications > 0) {
         unreadCounts = unreadCounts.copyWith(
           notifications: unreadCounts.notifications - 1,
         );
+        _syncUnreadCounts();
       }
       await notices.refresh();
       unawaited(refreshUnreadCounts());
@@ -407,6 +586,8 @@ class MessagesViewModel extends SessionViewModel {
     } finally {
       if (!disposed && request == revision) {
         marking = false;
+        _syncAppBarState();
+        _syncError();
         notifyListeners();
       }
     }
@@ -430,6 +611,13 @@ class MessagesViewModel extends SessionViewModel {
     notices.reset();
     marking = false;
     error = null;
+    if (!disposed) {
+      _isLoggedIn.value = isLoggedIn;
+    }
+    _syncUnreadCounts();
+    _syncPreferences();
+    _syncAppBarState();
+    _syncError();
     if (isLoggedIn) {
       unawaited(refreshUnreadCounts());
       if (wasStarted) selected.loadNext();
@@ -442,6 +630,14 @@ class MessagesViewModel extends SessionViewModel {
     unawaited(_subscription?.cancel());
     conversations.dispose();
     notices.dispose();
+    _totalUnread.dispose();
+    _unreadCounts.dispose();
+    _isLoggedIn.dispose();
+    _privateSelected.dispose();
+    _preferences.dispose();
+    _appBarState.dispose();
+    _noticeFilter.dispose();
+    _error.dispose();
     super.dispose();
   }
 }
