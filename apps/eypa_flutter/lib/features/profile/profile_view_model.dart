@@ -174,6 +174,72 @@ class ProfileGrowthState {
   int get hashCode => Object.hash(isLoggedIn, growth, signingIn);
 }
 
+@immutable
+class ProfileWorksFilterState {
+  const ProfileWorksFilterState({
+    required this.selectedWorksType,
+    required this.selectedWorksSort,
+    required this.worksKeyword,
+  });
+
+  final ResourceKind? selectedWorksType;
+  final AuthorWorkSort selectedWorksSort;
+  final String worksKeyword;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProfileWorksFilterState &&
+          selectedWorksType == other.selectedWorksType &&
+          selectedWorksSort == other.selectedWorksSort &&
+          worksKeyword == other.worksKeyword;
+
+  @override
+  int get hashCode =>
+      Object.hash(selectedWorksType, selectedWorksSort, worksKeyword);
+}
+
+@immutable
+class ProfileCollectionFoldersState {
+  const ProfileCollectionFoldersState({
+    required this.collectionFolders,
+    required this.selectedFolderId,
+    required this.foldersLoading,
+    required this.foldersError,
+  });
+
+  final List<CollectionFolder> collectionFolders;
+  final int? selectedFolderId;
+  final bool foldersLoading;
+  final String? foldersError;
+
+  CollectionFolder? get selectedCollectionFolder {
+    final targetId = selectedFolderId;
+    if (targetId == null) return null;
+    for (final folder in collectionFolders) {
+      if (folder.id == targetId) return folder;
+    }
+    return null;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProfileCollectionFoldersState &&
+          listEquals(collectionFolders, other.collectionFolders) &&
+          selectedFolderId == other.selectedFolderId &&
+          foldersLoading == other.foldersLoading &&
+          foldersError == other.foldersError;
+
+  @override
+  int get hashCode => Object.hash(
+    Object.hashAll(collectionFolders),
+    selectedFolderId,
+    foldersLoading,
+    foldersError,
+  );
+}
+
 class ProfileViewModel extends SessionViewModel {
   ProfileViewModel(
     this.repository,
@@ -197,6 +263,12 @@ class ProfileViewModel extends SessionViewModel {
     _headerState = ValueNotifier<ProfileHeaderState>(_computeHeaderState());
     _actionError = ValueNotifier<String?>(actionError);
     _growthState = ValueNotifier<ProfileGrowthState>(_computeGrowthState());
+    _worksFilterState = ValueNotifier<ProfileWorksFilterState>(
+      _computeWorksFilterState(),
+    );
+    _collectionFoldersState = ValueNotifier<ProfileCollectionFoldersState>(
+      _computeCollectionFoldersState(),
+    );
   }
 
   final ProfileRepository repository;
@@ -217,12 +289,19 @@ class ProfileViewModel extends SessionViewModel {
   late final ValueNotifier<ProfileHeaderState> _headerState;
   late final ValueNotifier<String?> _actionError;
   late final ValueNotifier<ProfileGrowthState> _growthState;
+  late final ValueNotifier<ProfileWorksFilterState> _worksFilterState;
+  late final ValueNotifier<ProfileCollectionFoldersState>
+  _collectionFoldersState;
 
   ValueListenable<ProfileShellState> get shellListenable => _shellState;
   ValueListenable<ProfileBlockState> get blockStateListenable => _blockState;
   ValueListenable<ProfileHeaderState> get headerStateListenable => _headerState;
   ValueListenable<String?> get actionErrorListenable => _actionError;
   ValueListenable<ProfileGrowthState> get growthStateListenable => _growthState;
+  ValueListenable<ProfileWorksFilterState> get worksFilterListenable =>
+      _worksFilterState;
+  ValueListenable<ProfileCollectionFoldersState>
+  get collectionFoldersListenable => _collectionFoldersState;
 
   UserProfile? profile;
   UserGrowthSummary? growth;
@@ -784,6 +863,20 @@ class ProfileViewModel extends SessionViewModel {
     signingIn: signingIn,
   );
 
+  ProfileWorksFilterState _computeWorksFilterState() => ProfileWorksFilterState(
+    selectedWorksType: selectedWorksType,
+    selectedWorksSort: selectedWorksSort,
+    worksKeyword: worksKeyword,
+  );
+
+  ProfileCollectionFoldersState _computeCollectionFoldersState() =>
+      ProfileCollectionFoldersState(
+        collectionFolders: collectionFolders,
+        selectedFolderId: selectedFolderId,
+        foldersLoading: foldersLoading,
+        foldersError: foldersError,
+      );
+
   void _syncStateSlices() {
     if (disposed) return;
     _shellState.value = _computeShellState();
@@ -791,6 +884,8 @@ class ProfileViewModel extends SessionViewModel {
     _headerState.value = _computeHeaderState();
     _actionError.value = actionError;
     _growthState.value = _computeGrowthState();
+    _worksFilterState.value = _computeWorksFilterState();
+    _collectionFoldersState.value = _computeCollectionFoldersState();
   }
 
   @override
@@ -828,6 +923,8 @@ class ProfileViewModel extends SessionViewModel {
     _headerState.dispose();
     _actionError.dispose();
     _growthState.dispose();
+    _worksFilterState.dispose();
+    _collectionFoldersState.dispose();
     super.dispose();
   }
 }

@@ -4,6 +4,7 @@ import 'package:eypa/core/auth/session.dart';
 import 'package:eypa/data/demo/demo_repositories.dart';
 import 'package:eypa/data/demo/memory_token_store.dart';
 import 'package:eypa/design_system/app_theme.dart';
+import 'package:eypa/design_system/components/sliver_masonry_grid.dart';
 import 'package:eypa/domain/models/collection_folder.dart';
 import 'package:eypa/domain/models/comment.dart';
 import 'package:eypa/domain/models/community_post.dart';
@@ -95,6 +96,73 @@ class _StubResourceRepo extends DemoResourceRepository {
     ResourceKind? type,
     String? keyword,
   }) async => PageSlice<Resource>(const [], false);
+}
+
+class _MasonryResourceRepo extends DemoResourceRepository {
+  @override
+  Future<PageSlice<Resource>> authorPosts(
+    int authorId,
+    int page, {
+    ResourceKind? type,
+    AuthorWorkSort sort = AuthorWorkSort.latest,
+    String? keyword,
+  }) async {
+    if (page == 1) {
+      return PageSlice<Resource>([
+        Resource(
+          id: 101,
+          title: '作品-p1-${type?.name ?? 'all'}',
+          cover: '',
+          author: '星野',
+          authorId: authorId,
+          avatar: '',
+          kind: type ?? ResourceKind.video,
+        ),
+      ], true);
+    }
+    return PageSlice<Resource>([
+      Resource(
+        id: 102,
+        title: '作品-p2-${type?.name ?? 'all'}',
+        cover: '',
+        author: '星野',
+        authorId: authorId,
+        avatar: '',
+        kind: type ?? ResourceKind.video,
+      ),
+    ], false);
+  }
+
+  @override
+  Future<List<CollectionFolder>> userCollectionFolders(int userId) async =>
+      const [
+        CollectionFolder(id: 9, name: '默认收藏', isDefault: true, itemCount: 1),
+        CollectionFolder(id: 10, name: '空收藏夹', itemCount: 0),
+      ];
+
+  @override
+  Future<PageSlice<Resource>> userFavorites(
+    int userId,
+    int page, {
+    int? collectionId,
+    ResourceKind? type,
+    String? keyword,
+  }) async {
+    if (collectionId == 10) {
+      return PageSlice<Resource>(const [], false);
+    }
+    return PageSlice<Resource>([
+      Resource(
+        id: collectionId == 9 ? 502 : 501,
+        title: '收藏-${collectionId ?? 'all'}',
+        cover: '',
+        author: '星野',
+        authorId: userId,
+        avatar: '',
+        kind: ResourceKind.gallery,
+      ),
+    ], false);
+  }
 }
 
 class _StubCommunityRepo extends DemoCommunityRepository {
@@ -308,6 +376,97 @@ void main() {
         expect(shellTicks, 0);
         expect(blockTicks, 0);
         expect(headerTicks, 0);
+      },
+    );
+
+    test(
+      'worksFilterListenable and collectionFoldersListenable only notify on their own slice changes and reset on identity change',
+      () async {
+        final session = Session(AccountFixture(), MemoryTokenStore());
+        await session.login('first', 'password');
+        final model = ProfileViewModel(
+          _StubProfileRepo(),
+          session,
+          userId: 2,
+          resources: _MasonryResourceRepo(),
+        );
+        addTearDown(() {
+          model.dispose();
+          session.dispose();
+        });
+
+        await model.load();
+        await Future<void>.delayed(Duration.zero);
+
+        var worksFilterTicks = 0;
+        var foldersTicks = 0;
+        model.worksFilterListenable.addListener(() => worksFilterTicks++);
+        model.collectionFoldersListenable.addListener(() => foldersTicks++);
+
+        // Unrelated mutations must not notify either tab slice.
+        expect(await model.toggleFollow(), isTrue);
+        expect(await model.toggleBlock(), isTrue);
+        expect(worksFilterTicks, 0);
+        expect(foldersTicks, 0);
+
+        // Works filter mutations notify worksFilterListenable only.
+        await model.selectWorksType(ResourceKind.video);
+        await model.selectWorksSort(AuthorWorkSort.views);
+        await model.applyWorksKeyword('星野');
+        expect(worksFilterTicks, 3);
+        expect(foldersTicks, 0);
+        expect(
+          model.worksFilterListenable.value,
+          const ProfileWorksFilterState(
+            selectedWorksType: ResourceKind.video,
+            selectedWorksSort: AuthorWorkSort.views,
+            worksKeyword: '星野',
+          ),
+        );
+
+        // Re-applying identical filter values does not notify.
+        await model.selectWorksType(ResourceKind.video);
+        await model.selectWorksSort(AuthorWorkSort.views);
+        await model.applyWorksKeyword('  星野  ');
+        expect(worksFilterTicks, 3);
+
+        // Collection folder load & switch notify collectionFoldersListenable only.
+        await model.loadCollectionFolders();
+        final foldersAfterLoad = foldersTicks;
+        expect(foldersAfterLoad, greaterThan(0));
+        expect(worksFilterTicks, 3);
+        expect(
+          model.collectionFoldersListenable.value.collectionFolders,
+          hasLength(2),
+        );
+
+        await model.selectCollectionFolder(9);
+        expect(foldersTicks, foldersAfterLoad + 1);
+        expect(worksFilterTicks, 3);
+        expect(model.collectionFoldersListenable.value.selectedFolderId, 9);
+        expect(
+          model.collectionFoldersListenable.value.selectedCollectionFolder?.id,
+          9,
+        );
+
+        // Identity change resets both slices cleanly.
+        model.onIdentityChanged();
+        expect(
+          model.worksFilterListenable.value,
+          const ProfileWorksFilterState(
+            selectedWorksType: null,
+            selectedWorksSort: AuthorWorkSort.latest,
+            worksKeyword: '',
+          ),
+        );
+        expect(
+          model.collectionFoldersListenable.value.collectionFolders,
+          isEmpty,
+        );
+        expect(
+          model.collectionFoldersListenable.value.selectedFolderId,
+          isNull,
+        );
       },
     );
   });
@@ -613,6 +772,222 @@ void main() {
           ),
           isTrue,
         );
+      },
+    );
+
+    testWidgets(
+      'kept-alive PublicProfileWorksTab and PublicProfileCollectionsTab masonry grids do not rebuild on unrelated ProfileViewModel notifications',
+      (tester) async {
+        tester.view.physicalSize = const Size(800, 1200);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final profiles = _StubProfileRepo();
+        final resources = _MasonryResourceRepo();
+        final deps = testDependencies(
+          profiles: profiles,
+          resources: resources,
+          community: _StubCommunityRepo(),
+          comments: _StubCommentRepo(),
+        );
+        await deps.session.login('first', 'fixture');
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          deps.dispose();
+        });
+
+        final model = ProfileViewModel(
+          profiles,
+          deps.session,
+          userId: 2,
+          resources: resources,
+          community: _StubCommunityRepo(),
+          comments: _StubCommentRepo(),
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: ProfileScreen(
+              model: model,
+              images: deps.images,
+              onLogin: () {},
+              onPosts: (_, _) {},
+              onRelation: (_, _) {},
+              onChat: (_, _, _) {},
+              onSettings: () {},
+              onCollections: () {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Mount Collections tab so both masonry tabs stay alive, then return to Works.
+        await tester.tap(find.byKey(const ValueKey('profile-tab-collections')));
+        await tester.pumpAndSettle();
+        expect(find.text('收藏-all'), findsOneWidget);
+
+        await tester.tap(find.byKey(const ValueKey('profile-tab-works')));
+        await tester.pumpAndSettle();
+        expect(find.text('作品-p1-all'), findsOneWidget);
+
+        final worksScrollFinder = find.descendant(
+          of: find.byType(PublicProfileWorksTab, skipOffstage: false),
+          matching: find.byType(CustomScrollView, skipOffstage: false),
+        );
+        final worksGridFinder = find.descendant(
+          of: find.byType(PublicProfileWorksTab, skipOffstage: false),
+          matching: find.byType(SliverMasonryGrid, skipOffstage: false),
+        );
+        final collectionsScrollFinder = find.descendant(
+          of: find.byType(PublicProfileCollectionsTab, skipOffstage: false),
+          matching: find.byType(CustomScrollView, skipOffstage: false),
+        );
+        final collectionsGridFinder = find.descendant(
+          of: find.byType(PublicProfileCollectionsTab, skipOffstage: false),
+          matching: find.byType(SliverMasonryGrid, skipOffstage: false),
+        );
+
+        final worksScrollBefore = tester.widget<CustomScrollView>(
+          worksScrollFinder,
+        );
+        final worksGridBefore = tester.widget<SliverMasonryGrid>(
+          worksGridFinder,
+        );
+        final collectionsScrollBefore = tester.widget<CustomScrollView>(
+          collectionsScrollFinder,
+        );
+        final collectionsGridBefore = tester.widget<SliverMasonryGrid>(
+          collectionsGridFinder,
+        );
+
+        // 1. Follow toggle must NOT rebuild either tab's CustomScrollView or SliverMasonryGrid.
+        await model.toggleFollow();
+        await tester.pump();
+        expect(find.text('已关注'), findsOneWidget);
+        expect(
+          identical(
+            tester.widget<CustomScrollView>(worksScrollFinder),
+            worksScrollBefore,
+          ),
+          isTrue,
+        );
+        expect(
+          identical(
+            tester.widget<SliverMasonryGrid>(worksGridFinder),
+            worksGridBefore,
+          ),
+          isTrue,
+        );
+        expect(
+          identical(
+            tester.widget<CustomScrollView>(collectionsScrollFinder),
+            collectionsScrollBefore,
+          ),
+          isTrue,
+        );
+        expect(
+          identical(
+            tester.widget<SliverMasonryGrid>(collectionsGridFinder),
+            collectionsGridBefore,
+          ),
+          isTrue,
+        );
+
+        // 2. Block toggle must NOT rebuild either tab's CustomScrollView or SliverMasonryGrid.
+        await model.toggleBlock();
+        await tester.pump();
+        expect(find.byTooltip('解除拉黑'), findsOneWidget);
+        expect(
+          identical(
+            tester.widget<CustomScrollView>(worksScrollFinder),
+            worksScrollBefore,
+          ),
+          isTrue,
+        );
+        expect(
+          identical(
+            tester.widget<SliverMasonryGrid>(worksGridFinder),
+            worksGridBefore,
+          ),
+          isTrue,
+        );
+        expect(
+          identical(
+            tester.widget<CustomScrollView>(collectionsScrollFinder),
+            collectionsScrollBefore,
+          ),
+          isTrue,
+        );
+        expect(
+          identical(
+            tester.widget<SliverMasonryGrid>(collectionsGridFinder),
+            collectionsGridBefore,
+          ),
+          isTrue,
+        );
+
+        // 3. Works filter change updates works tab & pagination without rebuilding sibling Collections tab.
+        await model.selectWorksType(ResourceKind.video);
+        await tester.pumpAndSettle();
+        expect(find.text('作品-p1-video'), findsOneWidget);
+        expect(
+          identical(
+            tester.widget<CustomScrollView>(collectionsScrollFinder),
+            collectionsScrollBefore,
+          ),
+          isTrue,
+        );
+        expect(
+          identical(
+            tester.widget<SliverMasonryGrid>(collectionsGridFinder),
+            collectionsGridBefore,
+          ),
+          isTrue,
+        );
+
+        // Works masonry pagination still loads page 2 cleanly.
+        await model.works.loadNext();
+        await tester.pumpAndSettle();
+        expect(model.works.items.map((r) => r.id).toList(), [101, 102]);
+        expect(find.text('作品-p2-video'), findsOneWidget);
+
+        // 4. Switching collection folder updates Collections tab without rebuilding sibling Works tab.
+        final worksScrollAfterPagination = tester.widget<CustomScrollView>(
+          worksScrollFinder,
+        );
+        final worksGridAfterPagination = tester.widget<SliverMasonryGrid>(
+          worksGridFinder,
+        );
+
+        await tester.tap(find.byKey(const ValueKey('profile-tab-collections')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('profile-collection-folder-9')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('收藏-9'), findsOneWidget);
+        expect(
+          identical(
+            tester.widget<CustomScrollView>(worksScrollFinder),
+            worksScrollAfterPagination,
+          ),
+          isTrue,
+        );
+        expect(
+          identical(
+            tester.widget<SliverMasonryGrid>(worksGridFinder),
+            worksGridAfterPagination,
+          ),
+          isTrue,
+        );
+
+        // Switching to empty folder updates scoped empty-state message cleanly.
+        await tester.tap(
+          find.byKey(const ValueKey('profile-collection-folder-10')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('该收藏夹还没有作品'), findsOneWidget);
       },
     );
   });

@@ -95,27 +95,45 @@ class _PublicProfileWorksTabState extends State<PublicProfileWorksTab>
     super.initState();
     _lastSyncedKeyword = widget.profileModel.worksKeyword;
     _searchController.text = _lastSyncedKeyword;
+    widget.profileModel.worksFilterListenable.addListener(
+      _onWorksFilterChanged,
+    );
   }
 
   @override
   void didUpdateWidget(covariant PublicProfileWorksTab oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.profileModel != widget.profileModel) {
+      oldWidget.profileModel.worksFilterListenable.removeListener(
+        _onWorksFilterChanged,
+      );
       _searchDebounce.cancel();
       _lastSyncedKeyword = widget.profileModel.worksKeyword;
       _searchController.value = TextEditingValue(
         text: _lastSyncedKeyword,
         selection: TextSelection.collapsed(offset: _lastSyncedKeyword.length),
       );
+      widget.profileModel.worksFilterListenable.addListener(
+        _onWorksFilterChanged,
+      );
     }
   }
 
   @override
   void dispose() {
+    widget.profileModel.worksFilterListenable.removeListener(
+      _onWorksFilterChanged,
+    );
     _searchDebounce.dispose();
     _searchController.dispose();
     _searchFocus.dispose();
     super.dispose();
+  }
+
+  void _onWorksFilterChanged() {
+    _syncSearchController(
+      widget.profileModel.worksFilterListenable.value.worksKeyword,
+    );
   }
 
   void _syncSearchController(String modelKeyword) {
@@ -160,7 +178,10 @@ class _PublicProfileWorksTabState extends State<PublicProfileWorksTab>
     unawaited(widget.profileModel.clearWorksKeyword());
   }
 
-  Widget _buildTypeFilterBar(BuildContext context) {
+  Widget _buildTypeFilterBar(
+    BuildContext context,
+    ProfileWorksFilterState filter,
+  ) {
     final model = widget.profileModel;
     final profile = model.profile;
     final allCount = profile?.posts ?? 0;
@@ -176,7 +197,7 @@ class _PublicProfileWorksTabState extends State<PublicProfileWorksTab>
                 ChoiceChip(
                   key: const ValueKey('profile-works-type-all'),
                   label: Text(allCount > 0 ? '全部 ($allCount)' : '全部'),
-                  selected: model.selectedWorksType == null,
+                  selected: filter.selectedWorksType == null,
                   onSelected: (_) => model.selectWorksType(null),
                 ),
                 for (final kind in ResourceKind.values) ...[
@@ -189,7 +210,7 @@ class _PublicProfileWorksTabState extends State<PublicProfileWorksTab>
                         label: Text(
                           count > 0 ? '${kind.label} ($count)' : kind.label,
                         ),
-                        selected: model.selectedWorksType == kind,
+                        selected: filter.selectedWorksType == kind,
                         onSelected: (_) => model.selectWorksType(kind),
                       );
                     },
@@ -211,7 +232,7 @@ class _PublicProfileWorksTabState extends State<PublicProfileWorksTab>
                       return ChoiceChip(
                         key: ValueKey('profile-works-sort-${sort.name}'),
                         label: Text(sort.label),
-                        selected: model.selectedWorksSort == sort,
+                        selected: filter.selectedWorksSort == sort,
                         onSelected: (_) => model.selectWorksSort(sort),
                       );
                     },
@@ -252,34 +273,39 @@ class _PublicProfileWorksTabState extends State<PublicProfileWorksTab>
     );
   }
 
+  String _emptyMessageFor(ProfileWorksFilterState filter) {
+    final selectedType = filter.selectedWorksType;
+    final keyword = filter.worksKeyword;
+    return keyword.isNotEmpty
+        ? selectedType == null
+              ? '未找到包含“$keyword”的公开作品'
+              : '未找到包含“$keyword”的公开${selectedType.label}作品'
+        : selectedType == null
+        ? '暂无公开作品'
+        : '暂无公开${selectedType.label}作品';
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    return ListenableBuilder(
-      listenable: widget.profileModel,
-      builder: (context, _) {
-        final selectedType = widget.profileModel.selectedWorksType;
-        final selectedSort = widget.profileModel.selectedWorksSort;
-        final keyword = widget.profileModel.worksKeyword;
-        _syncSearchController(keyword);
-        final emptyMessage = keyword.isNotEmpty
-            ? selectedType == null
-                  ? '未找到包含“$keyword”的公开作品'
-                  : '未找到包含“$keyword”的公开${selectedType.label}作品'
-            : selectedType == null
-            ? '暂无公开作品'
-            : '暂无公开${selectedType.label}作品';
-        return _ResourceMasonryTab(
-          model: widget.profileModel.works,
-          images: widget.images,
-          onRefresh: widget.onRefresh,
-          onOpenResource: widget.onOpenResource,
-          header: _buildTypeFilterBar(context),
-          emptyMessage: emptyMessage,
-          storageKey:
-              '${widget.storageKey}-${selectedType?.name ?? 'all'}-${selectedSort.name}-$keyword',
-        );
-      },
+    return _ResourceMasonryTab(
+      model: widget.profileModel.works,
+      images: widget.images,
+      onRefresh: widget.onRefresh,
+      onOpenResource: widget.onOpenResource,
+      header: ValueListenableBuilder<ProfileWorksFilterState>(
+        valueListenable: widget.profileModel.worksFilterListenable,
+        builder: (context, filter, _) => _buildTypeFilterBar(context, filter),
+      ),
+      emptyStateBuilder: (context) =>
+          ValueListenableBuilder<ProfileWorksFilterState>(
+            valueListenable: widget.profileModel.worksFilterListenable,
+            builder: (context, filter, _) => StatePanel(
+              message: _emptyMessageFor(filter),
+              icon: Icons.inbox_outlined,
+            ),
+          ),
+      storageKey: widget.storageKey,
     );
   }
 }
@@ -311,12 +337,15 @@ class _PublicProfileCollectionsTabState
   @override
   bool get wantKeepAlive => true;
 
-  Widget _buildFolderBar(BuildContext context) {
+  Widget _buildFolderBar(
+    BuildContext context,
+    ProfileCollectionFoldersState foldersState,
+  ) {
     final model = widget.profileModel;
     final scheme = Theme.of(context).colorScheme;
-    if (model.collectionFolders.isEmpty &&
-        !model.foldersLoading &&
-        model.foldersError == null) {
+    if (foldersState.collectionFolders.isEmpty &&
+        !foldersState.foldersLoading &&
+        foldersState.foldersError == null) {
       return const SizedBox.shrink();
     }
     return Padding(
@@ -328,10 +357,10 @@ class _PublicProfileCollectionsTabState
             ChoiceChip(
               key: const ValueKey('profile-collection-folder-all'),
               label: const Text('全部'),
-              selected: model.selectedFolderId == null,
+              selected: foldersState.selectedFolderId == null,
               onSelected: (_) => model.selectCollectionFolder(null),
             ),
-            for (final folder in model.collectionFolders) ...[
+            for (final folder in foldersState.collectionFolders) ...[
               const SizedBox(width: 8),
               ChoiceChip(
                 key: ValueKey('profile-collection-folder-${folder.id}'),
@@ -340,18 +369,18 @@ class _PublicProfileCollectionsTabState
                   size: 16,
                 ),
                 label: Text('${folder.name} (${folder.itemCount})'),
-                selected: model.selectedFolderId == folder.id,
+                selected: foldersState.selectedFolderId == folder.id,
                 onSelected: (_) => model.selectCollectionFolder(folder.id),
               ),
             ],
-            if (model.foldersLoading) ...[
+            if (foldersState.foldersLoading) ...[
               const SizedBox(width: 12),
               const SizedBox.square(
                 dimension: 16,
                 child: CircularProgressIndicator(strokeWidth: 2),
               ),
             ],
-            if (model.foldersError != null) ...[
+            if (foldersState.foldersError != null) ...[
               const SizedBox(width: 8),
               ActionChip(
                 key: const ValueKey('profile-collection-folders-retry'),
@@ -369,24 +398,27 @@ class _PublicProfileCollectionsTabState
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    return ListenableBuilder(
-      listenable: widget.profileModel,
-      builder: (context, _) {
-        final emptyMessage =
-            widget.profileModel.selectedCollectionFolder == null
-            ? '暂无公开收藏的作品'
-            : '该收藏夹还没有作品';
-        return _ResourceMasonryTab(
-          model: widget.profileModel.publicFavorites,
-          images: widget.images,
-          onRefresh: widget.onRefresh,
-          onOpenResource: widget.onOpenResource,
-          header: _buildFolderBar(context),
-          emptyMessage: emptyMessage,
-          storageKey:
-              '${widget.storageKey}-${widget.profileModel.selectedFolderId ?? 'all'}',
-        );
-      },
+    return _ResourceMasonryTab(
+      model: widget.profileModel.publicFavorites,
+      images: widget.images,
+      onRefresh: widget.onRefresh,
+      onOpenResource: widget.onOpenResource,
+      header: ValueListenableBuilder<ProfileCollectionFoldersState>(
+        valueListenable: widget.profileModel.collectionFoldersListenable,
+        builder: (context, foldersState, _) =>
+            _buildFolderBar(context, foldersState),
+      ),
+      emptyStateBuilder: (context) =>
+          ValueListenableBuilder<ProfileCollectionFoldersState>(
+            valueListenable: widget.profileModel.collectionFoldersListenable,
+            builder: (context, foldersState, _) => StatePanel(
+              message: foldersState.selectedCollectionFolder == null
+                  ? '暂无公开收藏的作品'
+                  : '该收藏夹还没有作品',
+              icon: Icons.inbox_outlined,
+            ),
+          ),
+      storageKey: widget.storageKey,
     );
   }
 }
@@ -396,7 +428,7 @@ class _ResourceMasonryTab extends StatelessWidget {
     required this.model,
     required this.images,
     required this.onRefresh,
-    required this.emptyMessage,
+    required this.emptyStateBuilder,
     required this.storageKey,
     this.onOpenResource,
     this.header,
@@ -406,7 +438,7 @@ class _ResourceMasonryTab extends StatelessWidget {
   final MediaImageCache images;
   final Future<void> Function() onRefresh;
   final ValueChanged<Resource>? onOpenResource;
-  final String emptyMessage;
+  final WidgetBuilder emptyStateBuilder;
   final String storageKey;
   final Widget? header;
 
@@ -465,14 +497,14 @@ class _ResourceMasonryTab extends StatelessWidget {
             else if (model.items.isEmpty)
               SliverFillRemaining(
                 hasScrollBody: false,
-                child: StatePanel(
-                  message: model.error ?? emptyMessage,
-                  icon: model.error == null
-                      ? Icons.inbox_outlined
-                      : Icons.cloud_off_outlined,
-                  action: model.error != null ? model.refresh : null,
-                  actionLabel: '重试',
-                ),
+                child: model.error != null
+                    ? StatePanel(
+                        message: model.error!,
+                        icon: Icons.cloud_off_outlined,
+                        action: model.refresh,
+                        actionLabel: '重试',
+                      )
+                    : emptyStateBuilder(context),
               )
             else ...[
               SliverPadding(
