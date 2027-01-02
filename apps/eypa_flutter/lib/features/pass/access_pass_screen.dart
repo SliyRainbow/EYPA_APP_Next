@@ -7,6 +7,7 @@ import '../../core/auth/session_generation_listener_mixin.dart';
 import '../../core/auth/session_profile_refresh.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../domain/models/purchase_rejected.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/points_balance_card.dart';
@@ -109,9 +110,7 @@ class _AccessPassScreenState extends State<AccessPassScreen>
 
   Future<void> _openPurchaseDialog(AccessPassPlan plan) async {
     if (widget.demo) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('离线演示不执行账号操作')));
+      showAppSnackBar(context, '离线演示不执行账号操作');
       return;
     }
     if (!widget.session.isLoggedIn) {
@@ -134,9 +133,7 @@ class _AccessPassScreenState extends State<AccessPassScreen>
     if (!mounted || purchased != true || owner != widget.session.generation) {
       return;
     }
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text('已成功办理「${plan.name}」')));
+    showAppSnackBar(context, '已成功办理「${plan.name}」');
     unawaited(_load());
   }
 

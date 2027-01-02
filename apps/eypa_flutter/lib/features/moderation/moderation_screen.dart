@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../app/moderation_target_link.dart';
 import '../../core/auth/session.dart';
 import '../../core/auth/session_generation_listener_mixin.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
@@ -95,9 +96,7 @@ class _ModerationScreenState extends State<ModerationScreen>
 
   Future<void> _openAppealSheet(MySanction sanction) async {
     if (widget.demo) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('离线演示不提交申诉')));
+      showAppSnackBar(context, '离线演示不提交申诉');
       return;
     }
     final initialGeneration = widget.session.generation;
@@ -116,9 +115,7 @@ class _ModerationScreenState extends State<ModerationScreen>
     if (mounted &&
         submitted == true &&
         initialGeneration == widget.session.generation) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('申诉已提交，请等待审核')));
+      showAppSnackBar(context, '申诉已提交，请等待审核');
     }
   }
 

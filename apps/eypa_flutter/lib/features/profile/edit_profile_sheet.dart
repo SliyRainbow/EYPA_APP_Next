@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/components/discard_changes_dialog.dart';
 import '../../domain/models/user_profile.dart';
 import 'profile_view_model.dart';
@@ -17,9 +18,7 @@ Future<void> showEditProfileSheet(
     builder: (_) => EditProfileSheet(model: model, initial: current),
   );
   if (updated == true && context.mounted) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('个人资料已保存')));
+    showAppSnackBar(context, '个人资料已保存');
   }
 }
 
