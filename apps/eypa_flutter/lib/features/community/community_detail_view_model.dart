@@ -9,6 +9,7 @@ import '../../domain/models/user_profile.dart';
 import '../../domain/repositories/community_repository.dart';
 import '../../domain/repositories/profile_repository.dart';
 import '../../platform/images/image_picker_service.dart';
+import '../comments/mention_user_search.dart';
 
 class CommunityDetailViewModel extends SessionViewModel {
   CommunityDetailViewModel(
@@ -161,14 +162,8 @@ class CommunityDetailViewModel extends SessionViewModel {
   Future<String> uploadTopicImage(UploadableImage image) =>
       repository.uploadTopicImage(image);
 
-  Future<List<UserProfile>> searchMentionUsers(String query) async {
-    final repo = profiles;
-    final trimmed = query.trim();
-    if (disposed || repo == null || trimmed.isEmpty) return const [];
-    final slice = await repo.searchUsers(1, trimmed);
-    if (disposed) return const [];
-    return List.unmodifiable(slice.items.take(8));
-  }
+  Future<List<UserProfile>> searchMentionUsers(String query) =>
+      searchMentionCandidates(profiles, query, isCancelled: () => disposed);
 
   Future<CommunityPost> updateTopic(UpdateForumTopic patch) async {
     final token = revision;
