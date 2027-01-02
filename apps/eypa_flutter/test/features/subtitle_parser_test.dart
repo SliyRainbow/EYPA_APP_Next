@@ -1,6 +1,3 @@
-import 'dart:convert';
-import 'dart:typed_data';
-
 import 'package:eypa/features/playback/subtitle_parser.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -621,7 +618,7 @@ Third
     }
 
     test(
-      'parseAsync and parseBytesAsync match synchronous parse for large (>16 KiB) VTT, SRT, and ASS inputs',
+      'parseAsync matches synchronous parse for large (>16 KiB) VTT, SRT, and ASS inputs',
       () async {
         final cases = <(String, String)>[
           ('VTT', buildLargeVtt()),
@@ -630,84 +627,23 @@ Third
         ];
 
         for (final (format, raw) in cases) {
-          final bytes = Uint8List.fromList(utf8.encode(raw));
           expect(
             raw.length,
             greaterThan(SubtitleParser.defaultIsolateThreshold),
             reason: '$format text fixture must exceed 16 KiB threshold',
           );
-          expect(
-            bytes.length,
-            greaterThan(SubtitleParser.defaultIsolateThreshold),
-            reason: '$format byte fixture must exceed 16 KiB threshold',
-          );
 
           final expected = SubtitleParser.parse(raw, format: format);
           final fromText = await SubtitleParser.parseAsync(raw, format: format);
-          final fromBytes = await SubtitleParser.parseBytesAsync(
-            bytes,
-            format: format,
-          );
 
           expect(expected, isNotEmpty);
           expect(fromText, expected, reason: '$format parseAsync parity');
-          expect(fromBytes, expected, reason: '$format parseBytesAsync parity');
         }
       },
     );
 
-    test(
-      'parseBytesAsync tolerates malformed UTF-8 both below and above 16 KiB threshold',
-      () async {
-        final smallBytes = Uint8List.fromList(<int>[
-          ...utf8.encode('WEBVTT\n\n00:01.000 --> 00:03.000\nHello '),
-          0xFF,
-          0xFE,
-          ...utf8.encode(' world\n'),
-        ]);
-        expect(
-          smallBytes.length,
-          lessThan(SubtitleParser.defaultIsolateThreshold),
-        );
-
-        final smallCues = await SubtitleParser.parseBytesAsync(
-          smallBytes,
-          format: 'VTT',
-        );
-        expect(smallCues, hasLength(1));
-        expect(smallCues.single.text, 'Hello \uFFFD\uFFFD world');
-
-        final largePayload = buildLargeVtt();
-        final largeBytes = Uint8List.fromList(<int>[
-          ...utf8.encode(largePayload),
-          ...utf8.encode('99:00:00.000 --> 99:00:02.000\nTail '),
-          0xC3,
-          0x28,
-          ...utf8.encode(' ok\n'),
-        ]);
-        expect(
-          largeBytes.length,
-          greaterThan(SubtitleParser.defaultIsolateThreshold),
-        );
-
-        final largeCues = await SubtitleParser.parseBytesAsync(
-          largeBytes,
-          format: 'VTT',
-        );
-        expect(largeCues.last.text, 'Tail \uFFFD( ok');
-        expect(largeCues, SubtitleParser.parseBytes(largeBytes, format: 'VTT'));
-      },
-    );
-
-    test(
-      'parseAsync and parseBytesAsync handle empty inputs cleanly',
-      () async {
-        expect(await SubtitleParser.parseAsync('', format: 'VTT'), isEmpty);
-        expect(
-          await SubtitleParser.parseBytesAsync(Uint8List(0), format: 'VTT'),
-          isEmpty,
-        );
-      },
-    );
+    test('parseAsync handles empty inputs cleanly', () async {
+      expect(await SubtitleParser.parseAsync('', format: 'VTT'), isEmpty);
+    });
   });
 }

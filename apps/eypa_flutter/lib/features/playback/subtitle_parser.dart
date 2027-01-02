@@ -1,6 +1,3 @@
-import 'dart:convert';
-import 'dart:typed_data';
-
 import 'subtitle_isolate_web.dart'
     if (dart.library.io) 'subtitle_isolate_io.dart';
 
@@ -174,13 +171,6 @@ abstract final class SubtitleParser {
     caseSensitive: false,
   );
 
-  /// Decodes UTF-8 [bytes] (tolerating malformed byte sequences) and parses
-  /// them into chronologically sorted [SubtitleCue]s.
-  static List<SubtitleCue> parseBytes(
-    Uint8List bytes, {
-    required String format,
-  }) => parse(utf8.decode(bytes, allowMalformed: true), format: format);
-
   /// Parses raw subtitle text into chronologically sorted [SubtitleCue]s.
   ///
   /// Payloads smaller than [isolateThreshold] UTF-16 code units run inline on
@@ -196,26 +186,6 @@ abstract final class SubtitleParser {
       return parse(raw, format: format);
     }
     return runSubtitleIsolate(() => SubtitleParser.parse(raw, format: format));
-  }
-
-  /// Decodes UTF-8 [bytes] (tolerating malformed sequences) and parses them
-  /// into chronologically sorted [SubtitleCue]s.
-  ///
-  /// Payloads smaller than [isolateThreshold] bytes run inline on the current
-  /// isolate; payloads at or above [isolateThreshold] bytes are offloaded to a
-  /// background isolate on IO targets.
-  static Future<List<SubtitleCue>> parseBytesAsync(
-    Uint8List bytes, {
-    required String format,
-    int isolateThreshold = defaultIsolateThreshold,
-  }) async {
-    if (bytes.isEmpty) return const [];
-    if (bytes.length < isolateThreshold) {
-      return parseBytes(bytes, format: format);
-    }
-    return runSubtitleIsolate(
-      () => SubtitleParser.parseBytes(bytes, format: format),
-    );
   }
 
   /// Parses raw UTF-8 subtitle text into chronologically sorted [SubtitleCue]s.
