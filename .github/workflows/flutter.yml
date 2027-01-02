@@ -103,6 +103,52 @@ jobs:
           dart format --output=none --set-exit-if-changed lib test integration_test verification
           flutter analyze --no-pub
           flutter test --no-pub
+
+  web-preview:
+    needs: changes
+    if: needs.changes.outputs.run_flutter == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GIT_LFS_SKIP_SMUDGE: '1'
+    defaults:
+      run:
+        working-directory: apps/eypa_flutter
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - name: Cache pinned official Flutter SDK
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/flutter
+          key: flutter-sdk-${{ runner.os }}-${{ hashFiles('tools/toolchains.json') }}
+      - name: Install pinned official Flutter SDK
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('../../tools/toolchains.json').flutterOfficial.version")"
+          revision="$(node -p "require('../../tools/toolchains.json').flutterOfficial.revision")"
+          if [ -d "$RUNNER_TEMP/flutter/.git" ] && [ "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD 2>/dev/null || true)" = "$revision" ]; then
+            echo "Reusing cached Flutter SDK $version ($revision)"
+          else
+            rm -rf "$RUNNER_TEMP/flutter"
+            git clone --depth 1 --branch "$version" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          fi
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = "$revision"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Cache pub packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.pub-cache
+          key: pub-cache-${{ runner.os }}-${{ hashFiles('apps/eypa_flutter/pubspec.lock') }}
+          restore-keys: |
+            pub-cache-${{ runner.os }}-
+      - name: Resolve locked dependencies
+        run: flutter pub get --enforce-lockfile
       - name: Build offline Web preview
         run: flutter build web --no-pub --release --no-wasm-dry-run --dart-define=EYPA_DEMO=true
 
@@ -137,6 +183,8 @@ jobs:
           restore-keys: |
             gradle-build-cache-${{ runner.os }}-
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          log-accepted-android-sdk-licenses: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
@@ -261,7 +309,7 @@ jobs:
           retention-days: 30
 
   flutter-ci-gate:
-    needs: [changes, shared-checks, android-preview]
+    needs: [changes, shared-checks, web-preview, android-preview]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -272,6 +320,7 @@ jobs:
           CHANGES_RESULT: ${{ needs.changes.result }}
           RUN_FLUTTER: ${{ needs.changes.outputs.run_flutter }}
           SHARED_CHECKS_RESULT: ${{ needs.shared-checks.result }}
+          WEB_PREVIEW_RESULT: ${{ needs.web-preview.result }}
           ANDROID_PREVIEW_RESULT: ${{ needs.android-preview.result }}
         run: |
           set -euo pipefail
@@ -285,6 +334,10 @@ jobs:
               echo "shared-checks did not succeed (result: $SHARED_CHECKS_RESULT)."
               failed=1
             fi
+            if [ "$WEB_PREVIEW_RESULT" != "success" ]; then
+              echo "web-preview did not succeed (result: $WEB_PREVIEW_RESULT)."
+              failed=1
+            fi
             if [ "$ANDROID_PREVIEW_RESULT" != "success" ]; then
               echo "android-preview did not succeed (result: $ANDROID_PREVIEW_RESULT)."
               failed=1
@@ -292,6 +345,10 @@ jobs:
           else
             if [ "$SHARED_CHECKS_RESULT" != "success" ] && [ "$SHARED_CHECKS_RESULT" != "skipped" ]; then
               echo "Unexpected shared-checks result: $SHARED_CHECKS_RESULT."
+              failed=1
+            fi
+            if [ "$WEB_PREVIEW_RESULT" != "success" ] && [ "$WEB_PREVIEW_RESULT" != "skipped" ]; then
+              echo "Unexpected web-preview result: $WEB_PREVIEW_RESULT."
               failed=1
             fi
             if [ "$ANDROID_PREVIEW_RESULT" != "success" ] && [ "$ANDROID_PREVIEW_RESULT" != "skipped" ]; then
@@ -302,7 +359,7 @@ jobs:
           if [ "$failed" -ne 0 ]; then
             exit 1
           fi
-          echo "Flutter CI gate passed (run_flutter=$RUN_FLUTTER, shared-checks=$SHARED_CHECKS_RESULT, android-preview=$ANDROID_PREVIEW_RESULT)."
+          echo "Flutter CI gate passed (run_flutter=$RUN_FLUTTER, shared-checks=$SHARED_CHECKS_RESULT, web-preview=$WEB_PREVIEW_RESULT, android-preview=$ANDROID_PREVIEW_RESULT)."
 
   attest-android:
     needs: android-preview
