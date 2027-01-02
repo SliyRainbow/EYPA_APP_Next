@@ -203,191 +203,249 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.model,
-    builder: (context, _) {
-      final model = widget.model;
-      final profile = model.profile;
-      final theme = Theme.of(context);
-      final scheme = theme.colorScheme;
-      final isAccountPage = model.userId == null;
-      final canEditOwn =
-          isAccountPage && model.isLoggedIn && profile != null && !widget.demo;
-      final hasGrowthCard = model.isLoggedIn && model.growth != null;
+  Widget build(BuildContext context) {
+    final model = widget.model;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isAccountPage = model.userId == null;
 
-      return Scaffold(
-        appBar: AppBar(
-          toolbarHeight: isAccountPage ? 48 : kToolbarHeight,
-          scrolledUnderElevation: 0,
-          title: isAccountPage ? null : const Text('用户主页'),
-          actions: [
-            if (isAccountPage && widget.settings != null)
-              ListenableBuilder(
-                listenable: widget.settings!,
-                builder: (context, _) {
-                  final isDark = scheme.brightness == Brightness.dark;
-                  return IconButton(
-                    key: const ValueKey('profile-appearance-action'),
-                    tooltip: '外观模式',
-                    onPressed: () =>
-                        showAppearanceQuickSheet(context, widget.settings!),
-                    icon: Icon(
-                      isDark
-                          ? Icons.dark_mode_outlined
-                          : Icons.light_mode_outlined,
-                    ),
-                  );
-                },
-              ),
-            if (isAccountPage)
-              IconButton(
-                tooltip: '设置',
-                onPressed: widget.onSettings,
-                icon: const Icon(Icons.settings_outlined),
-              )
-            else if (!model.isOwnProfile && !widget.demo) ...[
-              IconButton(
-                tooltip: model.blocked ? '解除拉黑' : '拉黑用户',
-                onPressed: model.blockBusy ? null : _toggleBlock,
-                icon: Icon(
-                  model.blocked
-                      ? Icons.person_off_outlined
-                      : Icons.block_outlined,
-                ),
-              ),
-              IconButton(
-                tooltip: '举报用户',
-                onPressed: _report,
-                icon: const Icon(Icons.flag_outlined),
-              ),
-            ],
-          ],
-        ),
-        body: Align(
-          alignment: Alignment.topCenter,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 840),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final sidePad = constraints.maxWidth > 640 ? 20.0 : 10.0;
-                if (!isAccountPage && model.showPublicTabs && profile != null) {
-                  return _buildPublicTabbedProfile(
-                    theme,
-                    scheme,
-                    model,
-                    profile,
-                    sidePad,
-                  );
-                }
-                return RefreshIndicator(
-                  onRefresh: model.load,
-                  child: SingleChildScrollView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: EdgeInsets.fromLTRB(sidePad, 4, sidePad, 24),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (model.id == null)
-                          _buildGuestWelcomeHero(theme, scheme)
-                        else if (model.loading && profile == null)
-                          const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 8),
-                            child: ShimmerSweep(
-                              child: Column(
-                                children: [
-                                  SkeletonBlock(height: 240, radius: 20),
-                                  SizedBox(height: 10),
-                                  SkeletonBlock(height: 72, radius: 20),
-                                  SizedBox(height: 10),
-                                  SkeletonBlock(height: 108, radius: 20),
-                                ],
-                              ),
-                            ),
-                          )
-                        else if (profile == null)
-                          StatePanel(
-                            message: model.error ?? '暂时无法加载资料',
-                            action: model.load,
-                          )
-                        else
-                          _buildProfileHeader(
-                            model,
-                            profile,
-                            canEditOwn: canEditOwn,
-                            isAccountPage: isAccountPage,
-                          ),
-                        if (isAccountPage) ...[
-                          if (model.isLoggedIn && profile != null) ...[
-                            const SizedBox(height: 8),
-                            _buildWalletBentoRow(scheme, profile),
-                          ],
-                          if (hasGrowthCard) ...[
-                            const SizedBox(height: 8),
-                            _buildGrowthSignInCard(
-                              theme,
-                              scheme,
-                              model.growth!,
-                              segmentedBottom: true,
-                            ),
-                            const SizedBox(height: 3),
-                            _buildQuickGridCard(
-                              theme,
-                              scheme,
-                              segmentedTop: true,
-                            ),
-                          ] else ...[
-                            const SizedBox(height: 8),
-                            _buildQuickGridCard(theme, scheme),
-                          ],
-                        ] else if (profile != null &&
-                            model.isRestrictedProfile) ...[
-                          const SizedBox(height: 12),
-                          _buildRestrictedProfileNotice(theme, scheme),
-                        ],
-                        if (model.actionError != null)
-                          _buildActionErrorBanner(scheme, model.actionError!),
-                      ],
-                    ),
+    return Scaffold(
+      appBar: AppBar(
+        toolbarHeight: isAccountPage ? 48 : kToolbarHeight,
+        scrolledUnderElevation: 0,
+        title: isAccountPage ? null : const Text('用户主页'),
+        actions: [
+          if (isAccountPage && widget.settings != null)
+            ListenableBuilder(
+              listenable: widget.settings!,
+              builder: (context, _) {
+                final isDark = scheme.brightness == Brightness.dark;
+                return IconButton(
+                  key: const ValueKey('profile-appearance-action'),
+                  tooltip: '外观模式',
+                  onPressed: () =>
+                      showAppearanceQuickSheet(context, widget.settings!),
+                  icon: Icon(
+                    isDark
+                        ? Icons.dark_mode_outlined
+                        : Icons.light_mode_outlined,
                   ),
                 );
               },
             ),
+          if (isAccountPage)
+            IconButton(
+              tooltip: '设置',
+              onPressed: widget.onSettings,
+              icon: const Icon(Icons.settings_outlined),
+            )
+          else if (!widget.demo)
+            ValueListenableBuilder<ProfileBlockState>(
+              valueListenable: model.blockStateListenable,
+              builder: (context, blockState, _) {
+                if (blockState.isOwnProfile) return const SizedBox.shrink();
+                return Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: blockState.blocked ? '解除拉黑' : '拉黑用户',
+                      onPressed: blockState.blockBusy ? null : _toggleBlock,
+                      icon: Icon(
+                        blockState.blocked
+                            ? Icons.person_off_outlined
+                            : Icons.block_outlined,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '举报用户',
+                      onPressed: _report,
+                      icon: const Icon(Icons.flag_outlined),
+                    ),
+                  ],
+                );
+              },
+            ),
+        ],
+      ),
+      body: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 840),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final sidePad = constraints.maxWidth > 640 ? 20.0 : 10.0;
+              return ValueListenableBuilder<ProfileShellState>(
+                valueListenable: model.shellListenable,
+                builder: (context, shell, _) {
+                  if (!isAccountPage &&
+                      shell.mode == ProfileShellMode.publicTabbed &&
+                      shell.profileId != null) {
+                    return _buildPublicTabbedProfile(
+                      theme,
+                      scheme,
+                      model,
+                      shell,
+                      sidePad,
+                    );
+                  }
+                  return RefreshIndicator(
+                    onRefresh: model.load,
+                    child: SingleChildScrollView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: EdgeInsets.fromLTRB(sidePad, 4, sidePad, 24),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (shell.mode == ProfileShellMode.guest)
+                            _buildGuestWelcomeHero(theme, scheme)
+                          else if (shell.mode == ProfileShellMode.loading)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 8),
+                              child: ShimmerSweep(
+                                child: Column(
+                                  children: [
+                                    SkeletonBlock(height: 240, radius: 20),
+                                    SizedBox(height: 10),
+                                    SkeletonBlock(height: 72, radius: 20),
+                                    SizedBox(height: 10),
+                                    SkeletonBlock(height: 108, radius: 20),
+                                  ],
+                                ),
+                              ),
+                            )
+                          else if (shell.mode == ProfileShellMode.error)
+                            StatePanel(
+                              message: shell.error ?? '暂时无法加载资料',
+                              action: model.load,
+                            )
+                          else
+                            ValueListenableBuilder<ProfileHeaderState>(
+                              valueListenable: model.headerStateListenable,
+                              builder: (context, header, _) {
+                                final profile = header.profile;
+                                if (profile == null) {
+                                  return const SizedBox.shrink();
+                                }
+                                final canEditOwn =
+                                    isAccountPage &&
+                                    header.isLoggedIn &&
+                                    !widget.demo;
+                                final headerWidget = _buildProfileHeader(
+                                  model,
+                                  header,
+                                  profile,
+                                  canEditOwn: canEditOwn,
+                                  isAccountPage: isAccountPage,
+                                );
+                                if (!isAccountPage || !header.isLoggedIn) {
+                                  return headerWidget;
+                                }
+                                return Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    headerWidget,
+                                    const SizedBox(height: 8),
+                                    _buildWalletBentoRow(scheme, profile),
+                                  ],
+                                );
+                              },
+                            ),
+                          if (isAccountPage)
+                            ValueListenableBuilder<ProfileGrowthState>(
+                              valueListenable: model.growthStateListenable,
+                              builder: (context, growthState, _) {
+                                if (growthState.hasGrowthCard) {
+                                  return Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      const SizedBox(height: 8),
+                                      _buildGrowthSignInCard(
+                                        theme,
+                                        scheme,
+                                        growthState.growth!,
+                                        signingIn: growthState.signingIn,
+                                        segmentedBottom: true,
+                                      ),
+                                      const SizedBox(height: 3),
+                                      _buildQuickGridCard(
+                                        theme,
+                                        scheme,
+                                        segmentedTop: true,
+                                      ),
+                                    ],
+                                  );
+                                }
+                                return Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    const SizedBox(height: 8),
+                                    _buildQuickGridCard(theme, scheme),
+                                  ],
+                                );
+                              },
+                            )
+                          else if (shell.mode ==
+                              ProfileShellMode.restrictedPublic) ...[
+                            const SizedBox(height: 12),
+                            _buildRestrictedProfileNotice(theme, scheme),
+                          ],
+                          _buildActionErrorSlot(model, scheme),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              );
+            },
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildActionErrorSlot(ProfileViewModel model, ColorScheme scheme) =>
+      ValueListenableBuilder<String?>(
+        valueListenable: model.actionErrorListenable,
+        builder: (context, message, _) {
+          if (message == null) return const SizedBox.shrink();
+          return _buildActionErrorBanner(scheme, message);
+        },
       );
-    },
-  );
 
   Widget _buildProfileHeader(
     ProfileViewModel model,
+    ProfileHeaderState header,
     UserProfile profile, {
     required bool canEditOwn,
     required bool isAccountPage,
   }) => ProfileHeader(
     profile: profile,
     images: widget.images,
-    followers: model.followers,
+    followers: header.followers,
     onFollowers: () => widget.onRelation(profile.id, UserRelation.followers),
     onFollowing: () => widget.onRelation(profile.id, UserRelation.following),
     onPosts: isAccountPage
         ? () => widget.onPosts(profile.id, profile.name)
-        : model.showPublicTabs
+        : header.showPublicTabs
         ? () => _selectPublicTab(PublicProfileTab.works)
         : () {},
-    onForumTopics: !isAccountPage && model.showPublicTabs
+    onForumTopics: !isAccountPage && header.showPublicTabs
         ? () => _selectPublicTab(PublicProfileTab.posts)
         : null,
     onOpenStorefront:
         profile.storefront != null &&
-            !model.isRestrictedProfile &&
+            !header.isRestrictedProfile &&
             widget.onOpenShopfront != null
         ? () => widget.onOpenShopfront!(profile.storefront!)
         : null,
     onEditProfile: canEditOwn
         ? () => showEditProfileSheet(context, model: model)
         : null,
-    trailingAction: !model.isOwnProfile
-        ? _buildPublicAuthorActions(profile)
+    trailingAction: !header.isOwnProfile
+        ? _buildPublicAuthorActions(profile, header)
         : null,
     onPickAvatar: canEditOwn && model.imagePicker != null
         ? () => _pickImage(ProfileImageSlot.avatar)
@@ -395,17 +453,19 @@ class _ProfileScreenState extends State<ProfileScreen>
     onPickBanner: canEditOwn && model.imagePicker != null
         ? () => _pickImage(ProfileImageSlot.banner)
         : null,
-    uploadingAvatar: model.uploadingAvatar,
-    uploadingBanner: model.uploadingBanner,
+    uploadingAvatar: header.uploadingAvatar,
+    uploadingBanner: header.uploadingBanner,
   );
 
   Widget _buildPublicTabbedProfile(
     ThemeData theme,
     ColorScheme scheme,
     ProfileViewModel model,
-    UserProfile profile,
+    ProfileShellState shell,
     double sidePad,
   ) {
+    final profileId = shell.profileId!;
+    final generation = shell.sessionGeneration;
     final tabBar = TabBar(
       key: const ValueKey('profile-public-tab-bar'),
       controller: _tabController,
@@ -417,9 +477,7 @@ class _ProfileScreenState extends State<ProfileScreen>
       ],
     );
     return NestedScrollView(
-      key: ValueKey(
-        'public-profile-scroll-${profile.id}-${model.session.generation}',
-      ),
+      key: ValueKey('public-profile-scroll-$profileId-$generation'),
       headerSliverBuilder: (context, _) => [
         SliverPadding(
           padding: EdgeInsets.fromLTRB(sidePad, 4, sidePad, 8),
@@ -427,14 +485,21 @@ class _ProfileScreenState extends State<ProfileScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _buildProfileHeader(
-                  model,
-                  profile,
-                  canEditOwn: false,
-                  isAccountPage: false,
+                ValueListenableBuilder<ProfileHeaderState>(
+                  valueListenable: model.headerStateListenable,
+                  builder: (context, header, _) {
+                    final profile = header.profile;
+                    if (profile == null) return const SizedBox.shrink();
+                    return _buildProfileHeader(
+                      model,
+                      header,
+                      profile,
+                      canEditOwn: false,
+                      isAccountPage: false,
+                    );
+                  },
                 ),
-                if (model.actionError != null)
-                  _buildActionErrorBanner(scheme, model.actionError!),
+                _buildActionErrorSlot(model, scheme),
               ],
             ),
           ),
@@ -456,34 +521,30 @@ class _ProfileScreenState extends State<ProfileScreen>
             images: widget.images,
             onRefresh: () => model.refreshTab(PublicProfileTab.works),
             onOpenResource: widget.onOpenResource,
-            storageKey:
-                'profile-works-${profile.id}-${model.session.generation}',
+            storageKey: 'profile-works-$profileId-$generation',
           ),
           PublicProfileForumPostsTab(
             model: model.forumTopics,
             images: widget.images,
             onRefresh: () => model.refreshTab(PublicProfileTab.posts),
             onOpenTopic: widget.onOpenTopic,
-            storageKey:
-                'profile-posts-${profile.id}-${model.session.generation}',
+            storageKey: 'profile-posts-$profileId-$generation',
           ),
           PublicProfileCollectionsTab(
             profileModel: model,
             images: widget.images,
             onRefresh: () => model.refreshTab(PublicProfileTab.collections),
             onOpenResource: widget.onOpenResource,
-            storageKey:
-                'profile-collections-${profile.id}-${model.session.generation}',
+            storageKey: 'profile-collections-$profileId-$generation',
           ),
           PublicProfileCommentsTab(
             model: model.userComments,
             images: widget.images,
             onRefresh: () => model.refreshTab(PublicProfileTab.comments),
-            authorName: profile.name,
-            authorAvatar: profile.avatar,
+            authorName: shell.authorName,
+            authorAvatar: shell.authorAvatar,
             onOpenResource: widget.onOpenResource,
-            storageKey:
-                'profile-comments-${profile.id}-${model.session.generation}',
+            storageKey: 'profile-comments-$profileId-$generation',
           ),
         ],
       ),
@@ -534,7 +595,10 @@ class _ProfileScreenState extends State<ProfileScreen>
     ),
   );
 
-  Widget _buildPublicAuthorActions(UserProfile profile) {
+  Widget _buildPublicAuthorActions(
+    UserProfile profile,
+    ProfileHeaderState header,
+  ) {
     final model = widget.model;
     return Wrap(
       spacing: 8,
@@ -546,12 +610,12 @@ class _ProfileScreenState extends State<ProfileScreen>
             visualDensity: VisualDensity.compact,
             padding: const EdgeInsets.symmetric(horizontal: 12),
           ),
-          onPressed: widget.demo || model.busy ? null : _follow,
+          onPressed: widget.demo || header.busy ? null : _follow,
           icon: Icon(
-            model.following ? Icons.check : Icons.person_add_outlined,
+            header.following ? Icons.check : Icons.person_add_outlined,
             size: 16,
           ),
-          label: Text(model.following ? '已关注' : '关注'),
+          label: Text(header.following ? '已关注' : '关注'),
         ),
         OutlinedButton.icon(
           style: OutlinedButton.styleFrom(
@@ -738,6 +802,7 @@ class _ProfileScreenState extends State<ProfileScreen>
     ThemeData theme,
     ColorScheme scheme,
     UserGrowthSummary growth, {
+    required bool signingIn,
     bool segmentedBottom = false,
   }) {
     final cal = growth.calendar;
@@ -809,10 +874,8 @@ class _ProfileScreenState extends State<ProfileScreen>
                         visualDensity: VisualDensity.compact,
                         padding: const EdgeInsets.symmetric(horizontal: 12),
                       ),
-                      onPressed: cal.signedToday || widget.model.signingIn
-                          ? null
-                          : _signIn,
-                      icon: widget.model.signingIn
+                      onPressed: cal.signedToday || signingIn ? null : _signIn,
+                      icon: signingIn
                           ? const SizedBox.square(
                               dimension: 13,
                               child: CircularProgressIndicator(strokeWidth: 2),
