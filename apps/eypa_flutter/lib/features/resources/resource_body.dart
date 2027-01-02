@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
 import 'package:html/parser.dart' as html;
@@ -8,11 +11,42 @@ import 'package:eypa/core/utils/html_smilies.dart';
 import 'package:eypa/core/utils/snackbar_utils.dart';
 import 'package:eypa/design_system/components/media_image.dart';
 
+/// Character-length threshold at or above which [ResourceBody] offloads HTML
+/// sanitization to a background isolate via [compute].
+const int htmlSanitizeIsolateThreshold = 4096;
+
+String _sanitizeHtml(String raw) {
+  if (raw.isEmpty) return '';
+  final fragment = html.parseFragment(raw);
+  for (final element in fragment.querySelectorAll(
+    'script,style,iframe,object,embed,form',
+  )) {
+    element.remove();
+  }
+  // Keep naked source URLs readable in a narrow article column. The original
+  // destination remains available in the link sheet, after validation.
+  for (final link in fragment.querySelectorAll('a[href]')) {
+    final href = link.attributes['href']!;
+    final uri = Uri.tryParse(href);
+    if (uri != null &&
+        ['http', 'https'].contains(uri.scheme) &&
+        link.text.trim() == href) {
+      link.text = uri.host;
+    }
+  }
+  expandSmiliesInFragment(fragment);
+  return fragment.outerHtml;
+}
+
+Future<String> _computeSanitizeHtml(String raw) => compute(_sanitizeHtml, raw);
+
 /// Render published HTML without executing web content. Media always uses the
 /// same authorization path as covers, avatars and profile images.
 ///
 /// Sanitizes and normalizes HTML once per [content] value so route transition
-/// animations and parent rebuilds never re-parse the DOM synchronously.
+/// animations and parent rebuilds never re-parse the DOM synchronously. Large
+/// payloads (>= [htmlSanitizeIsolateThreshold] characters) are offloaded to a
+/// background isolate via [compute].
 class ResourceBody extends StatefulWidget {
   const ResourceBody({
     super.key,
@@ -20,6 +54,7 @@ class ResourceBody extends StatefulWidget {
     required this.images,
     this.asSliver = false,
     this.textStyle,
+    @visibleForTesting this.sanitizeAsync,
   });
 
   final String content;
@@ -27,19 +62,75 @@ class ResourceBody extends StatefulWidget {
   final bool asSliver;
   final TextStyle? textStyle;
 
+  /// Optional async sanitizer override used in tests to deterministically
+  /// control background sanitization completion order.
+  @visibleForTesting
+  final Future<String> Function(String raw)? sanitizeAsync;
+
+  @visibleForTesting
+  static String sanitizeHtmlSync(String raw) => _sanitizeHtml(raw);
+
+  @visibleForTesting
+  static Future<String> sanitizeHtmlAsync(String raw) {
+    if (raw.length < htmlSanitizeIsolateThreshold) {
+      return SynchronousFuture<String>(_sanitizeHtml(raw));
+    }
+    return compute(_sanitizeHtml, raw);
+  }
+
   @override
   State<ResourceBody> createState() => _ResourceBodyState();
 }
 
 class _ResourceBodyState extends State<ResourceBody> {
-  late String _sanitizedHtml = _sanitize(widget.content);
+  String? _sanitizedHtml;
+  int _sanitizeGeneration = 0;
+
+  Color? _cachedPrimaryColor;
+  CustomStylesBuilder? _cachedStylesBuilder;
+
+  ColorScheme? _cachedColorScheme;
+  TextStyle? _cachedBodyMedium;
+  MediaImageCache? _cachedImages;
+  CustomWidgetBuilder? _cachedWidgetBuilder;
+
+  late final Future<bool> Function(String) _onTapUrl = _handleTapUrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleSanitize(widget.content);
+  }
 
   @override
   void didUpdateWidget(covariant ResourceBody oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.content != widget.content) {
-      _sanitizedHtml = _sanitize(widget.content);
+      _scheduleSanitize(widget.content);
     }
+  }
+
+  void _scheduleSanitize(String raw) {
+    final generation = ++_sanitizeGeneration;
+    if (raw.length < htmlSanitizeIsolateThreshold) {
+      _sanitizedHtml = _sanitizeHtml(raw);
+      return;
+    }
+    _sanitizedHtml = null;
+    final runner = widget.sanitizeAsync ?? _computeSanitizeHtml;
+    unawaited(_runAsyncSanitize(runner, raw, generation));
+  }
+
+  Future<void> _runAsyncSanitize(
+    Future<String> Function(String raw) runner,
+    String raw,
+    int generation,
+  ) async {
+    final sanitized = await runner(raw);
+    if (!mounted || generation != _sanitizeGeneration) return;
+    setState(() {
+      _sanitizedHtml = sanitized;
+    });
   }
 
   static final RegExp _bundledSmileyAsset = RegExp(
@@ -53,40 +144,15 @@ class _ResourceBodyState extends State<ResourceBody> {
     'pay' => '此处为付费解锁内容，请前往网页端查看',
     _ => '此处包含受保护的隐藏内容',
   };
-  static String _sanitize(String raw) {
-    final fragment = html.parseFragment(raw);
-    for (final element in fragment.querySelectorAll(
-      'script,style,iframe,object,embed,form',
-    )) {
-      element.remove();
-    }
-    // Keep naked source URLs readable in a narrow article column. The original
-    // destination remains available in the link sheet, after validation.
-    for (final link in fragment.querySelectorAll('a[href]')) {
-      final href = link.attributes['href']!;
-      final uri = Uri.tryParse(href);
-      if (uri != null &&
-          ['http', 'https'].contains(uri.scheme) &&
-          link.text.trim() == href) {
-        link.text = uri.host;
-      }
-    }
-    expandSmiliesInFragment(fragment);
-    return fragment.outerHtml;
-  }
 
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final quoteBorderHex = (theme.colorScheme.primary.toARGB32() & 0xFFFFFF)
-        .toRadixString(16)
-        .padLeft(6, '0');
-    final rendered = HtmlWidget(
-      _sanitizedHtml,
-      renderMode: widget.asSliver ? RenderMode.sliverList : RenderMode.column,
-      textStyle:
-          widget.textStyle ?? theme.textTheme.bodyLarge?.copyWith(height: 1.65),
-      customStylesBuilder: (element) => {
+  void _ensureHandlers(ThemeData theme) {
+    final scheme = theme.colorScheme;
+    if (_cachedStylesBuilder == null || _cachedPrimaryColor != scheme.primary) {
+      _cachedPrimaryColor = scheme.primary;
+      final quoteBorderHex = (scheme.primary.toARGB32() & 0xFFFFFF)
+          .toRadixString(16)
+          .padLeft(6, '0');
+      _cachedStylesBuilder = (element) => {
         'font-family': 'inherit',
         if (const [
           'h1',
@@ -113,12 +179,22 @@ class _ResourceBodyState extends State<ResourceBody> {
           'white-space': 'pre-wrap',
           'font-size': '14px',
         },
-      },
-      customWidgetBuilder: (element) {
+      };
+    }
+
+    final bodyMedium = theme.textTheme.bodyMedium;
+    final images = widget.images;
+    if (_cachedWidgetBuilder == null ||
+        _cachedColorScheme != scheme ||
+        _cachedBodyMedium != bodyMedium ||
+        !identical(_cachedImages, images)) {
+      _cachedColorScheme = scheme;
+      _cachedBodyMedium = bodyMedium;
+      _cachedImages = images;
+      _cachedWidgetBuilder = (element) {
         if (element.localName == 'div' &&
             element.attributes.containsKey('data-hide-locked')) {
           final rule = element.attributes['data-hide-locked'] ?? '';
-          final scheme = theme.colorScheme;
           return Padding(
             padding: const EdgeInsets.symmetric(vertical: 10),
             child: Container(
@@ -135,7 +211,7 @@ class _ResourceBodyState extends State<ResourceBody> {
                   Expanded(
                     child: Text(
                       _lockedLabel(rule),
-                      style: theme.textTheme.bodyMedium?.copyWith(
+                      style: bodyMedium?.copyWith(
                         color: scheme.onSurfaceVariant,
                         fontWeight: FontWeight.w500,
                       ),
@@ -184,66 +260,89 @@ class _ResourceBodyState extends State<ResourceBody> {
               aspectRatio: ratio,
               child: MediaImage(
                 source: source,
-                cache: widget.images,
+                cache: images,
                 fit: BoxFit.contain,
                 semanticLabel: element.attributes['alt'],
               ),
             ),
           ),
         );
-      },
-      onTapUrl: (url) async {
-        final uri = Uri.tryParse(url);
-        if (uri != null &&
-            uri.queryParameters.keys.any(
-              (key) => const {
-                'token',
-                'ticket',
-                'cookie',
-                'authorization',
-                'access_token',
-                'signature',
-                '_wpnonce',
-                'nonce',
-              }.contains(key.toLowerCase()),
-            )) {
-          showAppSnackBar(context, '请在网站查看此链接');
-          return true;
-        }
-        if (uri == null ||
-            !['https', 'http'].contains(uri.scheme) ||
-            uri.userInfo.isNotEmpty) {
-          return false;
-        }
-        await showModalBottomSheet<void>(
-          context: context,
-          showDragHandle: true,
-          builder: (context) => SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('链接'),
-                  const SizedBox(height: 12),
-                  SelectableText(url),
-                  const SizedBox(height: 20),
-                  FilledButton.icon(
-                    onPressed: () {
-                      copyToClipboard(url);
-                      Navigator.pop(context);
-                    },
-                    icon: const Icon(Icons.copy),
-                    label: const Text('复制链接'),
-                  ),
-                ],
+      };
+    }
+  }
+
+  Future<bool> _handleTapUrl(String url) async {
+    if (!mounted) return false;
+    final uri = Uri.tryParse(url);
+    if (uri != null &&
+        uri.queryParameters.keys.any(
+          (key) => const {
+            'token',
+            'ticket',
+            'cookie',
+            'authorization',
+            'access_token',
+            'signature',
+            '_wpnonce',
+            'nonce',
+          }.contains(key.toLowerCase()),
+        )) {
+      showAppSnackBar(context, '请在网站查看此链接');
+      return true;
+    }
+    if (uri == null ||
+        !['https', 'http'].contains(uri.scheme) ||
+        uri.userInfo.isNotEmpty) {
+      return false;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('链接'),
+              const SizedBox(height: 12),
+              SelectableText(url),
+              const SizedBox(height: 20),
+              FilledButton.icon(
+                onPressed: () {
+                  copyToClipboard(url);
+                  Navigator.pop(context);
+                },
+                icon: const Icon(Icons.copy),
+                label: const Text('复制链接'),
               ),
-            ),
+            ],
           ),
-        );
-        return true;
-      },
+        ),
+      ),
+    );
+    return true;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sanitized = _sanitizedHtml;
+    if (sanitized == null) {
+      return widget.asSliver
+          ? const SliverToBoxAdapter(child: SizedBox.shrink())
+          : const SizedBox.shrink();
+    }
+    final theme = Theme.of(context);
+    _ensureHandlers(theme);
+    final rendered = HtmlWidget(
+      sanitized,
+      renderMode: widget.asSliver ? RenderMode.sliverList : RenderMode.column,
+      textStyle:
+          widget.textStyle ?? theme.textTheme.bodyLarge?.copyWith(height: 1.65),
+      customStylesBuilder: _cachedStylesBuilder,
+      customWidgetBuilder: _cachedWidgetBuilder,
+      onTapUrl: _onTapUrl,
     );
     return widget.asSliver
         ? rendered
