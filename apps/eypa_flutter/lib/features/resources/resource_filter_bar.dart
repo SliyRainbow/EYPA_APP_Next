@@ -3,9 +3,13 @@ import '../../domain/models/resource.dart';
 
 const int kMaxResourceFilterKeywordLength = 100;
 
-String? normalizeResourceFilterKeyword(String? raw) {
+String? normalizeResourceFilterKeyword(String? raw, {int? maxLength}) {
   final trimmed = raw?.trim() ?? '';
-  return trimmed.isEmpty ? null : trimmed;
+  if (trimmed.isEmpty) return null;
+  if (maxLength != null && trimmed.length > maxLength) {
+    return trimmed.substring(0, maxLength);
+  }
+  return trimmed;
 }
 
 class ResourceFilterBar extends StatelessWidget {

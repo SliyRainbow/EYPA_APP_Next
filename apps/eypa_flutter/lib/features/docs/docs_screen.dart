@@ -7,6 +7,7 @@ import '../../design_system/components/paged_list.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../domain/models/user_center.dart';
 import '../../domain/repositories/user_center_repository.dart';
+import '../resources/resource_filter_bar.dart';
 import 'doc_detail_screen.dart';
 
 class DocsScreen extends StatefulWidget {
@@ -67,7 +68,7 @@ class _DocsScreenState extends State<DocsScreen> {
   void _onSearchChanged(String raw) {
     _debounce.run(() {
       if (!mounted) return;
-      final next = raw.trim().isEmpty ? null : raw.trim();
+      final next = normalizeResourceFilterKeyword(raw);
       if (_keyword == next) return;
       setState(() => _keyword = next);
       unawaited(_list.refresh(discard: true));

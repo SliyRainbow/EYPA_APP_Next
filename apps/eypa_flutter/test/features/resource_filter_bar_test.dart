@@ -21,6 +21,57 @@ void main() {
       expect(normalizeResourceFilterKeyword('video'), 'video');
     });
 
+    test('is unbounded by default when maxLength is omitted', () {
+      final longKeyword = 'a' * (kMaxResourceFilterKeywordLength + 25);
+      expect(normalizeResourceFilterKeyword('  $longKeyword  '), longKeyword);
+    });
+
+    test('clamps trimmed keyword when maxLength is provided', () {
+      final exactKeyword = 'a' * kMaxResourceFilterKeywordLength;
+      final overLimitKeyword =
+          '  ${'b' * kMaxResourceFilterKeywordLength}extra  ';
+
+      expect(
+        normalizeResourceFilterKeyword(
+          null,
+          maxLength: kMaxResourceFilterKeywordLength,
+        ),
+        isNull,
+      );
+      expect(
+        normalizeResourceFilterKeyword(
+          '   ',
+          maxLength: kMaxResourceFilterKeywordLength,
+        ),
+        isNull,
+      );
+      expect(
+        normalizeResourceFilterKeyword(
+          '  short  ',
+          maxLength: kMaxResourceFilterKeywordLength,
+        ),
+        'short',
+      );
+      expect(
+        normalizeResourceFilterKeyword(
+          '  $exactKeyword  ',
+          maxLength: kMaxResourceFilterKeywordLength,
+        ),
+        exactKeyword,
+      );
+      expect(
+        normalizeResourceFilterKeyword(
+          overLimitKeyword,
+          maxLength: kMaxResourceFilterKeywordLength,
+        ),
+        'b' * kMaxResourceFilterKeywordLength,
+      );
+      expect(
+        normalizeResourceFilterKeyword('  abcdefg  ', maxLength: 5),
+        'abcde',
+      );
+    });
+
     test('exports 100-character max keyword length constant', () {
       expect(kMaxResourceFilterKeywordLength, 100);
     });

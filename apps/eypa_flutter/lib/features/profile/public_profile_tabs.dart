@@ -14,6 +14,7 @@ import '../../domain/models/comment.dart';
 import '../../domain/models/community_post.dart';
 import '../../domain/models/resource.dart';
 import '../resources/resource_card.dart';
+import '../resources/resource_filter_bar.dart';
 import 'profile_view_model.dart';
 
 class PublicProfileTabBarDelegate extends SliverPersistentHeaderDelegate {
@@ -131,19 +132,24 @@ class _PublicProfileWorksTabState extends State<PublicProfileWorksTab>
   void _onSearchChanged(String value) {
     _searchDebounce.run(() {
       if (!mounted) return;
-      _lastSyncedKeyword = value.trim().length > 100
-          ? value.trim().substring(0, 100)
-          : value.trim();
+      _lastSyncedKeyword =
+          normalizeResourceFilterKeyword(
+            value,
+            maxLength: kMaxResourceFilterKeywordLength,
+          ) ??
+          '';
       unawaited(widget.profileModel.applyWorksKeyword(value));
     });
   }
 
   void _submitSearch(String value) {
     _searchDebounce.cancel();
-    final trimmed = value.trim();
-    _lastSyncedKeyword = trimmed.length > 100
-        ? trimmed.substring(0, 100)
-        : trimmed;
+    _lastSyncedKeyword =
+        normalizeResourceFilterKeyword(
+          value,
+          maxLength: kMaxResourceFilterKeywordLength,
+        ) ??
+        '';
     unawaited(widget.profileModel.applyWorksKeyword(value));
   }
 
