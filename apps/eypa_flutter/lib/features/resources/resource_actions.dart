@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../core/utils/formatters.dart';
+
 class ResourceActionButton extends StatelessWidget {
   const ResourceActionButton({
     super.key,
@@ -15,8 +17,7 @@ class ResourceActionButton extends StatelessWidget {
   final int count;
   final bool selected, vertical;
   final VoidCallback? onPressed;
-  String get _count =>
-      count < 10000 ? '$count' : '${(count / 10000).toStringAsFixed(1)}万';
+  String get _count => formatCompactNumber(count);
 
   @override
   Widget build(BuildContext context) {
