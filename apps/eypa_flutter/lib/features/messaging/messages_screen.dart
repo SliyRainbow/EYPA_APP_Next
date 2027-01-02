@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/snackbar_utils.dart';
+import '../../design_system/components/confirm_dialog.dart';
 import '../../design_system/components/paged_list.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
@@ -58,27 +59,14 @@ class _MessagesScreenState extends State<MessagesScreen>
     super.dispose();
   }
 
-  Future<bool> _confirmHideDialog(MessageSummary message) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('隐藏会话'),
-        content: Text(
+  Future<bool> _confirmHideDialog(MessageSummary message) {
+    return showConfirmDialog(
+      context,
+      title: '隐藏会话',
+      content:
           '确定隐藏与「${message.title}」的会话吗？隐藏后仅从你的私信列表移除，不会删除对方记录或拉黑对方，有新消息时会自动恢复。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('隐藏'),
-          ),
-        ],
-      ),
+      confirmLabel: '隐藏',
     );
-    return confirmed == true;
   }
 
   Future<bool> _confirmAndHideForDismiss(MessageSummary message) async {

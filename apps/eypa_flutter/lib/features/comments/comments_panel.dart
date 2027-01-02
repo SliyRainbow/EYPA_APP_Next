@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
+import '../../design_system/components/confirm_dialog.dart';
 import '../../design_system/components/content_report_dialog.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/paged_list.dart';
@@ -97,24 +98,13 @@ class _CommentsPanelState extends State<CommentsPanel> {
   );
 
   Future<void> _delete(Comment comment) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('删除评论'),
-        content: const Text('这条评论及其回复将被删除，删除后无法恢复。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+    final confirmed = await showConfirmDialog(
+      context,
+      title: '删除评论',
+      content: '这条评论及其回复将被删除，删除后无法恢复。',
+      confirmLabel: '删除',
     );
-    if (confirmed == true && mounted) await widget.model.delete(comment);
+    if (confirmed && mounted) await widget.model.delete(comment);
   }
 
   Future<void> _accept(Comment comment) async {

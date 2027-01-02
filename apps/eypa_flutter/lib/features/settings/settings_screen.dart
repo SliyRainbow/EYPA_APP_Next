@@ -3,6 +3,7 @@ import '../../app/app_settings.dart';
 import '../../core/auth/session.dart';
 import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/components/brand_emblem_badge.dart';
+import '../../design_system/components/confirm_dialog.dart';
 import 'open_source_licenses_screen.dart';
 import 'settings_screen_helpers.dart';
 
@@ -43,24 +44,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     BuildContext context,
     Session activeSession,
   ) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('退出登录'),
-        content: const Text('确定要退出当前登录的账号吗？'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('退出登录'),
-          ),
-        ],
-      ),
+    final confirmed = await showConfirmDialog(
+      context,
+      title: '退出登录',
+      content: '确定要退出当前登录的账号吗？',
+      confirmLabel: '退出登录',
     );
-    if (confirmed != true) return;
+    if (!confirmed) return;
     try {
       await activeSession.logout();
       if (context.mounted) {
