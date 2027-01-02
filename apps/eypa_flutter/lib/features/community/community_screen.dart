@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
@@ -1008,10 +1009,9 @@ class _CommunityScreenState extends State<CommunityScreen> {
                       final ok = await widget.model.toggleSelectedBoardFollow();
                       if (!context.mounted) return;
                       if (!ok && widget.model.boardActionError != null) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(widget.model.boardActionError!),
-                          ),
+                        showAppSnackBar(
+                          context,
+                          widget.model.boardActionError!,
                         );
                       }
                     },

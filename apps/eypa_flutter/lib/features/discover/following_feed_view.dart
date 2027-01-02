@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/error_formatter.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
@@ -87,10 +88,9 @@ class _FollowingFeedViewState extends State<FollowingFeedView> {
       await widget.model.toggleFollowSuggestedCreator(creator.id);
     } catch (exception) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(formatUserError(exception, fallback: '更新关注状态失败，请稍后重试')),
-        ),
+      showAppSnackBar(
+        context,
+        formatUserError(exception, fallback: '更新关注状态失败，请稍后重试'),
       );
     }
   }

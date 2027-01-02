@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/clipboard_utils.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/app_theme.dart';
 import '../../design_system/components/confirm_dialog.dart';
 import '../../design_system/components/content_report_dialog.dart';
@@ -115,9 +116,7 @@ class _CommunityDetailScreenState extends State<CommunityDetailScreen> {
       onSubmit: widget.model.reportTopic,
     );
     if (mounted && ok) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('举报已提交')));
+      showAppSnackBar(context, '举报已提交');
     }
   }
 

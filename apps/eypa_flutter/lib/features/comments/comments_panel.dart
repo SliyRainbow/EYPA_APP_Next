@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/components/confirm_dialog.dart';
 import '../../design_system/components/content_report_dialog.dart';
 import '../../design_system/components/media_image.dart';
@@ -110,9 +111,7 @@ class _CommentsPanelState extends State<CommentsPanel> {
   Future<void> _accept(Comment comment) async {
     final ok = await widget.model.accept(comment);
     if (mounted && ok) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('已采纳为最佳回答')));
+      showAppSnackBar(context, '已采纳为最佳回答');
     }
   }
 
@@ -131,9 +130,7 @@ class _CommentsPanelState extends State<CommentsPanel> {
           widget.model.reportComment(comment, reason: reason, detail: detail),
     );
     if (mounted && ok) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('举报已提交')));
+      showAppSnackBar(context, '举报已提交');
     }
   }
 

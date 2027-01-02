@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../core/paging/paged_list_view_model.dart';
 import '../core/utils/error_formatter.dart';
+import '../core/utils/snackbar_utils.dart';
 import '../domain/models/commerce.dart';
 import '../domain/models/community_post.dart';
 import '../domain/models/download_request.dart';
@@ -69,9 +70,7 @@ class AppRouter {
 
   Future<void> login(BuildContext context) async {
     if (dependencies.demo) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('离线演示不执行账号操作')));
+      showAppSnackBar(context, '离线演示不执行账号操作');
       return;
     }
     await _push(
@@ -650,9 +649,7 @@ class AppRouter {
         await profile(context, target.userId);
       case ModerationWebFallbackTarget():
         if (dependencies.demo) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(const SnackBar(content: Text('离线演示不支持打开外部网页目标')));
+          showAppSnackBar(context, '离线演示不支持打开外部网页目标');
           return;
         }
         final launcher = dependencies.oauth;
@@ -661,21 +658,16 @@ class AppRouter {
           target.path,
         );
         if (launcher == null || uri == null) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(const SnackBar(content: Text('当前无法打开该目标链接')));
+          showAppSnackBar(context, '当前无法打开该目标链接');
           return;
         }
         try {
           await launcher.openBrowser(uri);
         } catch (exception) {
           if (context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  formatUserError(exception, fallback: '无法打开目标页面，请稍后重试'),
-                ),
-              ),
+            showAppSnackBar(
+              context,
+              formatUserError(exception, fallback: '无法打开目标页面，请稍后重试'),
             );
           }
         }
@@ -935,9 +927,7 @@ class AppRouter {
   Future<void> download(BuildContext context, DownloadRequest resource) async {
     final service = dependencies.downloads;
     if (service == null || dependencies.demo) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('离线演示不执行文件下载')));
+      showAppSnackBar(context, '离线演示不执行文件下载');
       return;
     }
     final model = DownloadViewModel(service, resource);
