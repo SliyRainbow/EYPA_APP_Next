@@ -5,6 +5,7 @@ import 'package:html/parser.dart' as html;
 import 'package:eypa/core/media/media_image_cache.dart';
 import 'package:eypa/core/utils/clipboard_utils.dart';
 import 'package:eypa/core/utils/html_smilies.dart';
+import 'package:eypa/core/utils/snackbar_utils.dart';
 import 'package:eypa/design_system/components/media_image.dart';
 
 /// Render published HTML without executing web content. Media always uses the
@@ -206,9 +207,7 @@ class _ResourceBodyState extends State<ResourceBody> {
                 'nonce',
               }.contains(key.toLowerCase()),
             )) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(const SnackBar(content: Text('请在网站查看此链接')));
+          showAppSnackBar(context, '请在网站查看此链接');
           return true;
         }
         if (uri == null ||
