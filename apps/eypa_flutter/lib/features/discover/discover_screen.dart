@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/debouncer.dart';
 import '../../core/utils/error_formatter.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/components/paged_list.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/user_avatar.dart';
@@ -244,9 +245,7 @@ class _DiscoverScreenState extends State<DiscoverScreen>
     required Future<void> Function() onCommit,
   }) async {
     final owner = widget.model.session?.generation ?? -1;
-    final messenger = ScaffoldMessenger.of(context);
     _showUndoSnackBar(
-      messenger,
       message: message,
       onUndo: () async {
         if (owner != (widget.model.session?.generation ?? -1)) return;
@@ -256,10 +255,10 @@ class _DiscoverScreenState extends State<DiscoverScreen>
           if (!mounted || owner != (widget.model.session?.generation ?? -1)) {
             return;
           }
-          messenger.showSnackBar(
-            SnackBar(
-              content: Text(formatUserError(exception, fallback: undoFallback)),
-            ),
+          showAppSnackBar(
+            context,
+            formatUserError(exception, fallback: undoFallback),
+            replaceCurrent: true,
           );
         }
       },
@@ -271,34 +270,29 @@ class _DiscoverScreenState extends State<DiscoverScreen>
         return;
       }
       widget.model.restoreItems(snapshot);
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(formatUserError(exception, fallback: '操作失败，请稍后重试')),
-          ),
-        );
+      showAppSnackBar(
+        context,
+        formatUserError(exception, fallback: '操作失败，请稍后重试'),
+        replaceCurrent: true,
+      );
     }
   }
 
-  void _showUndoSnackBar(
-    ScaffoldMessengerState messenger, {
+  void _showUndoSnackBar({
     required String message,
     required Future<void> Function() onUndo,
   }) {
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(message),
-          action: SnackBarAction(
-            label: '撤销',
-            onPressed: () {
-              unawaited(onUndo());
-            },
-          ),
-        ),
-      );
+    showAppSnackBar(
+      context,
+      message,
+      replaceCurrent: true,
+      action: SnackBarAction(
+        label: '撤销',
+        onPressed: () {
+          unawaited(onUndo());
+        },
+      ),
+    );
   }
 
   void _searchChanged(String value) {

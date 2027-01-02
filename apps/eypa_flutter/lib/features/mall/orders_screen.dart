@@ -95,21 +95,19 @@ void _showReorderSnackBar(
   } else {
     message = '订单中的 $skipped 件商品均暂不可购买';
   }
-  ScaffoldMessenger.of(context)
-    ..hideCurrentSnackBar()
-    ..showSnackBar(
-      SnackBar(
-        content: Text(message),
-        action: added > 0 && onOpenCart != null
-            ? SnackBarAction(
-                label: '去购物车',
-                onPressed: () {
-                  unawaited(Future<void>.sync(onOpenCart));
-                },
-              )
-            : null,
-      ),
-    );
+  showAppSnackBar(
+    context,
+    message,
+    replaceCurrent: true,
+    action: added > 0 && onOpenCart != null
+        ? SnackBarAction(
+            label: '去购物车',
+            onPressed: () {
+              unawaited(Future<void>.sync(onOpenCart));
+            },
+          )
+        : null,
+  );
 }
 
 class OrdersScreen extends StatefulWidget {

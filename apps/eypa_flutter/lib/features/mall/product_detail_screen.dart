@@ -166,11 +166,10 @@ class _ProductDetailScreenState extends State<ProductDetailScreen> {
     try {
       final added = await model.add(sku, qty);
       if (!mounted || !added) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('已加入购物车'),
-          action: SnackBarAction(label: '去购物车', onPressed: _openCart),
-        ),
+      showAppSnackBar(
+        context,
+        '已加入购物车',
+        action: SnackBarAction(label: '去购物车', onPressed: _openCart),
       );
     } catch (exception) {
       if (!mounted) return;

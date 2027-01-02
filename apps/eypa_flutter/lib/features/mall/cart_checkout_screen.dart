@@ -94,17 +94,12 @@ class _CartScreenState extends State<CartScreen> {
       return;
     }
     if (canRestore) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text('已移除「${item.productTitle}」'),
-            action: SnackBarAction(
-              label: '撤销',
-              onPressed: () => _restore(item),
-            ),
-          ),
-        );
+      showAppSnackBar(
+        context,
+        '已移除「${item.productTitle}」',
+        replaceCurrent: true,
+        action: SnackBarAction(label: '撤销', onPressed: () => _restore(item)),
+      );
     }
   }
 
