@@ -32,6 +32,12 @@ class NextCommerceRepository implements CommerceRepository {
 
   static String _moneyOrZero(dynamic raw) => nullableMoney(raw) ?? '0.00';
 
+  static String? _optionalTrimmedString(Object? raw) {
+    if (raw is! String) return null;
+    final trimmed = raw.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
   StorefrontProduct _decodeProduct(JsonMap item, {bool favorited = false}) {
     final id = identifier(item['id']);
     final rawCat = item['categoryId'];
@@ -929,13 +935,9 @@ class NextCommerceRepository implements CommerceRepository {
         },
       ),
     );
-    final launchRaw = raw['launchUrl'];
-    final launchUrl = launchRaw is String && launchRaw.trim().isNotEmpty
-        ? launchRaw.trim()
-        : null;
     return CashOrderPayment(
       order: _decodeOrder(jsonObject(raw['order'] ?? raw)),
-      launchUrl: launchUrl,
+      launchUrl: _optionalTrimmedString(raw['launchUrl']),
     );
   }
 
@@ -1005,17 +1007,13 @@ class NextCommerceRepository implements CommerceRepository {
     final orders = objects(
       raw['orders'] ?? const [],
     ).map(_decodeOrder).toList(growable: false);
-    final launchRaw = raw['launchUrl'];
-    final launchUrl = launchRaw is String && launchRaw.trim().isNotEmpty
-        ? launchRaw.trim()
-        : null;
     return PaymentGroupLaunchResult(
       groupId: groupId,
       outTradeNo: '${raw['outTradeNo'] ?? ''}'.trim(),
       totalAmount: _moneyOrZero(raw['totalAmount']),
       orderIds: _decodeOrderIds(raw['orderIds'], orders),
       orders: orders,
-      launchUrl: launchUrl,
+      launchUrl: _optionalTrimmedString(raw['launchUrl']),
     );
   }
 
@@ -1069,14 +1067,10 @@ class NextCommerceRepository implements CommerceRepository {
     if (payNo.isEmpty) {
       throw const ApiException('充值单号缺失，请稍后核对余额记录');
     }
-    final launchRaw = raw['launchUrl'];
-    final launchUrl = launchRaw is String && launchRaw.trim().isNotEmpty
-        ? launchRaw.trim()
-        : null;
     return WalletRechargeInitiation(
       payNo: payNo,
       amount: _moneyOrZero(raw['amount']),
-      launchUrl: launchUrl,
+      launchUrl: _optionalTrimmedString(raw['launchUrl']),
     );
   }
 
