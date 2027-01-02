@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import '../../core/auth/session_view_model.dart';
 import '../../core/paging/paged_list_view_model.dart';
 import '../../core/utils/error_formatter.dart';
@@ -12,6 +13,24 @@ import '../../domain/repositories/commerce_repository.dart';
 import '../../domain/repositories/community_repository.dart';
 import '../../domain/repositories/resource_repository.dart';
 import '../resources/resource_filter_bar.dart';
+
+typedef CollectionsAppBarActionState = ({
+  bool canManageFolders,
+  bool mutatingFolder,
+});
+
+typedef CollectionsFilterState = ({
+  ResourceKind? selectedType,
+  String? keyword,
+});
+
+typedef CollectionsFeedQuery = ({
+  int? selectedFolderId,
+  bool hasSelectedFolder,
+  ResourceKind? selectedType,
+  String? keyword,
+  bool canManageFolders,
+});
 
 class CollectionsViewModel extends SessionViewModel {
   CollectionsViewModel(
@@ -34,6 +53,16 @@ class CollectionsViewModel extends SessionViewModel {
              : commerce.favoriteProducts(page),
          (item) => item.id,
        ) {
+    _canViewCollectionsNotifier = ValueNotifier<bool>(canViewCollections);
+    _appBarActionNotifier = ValueNotifier<CollectionsAppBarActionState>(
+      _currentAppBarActionState(),
+    );
+    _filtersNotifier = ValueNotifier<CollectionsFilterState>(
+      _currentFilterState(),
+    );
+    _feedQueryNotifier = ValueNotifier<CollectionsFeedQuery>(
+      _currentFeedQuery(),
+    );
     resources = PagedListViewModel(_loadFavoritesPage, (item) => item.id);
     if (canViewCollections) {
       unawaited(loadFolders());
@@ -59,6 +88,66 @@ class CollectionsViewModel extends SessionViewModel {
   bool mutatingItem = false;
   String? foldersError;
   String? actionError;
+
+  late final ValueNotifier<bool> _canViewCollectionsNotifier;
+  late final ValueNotifier<CollectionsAppBarActionState> _appBarActionNotifier;
+  final ValueNotifier<int> _foldersNotifier = ValueNotifier<int>(0);
+  late final ValueNotifier<CollectionsFilterState> _filtersNotifier;
+  late final ValueNotifier<CollectionsFeedQuery> _feedQueryNotifier;
+
+  ValueListenable<bool> get canViewCollectionsListenable =>
+      _canViewCollectionsNotifier;
+  ValueListenable<CollectionsAppBarActionState> get appBarActionListenable =>
+      _appBarActionNotifier;
+  Listenable get foldersListenable => _foldersNotifier;
+  ValueListenable<CollectionsFilterState> get filtersListenable =>
+      _filtersNotifier;
+  ValueListenable<CollectionsFeedQuery> get feedQueryListenable =>
+      _feedQueryNotifier;
+
+  CollectionsAppBarActionState _currentAppBarActionState() =>
+      (canManageFolders: canManageFolders, mutatingFolder: mutatingFolder);
+
+  CollectionsFilterState _currentFilterState() =>
+      (selectedType: selectedType, keyword: keyword);
+
+  CollectionsFeedQuery _currentFeedQuery() => (
+    selectedFolderId: selectedFolderId,
+    hasSelectedFolder: selectedFolder != null,
+    selectedType: selectedType,
+    keyword: keyword,
+    canManageFolders: canManageFolders,
+  );
+
+  void _syncCanViewCollections() {
+    if (!disposed) {
+      _canViewCollectionsNotifier.value = canViewCollections;
+    }
+  }
+
+  void _syncAppBarAction() {
+    if (!disposed) {
+      _appBarActionNotifier.value = _currentAppBarActionState();
+    }
+  }
+
+  void _notifyFolders() {
+    if (!disposed) {
+      _foldersNotifier.value++;
+    }
+  }
+
+  void _syncFilters() {
+    if (!disposed) {
+      _filtersNotifier.value = _currentFilterState();
+    }
+  }
+
+  void _syncFeedQuery() {
+    if (!disposed) {
+      _feedQueryNotifier.value = _currentFeedQuery();
+    }
+  }
 
   bool get isPublicProfileView => ownerId != null;
   bool get isOwner => ownerId == null
@@ -106,6 +195,7 @@ class CollectionsViewModel extends SessionViewModel {
     final request = revision;
     foldersLoading = true;
     foldersError = null;
+    _notifyFolders();
     notifyListeners();
     try {
       final targetOwner = ownerId;
@@ -125,6 +215,8 @@ class CollectionsViewModel extends SessionViewModel {
     } finally {
       if (!disposed && request == revision) {
         foldersLoading = false;
+        _syncFeedQuery();
+        _notifyFolders();
         notifyListeners();
       }
     }
@@ -139,6 +231,8 @@ class CollectionsViewModel extends SessionViewModel {
     if (disposed || selectedFolderId == folderId) return;
     selectedFolderId = folderId;
     actionError = null;
+    _syncFeedQuery();
+    _notifyFolders();
     notifyListeners();
     await resources.refresh(discard: true);
   }
@@ -147,6 +241,8 @@ class CollectionsViewModel extends SessionViewModel {
     if (disposed || selectedType == type) return;
     selectedType = type;
     actionError = null;
+    _syncFilters();
+    _syncFeedQuery();
     notifyListeners();
     await resources.refresh(discard: true);
   }
@@ -156,6 +252,8 @@ class CollectionsViewModel extends SessionViewModel {
     if (disposed || keyword == next) return;
     keyword = next;
     actionError = null;
+    _syncFilters();
+    _syncFeedQuery();
     notifyListeners();
     await resources.refresh(discard: true);
   }
@@ -168,6 +266,8 @@ class CollectionsViewModel extends SessionViewModel {
     selectedType = type;
     this.keyword = nextKeyword;
     actionError = null;
+    _syncFilters();
+    _syncFeedQuery();
     notifyListeners();
     await resources.refresh(discard: true);
   }
@@ -177,6 +277,8 @@ class CollectionsViewModel extends SessionViewModel {
     selectedType = null;
     keyword = null;
     actionError = null;
+    _syncFilters();
+    _syncFeedQuery();
     notifyListeners();
     await resources.refresh(discard: true);
   }
@@ -317,6 +419,8 @@ class CollectionsViewModel extends SessionViewModel {
     final request = revision;
     mutatingFolder = true;
     actionError = null;
+    _syncAppBarAction();
+    _notifyFolders();
     notifyListeners();
     try {
       final created = await resourceRepository.createCollectionFolder(
@@ -335,6 +439,8 @@ class CollectionsViewModel extends SessionViewModel {
     } finally {
       if (!disposed && request == revision) {
         mutatingFolder = false;
+        _syncAppBarAction();
+        _notifyFolders();
         notifyListeners();
       }
     }
@@ -350,6 +456,8 @@ class CollectionsViewModel extends SessionViewModel {
     final request = revision;
     mutatingFolder = true;
     actionError = null;
+    _syncAppBarAction();
+    _notifyFolders();
     notifyListeners();
     try {
       final updated = await resourceRepository.updateCollectionFolder(
@@ -372,6 +480,8 @@ class CollectionsViewModel extends SessionViewModel {
     } finally {
       if (!disposed && request == revision) {
         mutatingFolder = false;
+        _syncAppBarAction();
+        _notifyFolders();
         notifyListeners();
       }
     }
@@ -395,6 +505,8 @@ class CollectionsViewModel extends SessionViewModel {
     final request = revision;
     mutatingFolder = true;
     actionError = null;
+    _syncAppBarAction();
+    _notifyFolders();
     notifyListeners();
     try {
       final ok = await resourceRepository.deleteCollectionFolder(folder.id);
@@ -417,6 +529,9 @@ class CollectionsViewModel extends SessionViewModel {
     } finally {
       if (!disposed && request == revision) {
         mutatingFolder = false;
+        _syncAppBarAction();
+        _syncFeedQuery();
+        _notifyFolders();
         notifyListeners();
       }
     }
@@ -436,6 +551,11 @@ class CollectionsViewModel extends SessionViewModel {
     mutatingItem = false;
     foldersError = null;
     actionError = null;
+    _syncCanViewCollections();
+    _syncAppBarAction();
+    _syncFilters();
+    _syncFeedQuery();
+    _notifyFolders();
     if (canViewCollections) {
       resources.loadNext();
       unawaited(loadFolders());
@@ -444,6 +564,11 @@ class CollectionsViewModel extends SessionViewModel {
 
   @override
   void dispose() {
+    _canViewCollectionsNotifier.dispose();
+    _appBarActionNotifier.dispose();
+    _foldersNotifier.dispose();
+    _filtersNotifier.dispose();
+    _feedQueryNotifier.dispose();
     resources.dispose();
     topics.dispose();
     products.dispose();
