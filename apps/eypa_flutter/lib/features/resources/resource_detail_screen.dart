@@ -13,6 +13,7 @@ import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../domain/models/danmaku_settings.dart';
 import '../../domain/models/download_request.dart';
+import '../../domain/models/literature.dart';
 import '../../domain/models/resource.dart';
 import '../../domain/models/user_profile.dart';
 import '../../platform/playback/media_session_service.dart';
@@ -745,45 +746,81 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
   String _date(String value) =>
       RegExp(r'^\d{4}-\d{2}-\d{2}').firstMatch(value)?.group(0) ?? '';
 
-  Widget _author({bool compact = false}) {
-    final model = widget.model, resource = model.resource;
-    return ResourceAuthorBar(
-      name: resource.author,
-      avatar: resource.avatar,
-      images: widget.images,
-      compact: compact,
-      subtitle: model.author == null
-          ? null
-          : '${model.followers} 粉丝 · ${model.author!.posts} 作品',
-      following: model.following,
-      busy: model.followBusy,
-      onOpen: resource.authorId > 0 ? _openAuthor : null,
-      onFollow: model.author != null && !model.isOwnAuthor ? _follow : null,
-    );
-  }
-
-  Widget _metadata(Resource resource) {
-    final date = _date(resource.date);
-    final style = Theme.of(context).textTheme.bodySmall?.copyWith(
-      color: Theme.of(context).colorScheme.onSurfaceVariant,
-    );
-    if (resource.kind != ResourceKind.video) {
-      return Text(
-        '${resource.views} 次浏览${date.isEmpty ? '' : ' · $date'}',
-        style: style,
+  Widget _author({bool compact = false}) =>
+      _ModelSliceBuilder<
+        (String, String, int, bool, int, int?, bool, bool, bool)
+      >(
+        listenable: widget.model,
+        selector: () {
+          final model = widget.model, resource = model.resource;
+          return (
+            resource.author,
+            resource.avatar,
+            resource.authorId,
+            model.author != null,
+            model.followers,
+            model.author?.posts,
+            model.following,
+            model.followBusy,
+            model.isOwnAuthor,
+          );
+        },
+        builder: (context, slice) {
+          final (
+            name,
+            avatar,
+            authorId,
+            hasAuthor,
+            followers,
+            posts,
+            following,
+            followBusy,
+            isOwnAuthor,
+          ) = slice;
+          return ResourceAuthorBar(
+            name: name,
+            avatar: avatar,
+            images: widget.images,
+            compact: compact,
+            subtitle: hasAuthor ? '$followers 粉丝 · $posts 作品' : null,
+            following: following,
+            busy: followBusy,
+            onOpen: authorId > 0 ? _openAuthor : null,
+            onFollow: hasAuthor && !isOwnAuthor ? _follow : null,
+          );
+        },
       );
-    }
-    return ValueListenableBuilder<int>(
-      valueListenable: widget.model.watchingCountListenable,
-      builder: (context, watchingCount, _) {
-        final watching = watchingCount > 0 ? ' · $watchingCount 人正在看' : '';
+
+  Widget _metadata() => _ModelSliceBuilder<(ResourceKind, int, String)>(
+    listenable: widget.model,
+    selector: () {
+      final resource = widget.model.resource;
+      return (resource.kind, resource.views, resource.date);
+    },
+    builder: (context, slice) {
+      final (kind, views, rawDate) = slice;
+      final date = _date(rawDate);
+      final style = Theme.of(context).textTheme.bodySmall?.copyWith(
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+      );
+      if (kind != ResourceKind.video) {
         return Text(
-          '${resource.views} 次浏览$watching${date.isEmpty ? '' : ' · $date'}',
+          '$views 次浏览${date.isEmpty ? '' : ' · $date'}',
           style: style,
         );
-      },
-    );
-  }
+      }
+      return ValueListenableBuilder<int>(
+        valueListenable: widget.model.watchingCountListenable,
+        builder: (context, watchingCount, _) {
+          final watching = watchingCount > 0 ? ' · $watchingCount 人正在看' : '';
+          return Text(
+            '$views 次浏览$watching${date.isEmpty ? '' : ' · $date'}',
+            style: style,
+          );
+        },
+      );
+    },
+  );
 
   Widget _tags(Resource resource) {
     if (resource.tags.isEmpty) return const SizedBox.shrink();
@@ -829,115 +866,216 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
     );
   }
 
-  Widget _actionToolbar() {
-    final model = widget.model, resource = model.resource;
-    return Row(
-      children: [
-        if (model.reactionsFailed)
-          Expanded(
-            flex: 2,
-            child: ResourceActionButton(
-              vertical: true,
-              icon: Icons.refresh,
-              label: '重试点赞与收藏状态',
-              onPressed: _retryReactions,
-            ),
-          )
-        else ...[
-          Expanded(
-            child: ResourceActionButton(
-              vertical: true,
-              icon: resource.isLiked ? Icons.thumb_up : Icons.thumb_up_outlined,
-              label: resource.isLiked ? '取消点赞' : '点赞',
-              selected: resource.isLiked,
-              count: resource.likes,
-              onPressed: !model.canReact ? null : () => _react(false),
-            ),
-          ),
-          Expanded(
-            child: ResourceActionButton(
-              vertical: true,
-              icon: model.favorited ? Icons.star : Icons.star_outline,
-              label: model.favorited ? '已收藏' : '收藏',
-              selected: model.favorited,
-              count: resource.favorites,
-              onPressed: !model.canReact ? null : () => _react(true),
-            ),
-          ),
-        ],
-        Expanded(
-          child: ResourceActionButton(
-            vertical: true,
-            icon: Icons.chat_bubble_outline,
-            label: '评论',
-            count: resource.comments,
-            onPressed: () => _tabs.animateTo(1),
-          ),
-        ),
-        if (_hasDownloads)
-          Expanded(
-            child: ResourceActionButton(
-              vertical: true,
-              icon: Icons.download_outlined,
-              label: '下载',
-              onPressed: _openDownloads,
-            ),
-          ),
-        Expanded(
-          child: ResourceActionButton(
-            vertical: true,
-            icon: Icons.share_outlined,
-            label: '分享',
-            onPressed: resource.publicUrl == null ? null : _share,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _body() {
-    final model = widget.model;
-    if (model.error != null) {
-      return StatePanel(
-        message: model.error!,
-        action: model.load,
-        icon: Icons.lock_outline,
-      );
-    }
-    if (model.loading) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 12),
-        child: ShimmerSweep(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _actionToolbar() =>
+      _ModelSliceBuilder<(bool, bool, bool, Uri?, bool, bool, int, int, int)>(
+        listenable: widget.model,
+        selector: () {
+          final model = widget.model, resource = model.resource;
+          return (
+            model.reactionsFailed,
+            model.canReact,
+            _hasDownloads,
+            resource.publicUrl,
+            resource.isLiked,
+            model.favorited,
+            resource.likes,
+            resource.favorites,
+            resource.comments,
+          );
+        },
+        builder: (context, slice) {
+          final (
+            reactionsFailed,
+            canReact,
+            hasDownloads,
+            publicUrl,
+            isLiked,
+            favorited,
+            likes,
+            favorites,
+            comments,
+          ) = slice;
+          return Row(
             children: [
-              SkeletonBlock(height: 14),
-              SizedBox(height: 10),
-              SkeletonBlock(width: 280, height: 14),
-              SizedBox(height: 10),
-              SkeletonBlock(width: 220, height: 14),
+              if (reactionsFailed)
+                Expanded(
+                  flex: 2,
+                  child: ResourceActionButton(
+                    vertical: true,
+                    icon: Icons.refresh,
+                    label: '重试点赞与收藏状态',
+                    onPressed: _retryReactions,
+                  ),
+                )
+              else ...[
+                Expanded(
+                  child: ResourceActionButton(
+                    vertical: true,
+                    icon: isLiked ? Icons.thumb_up : Icons.thumb_up_outlined,
+                    label: isLiked ? '取消点赞' : '点赞',
+                    selected: isLiked,
+                    count: likes,
+                    onPressed: !canReact ? null : () => _react(false),
+                  ),
+                ),
+                Expanded(
+                  child: ResourceActionButton(
+                    vertical: true,
+                    icon: favorited ? Icons.star : Icons.star_outline,
+                    label: favorited ? '已收藏' : '收藏',
+                    selected: favorited,
+                    count: favorites,
+                    onPressed: !canReact ? null : () => _react(true),
+                  ),
+                ),
+              ],
+              Expanded(
+                child: ResourceActionButton(
+                  vertical: true,
+                  icon: Icons.chat_bubble_outline,
+                  label: '评论',
+                  count: comments,
+                  onPressed: () => _tabs.animateTo(1),
+                ),
+              ),
+              if (hasDownloads)
+                Expanded(
+                  child: ResourceActionButton(
+                    vertical: true,
+                    icon: Icons.download_outlined,
+                    label: '下载',
+                    onPressed: _openDownloads,
+                  ),
+                ),
+              Expanded(
+                child: ResourceActionButton(
+                  vertical: true,
+                  icon: Icons.share_outlined,
+                  label: '分享',
+                  onPressed: publicUrl == null ? null : _share,
+                ),
+              ),
             ],
-          ),
-        ),
+          );
+        },
       );
-    }
-    if (model.resource.body.isEmpty) return const Text('暂无介绍');
-    return ResourceBody(content: model.resource.body, images: widget.images);
-  }
 
-  Widget _episodes() {
-    final model = widget.model, resource = model.resource;
-    if (resource.episodes.length < 2 || model.error != null) {
-      return const SizedBox.shrink();
-    }
-    return EpisodeSectionCard(
-      episodes: resource.episodes,
-      activeIndex: model.episode,
-      onSelect: model.selectEpisode,
-      onOpenSheet: _selectEpisode,
-      isMusic: resource.kind == ResourceKind.music,
-    );
-  }
+  Widget _interactionBar({required bool mediaTop}) =>
+      _ModelSliceBuilder<
+        (bool, bool, bool, int, Uri?, bool, bool, int, int, int)
+      >(
+        listenable: widget.model,
+        selector: () {
+          final model = widget.model, resource = model.resource;
+          return (
+            model.reactionsFailed,
+            model.canReact,
+            _hasDownloads,
+            resource.id,
+            resource.publicUrl,
+            resource.isLiked,
+            model.favorited,
+            resource.likes,
+            resource.favorites,
+            resource.comments,
+          );
+        },
+        builder: (context, slice) {
+          final (
+            reactionsFailed,
+            canReact,
+            hasDownloads,
+            resourceId,
+            publicUrl,
+            isLiked,
+            favorited,
+            likes,
+            favorites,
+            comments,
+          ) = slice;
+          return ResourceInteractionBar(
+            showReactions: !reactionsFailed,
+            onRetryReactions: reactionsFailed ? _retryReactions : null,
+            showComments: !mediaTop,
+            onWrite: _writeComment,
+            onComments: mediaTop
+                ? () => _tabs.animateTo(1)
+                : () => widget.onComments(resourceId),
+            onLike: !canReact ? null : () => _react(false),
+            onFavorite: !canReact ? null : () => _react(true),
+            onDownload: hasDownloads ? _openDownloads : null,
+            onShare: publicUrl == null ? null : _share,
+            liked: isLiked,
+            favorited: favorited,
+            likes: likes,
+            favorites: favorites,
+            comments: comments,
+          );
+        },
+      );
+
+  Widget _body() => _ModelSliceBuilder<(bool, String?, String)>(
+    listenable: widget.model,
+    selector: () {
+      final model = widget.model;
+      return (model.loading, model.error, model.resource.body);
+    },
+    builder: (context, slice) {
+      final (loading, error, body) = slice;
+      if (error != null) {
+        return StatePanel(
+          message: error,
+          action: widget.model.load,
+          icon: Icons.lock_outline,
+        );
+      }
+      if (loading) {
+        return const Padding(
+          padding: EdgeInsets.symmetric(vertical: 12),
+          child: ShimmerSweep(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SkeletonBlock(height: 14),
+                SizedBox(height: 10),
+                SkeletonBlock(width: 280, height: 14),
+                SizedBox(height: 10),
+                SkeletonBlock(width: 220, height: 14),
+              ],
+            ),
+          ),
+        );
+      }
+      if (body.isEmpty) return const Text('暂无介绍');
+      return ResourceBody(content: body, images: widget.images);
+    },
+  );
+
+  Widget _episodes() => _ModelSliceBuilder<(int, bool, int, ResourceKind)>(
+    listenable: widget.model,
+    selector: () {
+      final model = widget.model;
+      return (
+        model.contentVersion,
+        model.error != null,
+        model.episode,
+        model.resource.kind,
+      );
+    },
+    builder: (context, slice) {
+      final model = widget.model, resource = model.resource;
+      if (resource.episodes.length < 2 || model.error != null) {
+        return const SizedBox.shrink();
+      }
+      return EpisodeSectionCard(
+        episodes: resource.episodes,
+        activeIndex: model.episode,
+        onSelect: model.selectEpisode,
+        onOpenSheet: _selectEpisode,
+        isMusic: resource.kind == ResourceKind.music,
+      );
+    },
+  );
 
   void _selectEpisode() {
     showEpisodePickerSheet(
@@ -952,63 +1090,77 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
     );
   }
 
-  Widget _related() {
-    final model = widget.model;
-    final showLoading = model.relatedLoading && model.related.isEmpty;
-    if (!showLoading && model.related.isEmpty && model.relatedError == null) {
-      return const SizedBox.shrink();
-    }
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const SizedBox(height: 16),
-        Divider(
-          height: 1,
-          color: scheme.outlineVariant.withValues(alpha: 0.35),
-        ),
-        const SizedBox(height: 14),
-        Row(
-          children: [
-            Container(
-              width: 3.5,
-              height: 15,
-              decoration: BoxDecoration(
-                color: scheme.primary,
-                borderRadius: BorderRadius.circular(999),
+  Widget _related() =>
+      _ModelSliceBuilder<(bool, String?, List<Resource>, int, ResourceKind)>(
+        listenable: widget.model,
+        selector: () {
+          final model = widget.model;
+          return (
+            model.relatedLoading,
+            model.relatedError,
+            model.related,
+            model.resource.authorId,
+            model.resource.kind,
+          );
+        },
+        builder: (context, slice) {
+          final (relatedLoading, relatedError, related, authorId, kind) = slice;
+          final showLoading = relatedLoading && related.isEmpty;
+          if (!showLoading && related.isEmpty && relatedError == null) {
+            return const SizedBox.shrink();
+          }
+          final theme = Theme.of(context);
+          final scheme = theme.colorScheme;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SizedBox(height: 16),
+              Divider(
+                height: 1,
+                color: scheme.outlineVariant.withValues(alpha: 0.35),
               ),
-            ),
-            const SizedBox(width: 7),
-            Text(
-              '相关推荐',
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontSize: 15.5,
-                fontWeight: FontWeight.w700,
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Container(
+                    width: 3.5,
+                    height: 15,
+                    decoration: BoxDecoration(
+                      color: scheme.primary,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                  const SizedBox(width: 7),
+                  Text(
+                    '相关推荐',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
               ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        if (showLoading)
-          const RelatedResourceSkeletonList()
-        else if (model.relatedError != null)
-          TextButton.icon(
-            onPressed: model.loadRelated,
-            icon: const Icon(Icons.refresh),
-            label: const Text('重新加载相关推荐'),
-          )
-        else
-          RelatedResourceList(
-            items: model.related,
-            images: widget.images,
-            currentAuthorId: model.resource.authorId,
-            currentKind: model.resource.kind,
-            onOpen: _openResource,
-          ),
-      ],
-    );
-  }
+              const SizedBox(height: 4),
+              if (showLoading)
+                const RelatedResourceSkeletonList()
+              else if (relatedError != null)
+                TextButton.icon(
+                  onPressed: widget.model.loadRelated,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('重新加载相关推荐'),
+                )
+              else
+                RelatedResourceList(
+                  items: related,
+                  images: widget.images,
+                  currentAuthorId: authorId,
+                  currentKind: kind,
+                  onOpen: _openResource,
+                ),
+            ],
+          );
+        },
+      );
 
   Widget _overview() {
     final resource = widget.model.resource, theme = Theme.of(context);
@@ -1060,7 +1212,7 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
           ),
         ),
         const SizedBox(height: 6),
-        _metadata(resource),
+        _metadata(),
         _tags(resource),
         const SizedBox(height: 12),
         _actionToolbar(),
@@ -1093,79 +1245,98 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
           constraints.maxWidth * 9 / 16,
           MediaQuery.sizeOf(context).height * .4,
         );
-        final activeTrack =
-            resource.episodes.isNotEmpty &&
-                model.episode < resource.episodes.length
-            ? resource.episodes[model.episode]
-            : null;
-        final resolvedTrackTitle =
-            activeTrack != null && activeTrack.title.trim().isNotEmpty
-            ? activeTrack.title.trim()
-            : resource.title.trim();
-        final rawArtist = (activeTrack?.artist ?? '').trim().isNotEmpty
-            ? activeTrack!.artist.trim()
-            : (resource.music?.albumArtist ?? '').trim().isNotEmpty
-            ? resource.music!.albumArtist.trim()
-            : resource.author.trim();
-        final rawAlbum = (resource.music?.albumTitle ?? '').trim();
-        final artistParts = <String>[
-          if (rawArtist.isNotEmpty) rawArtist,
-          if (rawAlbum.isNotEmpty &&
-              rawAlbum != resolvedTrackTitle &&
-              rawAlbum != resource.title.trim() &&
-              rawAlbum != rawArtist)
-            rawAlbum,
-        ];
 
         return Column(
           children: [
             if (isMusic)
-              _SettingsSliceBuilder<(MusicRepeatMode, bool, bool)>(
-                listenable: _settings,
-                selector: _playbackSettingsSlice,
-                builder: (context, playbackSettings) {
-                  _syncShuffleQueue();
-                  final (repeatMode, autoPlayNext, shuffleEnabled) =
-                      playbackSettings;
-                  return MusicPlayerPanel(
-                    key: _playerKey,
-                    player: widget.player,
-                    source:
-                        activeTrack != null &&
-                            !model.loading &&
-                            model.error == null
-                        ? activeTrack.url
-                        : '',
-                    cover: resource.cover,
-                    trackTitle: resolvedTrackTitle,
-                    artistLabel: artistParts.join(' · '),
-                    fallbackDurationMs:
-                        activeTrack?.durationMs ?? resource.durationMs,
-                    images: widget.images,
-                    lrcLines: model.lrcLines,
-                    lyricsText: model.lyricsText,
-                    lyricsLoading: model.lyricsLoading,
-                    repeatMode: repeatMode,
-                    autoPlayNext: autoPlayNext,
-                    onRepeatModeChanged: _settings.setMusicRepeatMode,
-                    shuffleEnabled: shuffleEnabled,
-                    onShuffleChanged: resource.episodes.length > 1
-                        ? _settings.setMusicShuffleEnabled
-                        : null,
-                    onPrevious: _shuffleQueue.hasPrevious(model.episode)
-                        ? _previousTrack
-                        : null,
-                    onNext: _shuffleQueue.hasNext(model.episode)
-                        ? _nextTrack
-                        : null,
-                    onWrapToFirst: resource.episodes.length > 1
-                        ? _wrapMusicTrack
-                        : null,
-                    onOpenQueue: resource.episodes.length > 1
-                        ? _selectEpisode
-                        : null,
-                    onReport: model.isOwnAuthor ? null : _reportResource,
-                    reattachedSource: widget.reattachedSource,
+              _ModelSliceBuilder<
+                (int, bool, bool, int, List<LrcLine>, String?, bool, bool)
+              >(
+                listenable: widget.model,
+                selector: () => (
+                  model.contentVersion,
+                  model.loading,
+                  model.error != null,
+                  model.episode,
+                  model.lrcLines,
+                  model.lyricsText,
+                  model.lyricsLoading,
+                  model.isOwnAuthor,
+                ),
+                builder: (context, _) {
+                  final current = model.resource;
+                  final activeTrack =
+                      current.episodes.isNotEmpty &&
+                          model.episode < current.episodes.length
+                      ? current.episodes[model.episode]
+                      : null;
+                  final resolvedTrackTitle =
+                      activeTrack != null && activeTrack.title.trim().isNotEmpty
+                      ? activeTrack.title.trim()
+                      : current.title.trim();
+                  final rawArtist =
+                      (activeTrack?.artist ?? '').trim().isNotEmpty
+                      ? activeTrack!.artist.trim()
+                      : (current.music?.albumArtist ?? '').trim().isNotEmpty
+                      ? current.music!.albumArtist.trim()
+                      : current.author.trim();
+                  final rawAlbum = (current.music?.albumTitle ?? '').trim();
+                  final artistParts = <String>[
+                    if (rawArtist.isNotEmpty) rawArtist,
+                    if (rawAlbum.isNotEmpty &&
+                        rawAlbum != resolvedTrackTitle &&
+                        rawAlbum != current.title.trim() &&
+                        rawAlbum != rawArtist)
+                      rawAlbum,
+                  ];
+                  return _SettingsSliceBuilder<(MusicRepeatMode, bool, bool)>(
+                    listenable: _settings,
+                    selector: _playbackSettingsSlice,
+                    builder: (context, playbackSettings) {
+                      _syncShuffleQueue();
+                      final (repeatMode, autoPlayNext, shuffleEnabled) =
+                          playbackSettings;
+                      return MusicPlayerPanel(
+                        key: _playerKey,
+                        player: widget.player,
+                        source:
+                            activeTrack != null &&
+                                !model.loading &&
+                                model.error == null
+                            ? activeTrack.url
+                            : '',
+                        cover: current.cover,
+                        trackTitle: resolvedTrackTitle,
+                        artistLabel: artistParts.join(' · '),
+                        fallbackDurationMs:
+                            activeTrack?.durationMs ?? current.durationMs,
+                        images: widget.images,
+                        lrcLines: model.lrcLines,
+                        lyricsText: model.lyricsText,
+                        lyricsLoading: model.lyricsLoading,
+                        repeatMode: repeatMode,
+                        autoPlayNext: autoPlayNext,
+                        onRepeatModeChanged: _settings.setMusicRepeatMode,
+                        shuffleEnabled: shuffleEnabled,
+                        onShuffleChanged: current.episodes.length > 1
+                            ? _settings.setMusicShuffleEnabled
+                            : null,
+                        onPrevious: _shuffleQueue.hasPrevious(model.episode)
+                            ? _previousTrack
+                            : null,
+                        onNext: _shuffleQueue.hasNext(model.episode)
+                            ? _nextTrack
+                            : null,
+                        onWrapToFirst: current.episodes.length > 1
+                            ? _wrapMusicTrack
+                            : null,
+                        onOpenQueue: current.episodes.length > 1
+                            ? _selectEpisode
+                            : null,
+                        onReport: model.isOwnAuthor ? null : _reportResource,
+                        reattachedSource: widget.reattachedSource,
+                      );
+                    },
                   );
                 },
               )
@@ -1174,155 +1345,206 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
                 width: double.infinity,
                 height: videoHeight,
                 child:
-                    resource.episodes.isNotEmpty &&
-                        !model.loading &&
-                        model.error == null
-                    ? _SettingsSliceBuilder<(bool, DanmakuSettings)>(
-                        listenable: _settings,
-                        selector: () => (
-                          _settings.autoPlayNextEpisode,
-                          _settings.danmakuSettings,
-                        ),
-                        builder: (context, videoSettings) {
-                          final (autoPlayNext, danmakuSettings) = videoSettings;
-                          return PlayerPanel(
-                            key: _playerKey,
-                            player: widget.player,
-                            source: resource.episodes[model.episode].url,
-                            title: resource.title,
-                            episodes: resource.episodes,
-                            activeEpisodeIndex: model.episode,
-                            onSelectEpisode: model.selectEpisode,
-                            autoPlayNext: autoPlayNext,
-                            onToggleAutoPlayNext:
-                                _settings.setAutoPlayNextEpisode,
-                            danmakuItemsListenable:
-                                model.danmakuItemsListenable,
-                            danmakuEnabledListenable:
-                                model.danmakuEnabledListenable,
-                            danmakuSettings: danmakuSettings,
-                            onToggleDanmaku: model.toggleDanmakuEnabled,
-                            onComposeDanmaku: _openDanmakuComposer,
-                            onOpenDanmakuList: _openDanmakuList,
-                            onOpenDanmakuSettings: _openDanmakuSettings,
-                            subtitleTracks: model.activeSubtitleTracks,
-                            activeSubtitleTrackId: model.activeSubtitleTrackId,
-                            subtitleCues: model.subtitleCues,
-                            subtitleOffset: model.subtitleOffset,
-                            subtitleLoading: model.subtitleLoading,
-                            subtitleNotice: model.subtitleNotice,
-                            onSelectSubtitleTrack: (trackId) =>
-                                unawaited(model.selectSubtitleTrack(trackId)),
-                            onChangeSubtitleOffset: model.setSubtitleOffset,
-                            resumeKey: _resumeKeyFor(resource, model.episode),
-                            resolveResumePosition: (duration) =>
-                                _settings.resumePositionFor(
-                                  _resumeKeyFor(resource, model.episode),
-                                  duration: duration,
-                                ),
-                            onSaveResumePosition: (position, duration) =>
-                                _settings.saveResumePosition(
-                                  _resumeKeyFor(resource, model.episode),
-                                  position,
-                                  duration: duration,
-                                ),
-                            onClearResumePosition: () =>
-                                _settings.clearResumePosition(
-                                  _resumeKeyFor(resource, model.episode),
-                                ),
-                            watchingCountListenable:
-                                model.watchingCountListenable,
-                            showTopBar: true,
-                            onReport: model.isOwnAuthor
-                                ? null
-                                : _reportResource,
-                            poster: MediaImage(
-                              source: resource.cover,
-                              cache: widget.images,
-                            ),
-                          );
-                        },
+                    _ModelSliceBuilder<
+                      (
+                        int,
+                        bool,
+                        bool,
+                        int,
+                        int?,
+                        List<Object>,
+                        Duration,
+                        bool,
+                        String?,
+                        bool,
                       )
-                    : Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          MediaImage(
-                            source: resource.cover,
-                            cache: widget.images,
-                          ),
-                          Positioned(
-                            left: 8,
-                            top: 4,
-                            child: BackButton(
-                              color: Colors.white,
-                              style: IconButton.styleFrom(
-                                backgroundColor: Colors.black38,
+                    >(
+                      listenable: widget.model,
+                      selector: () => (
+                        model.contentVersion,
+                        model.loading,
+                        model.error != null,
+                        model.episode,
+                        model.activeSubtitleTrackId,
+                        model.subtitleCues,
+                        model.subtitleOffset,
+                        model.subtitleLoading,
+                        model.subtitleNotice,
+                        model.isOwnAuthor,
+                      ),
+                      builder: (context, _) {
+                        final current = model.resource;
+                        if (current.episodes.isEmpty ||
+                            model.loading ||
+                            model.error != null) {
+                          return Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              MediaImage(
+                                source: current.cover,
+                                cache: widget.images,
                               ),
-                            ),
-                          ),
-                          if (!model.isOwnAuthor)
-                            Positioned(
-                              right: 8,
-                              top: 4,
-                              child: IconButton(
-                                tooltip: '举报作品',
-                                color: Colors.white,
-                                style: IconButton.styleFrom(
-                                  backgroundColor: Colors.black38,
+                              Positioned(
+                                left: 8,
+                                top: 4,
+                                child: BackButton(
+                                  color: Colors.white,
+                                  style: IconButton.styleFrom(
+                                    backgroundColor: Colors.black38,
+                                  ),
                                 ),
-                                onPressed: _reportResource,
-                                icon: const Icon(Icons.flag_outlined, size: 20),
                               ),
-                            ),
+                              if (!model.isOwnAuthor)
+                                Positioned(
+                                  right: 8,
+                                  top: 4,
+                                  child: IconButton(
+                                    tooltip: '举报作品',
+                                    color: Colors.white,
+                                    style: IconButton.styleFrom(
+                                      backgroundColor: Colors.black38,
+                                    ),
+                                    onPressed: _reportResource,
+                                    icon: const Icon(
+                                      Icons.flag_outlined,
+                                      size: 20,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          );
+                        }
+                        return _SettingsSliceBuilder<(bool, DanmakuSettings)>(
+                          listenable: _settings,
+                          selector: () => (
+                            _settings.autoPlayNextEpisode,
+                            _settings.danmakuSettings,
+                          ),
+                          builder: (context, videoSettings) {
+                            final (autoPlayNext, danmakuSettings) =
+                                videoSettings;
+                            return PlayerPanel(
+                              key: _playerKey,
+                              player: widget.player,
+                              source: current.episodes[model.episode].url,
+                              title: current.title,
+                              episodes: current.episodes,
+                              activeEpisodeIndex: model.episode,
+                              onSelectEpisode: model.selectEpisode,
+                              autoPlayNext: autoPlayNext,
+                              onToggleAutoPlayNext:
+                                  _settings.setAutoPlayNextEpisode,
+                              danmakuItemsListenable:
+                                  model.danmakuItemsListenable,
+                              danmakuEnabledListenable:
+                                  model.danmakuEnabledListenable,
+                              danmakuSettings: danmakuSettings,
+                              onToggleDanmaku: model.toggleDanmakuEnabled,
+                              onComposeDanmaku: _openDanmakuComposer,
+                              onOpenDanmakuList: _openDanmakuList,
+                              onOpenDanmakuSettings: _openDanmakuSettings,
+                              subtitleTracks: model.activeSubtitleTracks,
+                              activeSubtitleTrackId:
+                                  model.activeSubtitleTrackId,
+                              subtitleCues: model.subtitleCues,
+                              subtitleOffset: model.subtitleOffset,
+                              subtitleLoading: model.subtitleLoading,
+                              subtitleNotice: model.subtitleNotice,
+                              onSelectSubtitleTrack: (trackId) =>
+                                  unawaited(model.selectSubtitleTrack(trackId)),
+                              onChangeSubtitleOffset: model.setSubtitleOffset,
+                              resumeKey: _resumeKeyFor(current, model.episode),
+                              resolveResumePosition: (duration) =>
+                                  _settings.resumePositionFor(
+                                    _resumeKeyFor(current, model.episode),
+                                    duration: duration,
+                                  ),
+                              onSaveResumePosition: (position, duration) =>
+                                  _settings.saveResumePosition(
+                                    _resumeKeyFor(current, model.episode),
+                                    position,
+                                    duration: duration,
+                                  ),
+                              onClearResumePosition: () =>
+                                  _settings.clearResumePosition(
+                                    _resumeKeyFor(current, model.episode),
+                                  ),
+                              watchingCountListenable:
+                                  model.watchingCountListenable,
+                              showTopBar: true,
+                              onReport: model.isOwnAuthor
+                                  ? null
+                                  : _reportResource,
+                              poster: MediaImage(
+                                source: current.cover,
+                                cache: widget.images,
+                              ),
+                            );
+                          },
+                        );
+                      },
+                    ),
+              ),
+            _ModelSliceBuilder<(int, bool, bool)>(
+              listenable: widget.model,
+              selector: () {
+                final current = model.resource;
+                return (
+                  current.comments,
+                  current.kind == ResourceKind.music,
+                  current.episodes.isNotEmpty,
+                );
+              },
+              builder: (context, slice) {
+                final (comments, musicKind, hasEpisodes) = slice;
+                return Row(
+                  children: [
+                    Expanded(
+                      child: TabBar(
+                        controller: _tabs,
+                        isScrollable: true,
+                        tabAlignment: TabAlignment.start,
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        tabs: [
+                          const Tab(text: '简介'),
+                          Tab(text: comments > 0 ? '评论 $comments' : '评论'),
                         ],
                       ),
-              ),
-            Row(
-              children: [
-                Expanded(
-                  child: TabBar(
-                    controller: _tabs,
-                    isScrollable: true,
-                    tabAlignment: TabAlignment.start,
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    tabs: [
-                      const Tab(text: '简介'),
-                      Tab(
-                        text: resource.comments > 0
-                            ? '评论 ${resource.comments}'
-                            : '评论',
-                      ),
-                    ],
-                  ),
-                ),
-                if (!isMusic && resource.episodes.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 12),
-                    child: ValueListenableBuilder<bool>(
-                      valueListenable: model.danmakuEnabledListenable,
-                      builder: (context, danmakuEnabled, _) =>
-                          DanmakuControlPill(
-                            key: const ValueKey('video-danmaku-pill'),
-                            composeKey: const ValueKey('video-danmaku-compose'),
-                            toggleKey: const ValueKey('video-danmaku-toggle'),
-                            listKey: const ValueKey('video-danmaku-list'),
-                            settingsKey: const ValueKey(
-                              'video-danmaku-settings',
-                            ),
-                            enabled: danmakuEnabled,
-                            onToggle: model.toggleDanmakuEnabled,
-                            onCompose: _openDanmakuComposer,
-                            onOpenList: _openDanmakuList,
-                            onSettings: _openDanmakuSettings,
-                            placeholder: '点我发弹幕',
-                            toggleLeading: false,
-                            tone: DanmakuControlTone.surface,
-                            composeMinWidth: 92,
-                            composeMaxWidth: 136,
-                          ),
                     ),
-                  ),
-              ],
+                    if (!musicKind && hasEpisodes)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 12),
+                        child: ValueListenableBuilder<bool>(
+                          valueListenable: model.danmakuEnabledListenable,
+                          builder: (context, danmakuEnabled, _) =>
+                              DanmakuControlPill(
+                                key: const ValueKey('video-danmaku-pill'),
+                                composeKey: const ValueKey(
+                                  'video-danmaku-compose',
+                                ),
+                                toggleKey: const ValueKey(
+                                  'video-danmaku-toggle',
+                                ),
+                                listKey: const ValueKey('video-danmaku-list'),
+                                settingsKey: const ValueKey(
+                                  'video-danmaku-settings',
+                                ),
+                                enabled: danmakuEnabled,
+                                onToggle: model.toggleDanmakuEnabled,
+                                onCompose: _openDanmakuComposer,
+                                onOpenList: _openDanmakuList,
+                                onSettings: _openDanmakuSettings,
+                                placeholder: '点我发弹幕',
+                                toggleLeading: false,
+                                tone: DanmakuControlTone.surface,
+                                composeMinWidth: 92,
+                                composeMaxWidth: 136,
+                              ),
+                        ),
+                      ),
+                  ],
+                );
+              },
             ),
             Expanded(
               child: IndexedStack(
@@ -1440,24 +1662,42 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
               _tags(resource),
               if (resource.game != null && model.error == null) ...[
                 const SizedBox(height: 16),
-                GameInfoSection(
-                  game: resource.game!,
-                  isLoggedIn: model.isLoggedIn,
-                  revealedLinks: model.revealedLinks,
-                  revealingLinkIds: model.revealingLinkIds,
-                  onRevealLink: (id) async {
-                    final link = await model.revealGameLink(id);
-                    _showActionError();
-                    return link;
+                _ModelSliceBuilder<
+                  (int, bool, bool, Map<int, RevealedGameLink>, Set<int>)
+                >(
+                  listenable: widget.model,
+                  selector: () => (
+                    model.contentVersion,
+                    model.error == null,
+                    model.isLoggedIn,
+                    model.revealedLinks,
+                    model.revealingLinkIds,
+                  ),
+                  builder: (context, _) {
+                    final game = model.resource.game;
+                    if (game == null || model.error != null) {
+                      return const SizedBox.shrink();
+                    }
+                    return GameInfoSection(
+                      game: game,
+                      isLoggedIn: model.isLoggedIn,
+                      revealedLinks: model.revealedLinks,
+                      revealingLinkIds: model.revealingLinkIds,
+                      onRevealLink: (id) async {
+                        final link = await model.revealGameLink(id);
+                        _showActionError();
+                        return link;
+                      },
+                      onDownload: widget.onDownload,
+                      onLogin: widget.onLogin,
+                    );
                   },
-                  onDownload: widget.onDownload,
-                  onLogin: widget.onLogin,
                 ),
               ],
               const SizedBox(height: 14),
               _body(),
               const SizedBox(height: 16),
-              _metadata(resource),
+              _metadata(),
               _related(),
             ],
           ),
@@ -1473,15 +1713,11 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
     if (model.loading || model.error != null) {
       return ListView(padding: const EdgeInsets.all(16), children: [_body()]);
     }
-    final chapters = literature.chapters, chapter = model.inlineChapter;
+    final chapters = literature.chapters;
     final single = chapters.length == 1;
-    final saved = model.readingProgress;
-    final savedIndex = saved == null
-        ? -1
-        : chapters.indexWhere((item) => item.id == saved.chapterId);
-    final hasSavedProgress = saved != null && savedIndex >= 0;
-    String resumeLabel() {
-      final percent = (saved!.scrollRatio * 100).round();
+
+    String resumeLabelFor(LiteratureReadingProgress saved, int savedIndex) {
+      final percent = (saved.scrollRatio * 100).round();
       return percent > 0
           ? '继续阅读 · 第 ${savedIndex + 1} 章 ($percent%)'
           : '继续阅读 · 第 ${savedIndex + 1} 章';
@@ -1536,146 +1772,193 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
                 asSliver: true,
               ),
             ),
-          if (single) ...[
-            if (hasSavedProgress && widget.onOpenChapter != null)
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: FilledButton.icon(
-                      key: const ValueKey('literature-resume-button'),
-                      icon: const Icon(Icons.play_arrow_rounded),
-                      label: Text(resumeLabel()),
-                      onPressed: () =>
-                          widget.onOpenChapter!(saved.chapterId, resume: true),
-                    ),
-                  ),
-                ),
+          if (single)
+            _ModelSliceBuilder<
+              (LiteratureReadingProgress?, bool, String?, LiteratureChapter?)
+            >(
+              listenable: widget.model,
+              selector: () => (
+                model.readingProgress,
+                model.chapterLoading,
+                model.chapterError,
+                model.inlineChapter,
               ),
-            if (chapter != null &&
-                chapter.title.trim() != resource.title.trim())
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
-                  child: Text(
-                    chapter.title,
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ),
-              ),
-            if (model.chapterLoading)
-              const SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.all(20),
-                  child: ShimmerSweep(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SkeletonBlock(height: 15),
-                        SizedBox(height: 10),
-                        SkeletonBlock(width: 300, height: 15),
-                        SizedBox(height: 10),
-                        SkeletonBlock(width: 240, height: 15),
-                      ],
-                    ),
-                  ),
-                ),
-              )
-            else if (model.chapterError != null)
-              SliverToBoxAdapter(
-                child: StatePanel(
-                  message: model.chapterError!,
-                  action: model.loadInlineChapter,
-                  icon: Icons.menu_book_outlined,
-                ),
-              )
-            else if (chapter == null || chapter.body.trim().isEmpty)
-              const SliverToBoxAdapter(child: StatePanel(message: '本章暂无正文'))
-            else
-              SliverPadding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                sliver: ResourceBody(
-                  key: ValueKey('inline-chapter-${chapter.id}'),
-                  content: chapter.body,
-                  images: widget.images,
-                  asSliver: true,
-                ),
-              ),
-          ] else ...[
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '目录 · ${chapters.length} 章',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    if (chapters.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      if (hasSavedProgress)
-                        Wrap(
-                          spacing: 12,
-                          runSpacing: 8,
-                          children: [
-                            FilledButton.icon(
+              builder: (context, slice) {
+                final (saved, chapterLoading, chapterError, chapter) = slice;
+                final savedIndex = saved == null
+                    ? -1
+                    : chapters.indexWhere((item) => item.id == saved.chapterId);
+                final hasSavedProgress = saved != null && savedIndex >= 0;
+                return SliverMainAxisGroup(
+                  slivers: [
+                    if (hasSavedProgress && widget.onOpenChapter != null)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: FilledButton.icon(
                               key: const ValueKey('literature-resume-button'),
                               icon: const Icon(Icons.play_arrow_rounded),
-                              label: Text(resumeLabel()),
-                              onPressed: widget.onOpenChapter == null
-                                  ? null
-                                  : () => widget.onOpenChapter!(
-                                      saved.chapterId,
-                                      resume: true,
-                                    ),
+                              label: Text(resumeLabelFor(saved, savedIndex)),
+                              onPressed: () => widget.onOpenChapter!(
+                                saved.chapterId,
+                                resume: true,
+                              ),
                             ),
-                            OutlinedButton(
-                              onPressed: widget.onOpenChapter == null
-                                  ? null
-                                  : () => widget.onOpenChapter!(
-                                      chapters.first.id,
-                                    ),
-                              child: const Text('从头开始'),
-                            ),
-                          ],
-                        )
-                      else
-                        FilledButton.icon(
-                          icon: const Icon(Icons.menu_book_outlined),
-                          label: const Text('开始阅读'),
-                          onPressed: widget.onOpenChapter == null
-                              ? null
-                              : () => widget.onOpenChapter!(chapters.first.id),
+                          ),
                         ),
-                    ] else
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 16),
-                        child: Text('暂无章节'),
+                      ),
+                    if (chapter != null &&
+                        chapter.title.trim() != resource.title.trim())
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
+                          child: Text(
+                            chapter.title,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                      ),
+                    if (chapterLoading)
+                      const SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.all(20),
+                          child: ShimmerSweep(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                SkeletonBlock(height: 15),
+                                SizedBox(height: 10),
+                                SkeletonBlock(width: 300, height: 15),
+                                SizedBox(height: 10),
+                                SkeletonBlock(width: 240, height: 15),
+                              ],
+                            ),
+                          ),
+                        ),
+                      )
+                    else if (chapterError != null)
+                      SliverToBoxAdapter(
+                        child: StatePanel(
+                          message: chapterError,
+                          action: model.loadInlineChapter,
+                          icon: Icons.menu_book_outlined,
+                        ),
+                      )
+                    else if (chapter == null || chapter.body.trim().isEmpty)
+                      const SliverToBoxAdapter(
+                        child: StatePanel(message: '本章暂无正文'),
+                      )
+                    else
+                      SliverPadding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        sliver: ResourceBody(
+                          key: ValueKey('inline-chapter-${chapter.id}'),
+                          content: chapter.body,
+                          images: widget.images,
+                          asSliver: true,
+                        ),
                       ),
                   ],
-                ),
-              ),
+                );
+              },
+            )
+          else
+            _ModelSliceBuilder<LiteratureReadingProgress?>(
+              listenable: widget.model,
+              selector: () => model.readingProgress,
+              builder: (context, saved) {
+                final savedIndex = saved == null
+                    ? -1
+                    : chapters.indexWhere((item) => item.id == saved.chapterId);
+                final hasSavedProgress = saved != null && savedIndex >= 0;
+                return SliverMainAxisGroup(
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 20, 16, 12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '目录 · ${chapters.length} 章',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                            if (chapters.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              if (hasSavedProgress)
+                                Wrap(
+                                  spacing: 12,
+                                  runSpacing: 8,
+                                  children: [
+                                    FilledButton.icon(
+                                      key: const ValueKey(
+                                        'literature-resume-button',
+                                      ),
+                                      icon: const Icon(
+                                        Icons.play_arrow_rounded,
+                                      ),
+                                      label: Text(
+                                        resumeLabelFor(saved, savedIndex),
+                                      ),
+                                      onPressed: widget.onOpenChapter == null
+                                          ? null
+                                          : () => widget.onOpenChapter!(
+                                              saved.chapterId,
+                                              resume: true,
+                                            ),
+                                    ),
+                                    OutlinedButton(
+                                      onPressed: widget.onOpenChapter == null
+                                          ? null
+                                          : () => widget.onOpenChapter!(
+                                              chapters.first.id,
+                                            ),
+                                      child: const Text('从头开始'),
+                                    ),
+                                  ],
+                                )
+                              else
+                                FilledButton.icon(
+                                  icon: const Icon(Icons.menu_book_outlined),
+                                  label: const Text('开始阅读'),
+                                  onPressed: widget.onOpenChapter == null
+                                      ? null
+                                      : () => widget.onOpenChapter!(
+                                          chapters.first.id,
+                                        ),
+                                ),
+                            ] else
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 16),
+                                child: Text('暂无章节'),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    SliverList.builder(
+                      itemCount: chapters.length,
+                      itemBuilder: (context, index) => LiteratureChapterTile(
+                        chapter: chapters[index],
+                        number: index + 1,
+                        selected: chapters[index].id == saved?.chapterId,
+                        onTap: widget.onOpenChapter == null
+                            ? null
+                            : () => widget.onOpenChapter!(chapters[index].id),
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
-            SliverList.builder(
-              itemCount: chapters.length,
-              itemBuilder: (context, index) => LiteratureChapterTile(
-                chapter: chapters[index],
-                number: index + 1,
-                selected: chapters[index].id == saved?.chapterId,
-                onTap: widget.onOpenChapter == null
-                    ? null
-                    : () => widget.onOpenChapter!(chapters[index].id),
-              ),
-            ),
-          ],
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
-                children: [_metadata(resource), _related()],
+                children: [_metadata(), _related()],
               ),
             ),
           ),
@@ -1685,97 +1968,137 @@ class _ResourceDetailScreenState extends State<ResourceDetailScreen>
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.model,
-    builder: (context, _) {
-      final model = widget.model, resource = model.resource;
-      final isVideo = resource.kind == ResourceKind.video;
-      final isMusic = resource.kind == ResourceKind.music;
-      if (isVideo && !model.loading && widget.player.initialized) {
-        model.updateDanmakuPosition(widget.player.position);
-      }
-      final mediaTop = isVideo || isMusic;
-      final theme = Theme.of(context);
-      final surface = theme.colorScheme.surface;
-      return AnnotatedRegion<SystemUiOverlayStyle>(
-        value: AppSystemUi.style(theme.brightness, video: isVideo),
-        child: Scaffold(
-          appBar: mediaTop
-              ? null
-              : AppBar(
-                  titleSpacing: 0,
-                  toolbarHeight:
-                      56 + MediaQuery.textScalerOf(context).scale(14) - 14,
-                  title: Padding(
-                    padding: const EdgeInsets.only(right: 4),
-                    child: _author(compact: true),
-                  ),
-                  actions: [
-                    if (!model.isOwnAuthor)
-                      IconButton(
-                        tooltip: '举报作品',
-                        onPressed: _reportResource,
-                        icon: const Icon(Icons.flag_outlined),
+  Widget build(BuildContext context) =>
+      _ModelSliceBuilder<(bool, String?, int, ResourceKind)>(
+        listenable: widget.model,
+        selector: () {
+          final model = widget.model, resource = model.resource;
+          return (model.loading, model.error, resource.id, resource.kind);
+        },
+        builder: (context, slice) {
+          final (_, _, _, kind) = slice;
+          final isVideo = kind == ResourceKind.video;
+          final isMusic = kind == ResourceKind.music;
+          final mediaTop = isVideo || isMusic;
+          final theme = Theme.of(context);
+          final surface = theme.colorScheme.surface;
+          return AnnotatedRegion<SystemUiOverlayStyle>(
+            value: AppSystemUi.style(theme.brightness, video: isVideo),
+            child: Scaffold(
+              appBar: mediaTop
+                  ? null
+                  : AppBar(
+                      titleSpacing: 0,
+                      toolbarHeight:
+                          56 + MediaQuery.textScalerOf(context).scale(14) - 14,
+                      title: Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: _author(compact: true),
                       ),
-                  ],
-                ),
-          body: ColoredBox(
-            key: const ValueKey('resource-page-background'),
-            color: surface,
-            child: Column(
-              children: [
-                if (isVideo)
-                  ColoredBox(
-                    color: Colors.black,
-                    child: SizedBox(
-                      height: MediaQuery.paddingOf(context).top,
-                      width: double.infinity,
+                      actions: [
+                        _ModelSliceBuilder<bool>(
+                          listenable: widget.model,
+                          selector: () => widget.model.isOwnAuthor,
+                          builder: (context, isOwnAuthor) => isOwnAuthor
+                              ? const SizedBox.shrink()
+                              : IconButton(
+                                  tooltip: '举报作品',
+                                  onPressed: _reportResource,
+                                  icon: const Icon(Icons.flag_outlined),
+                                ),
+                        ),
+                      ],
                     ),
-                  ),
-                Expanded(
-                  child: SafeArea(
-                    bottom: mediaTop && _tabIndex == 0,
-                    top: false,
-                    child: Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 840),
-                        child: ColoredBox(
-                          color: Theme.of(context).colorScheme.surface,
-                          child: mediaTop ? _mediaDetail() : _article(),
+              body: ColoredBox(
+                key: const ValueKey('resource-page-background'),
+                color: surface,
+                child: Column(
+                  children: [
+                    if (isVideo)
+                      ColoredBox(
+                        color: Colors.black,
+                        child: SizedBox(
+                          height: MediaQuery.paddingOf(context).top,
+                          width: double.infinity,
+                        ),
+                      ),
+                    Expanded(
+                      child: SafeArea(
+                        bottom: mediaTop && _tabIndex == 0,
+                        top: false,
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 840),
+                            child: ColoredBox(
+                              color: Theme.of(context).colorScheme.surface,
+                              child: mediaTop ? _mediaDetail() : _article(),
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                  ),
+                  ],
                 ),
-              ],
+              ),
+              bottomNavigationBar: mediaTop && _tabIndex == 0
+                  ? null
+                  : _interactionBar(mediaTop: mediaTop),
             ),
-          ),
-          bottomNavigationBar: mediaTop && _tabIndex == 0
-              ? null
-              : ResourceInteractionBar(
-                  showReactions: !model.reactionsFailed,
-                  onRetryReactions: model.reactionsFailed
-                      ? _retryReactions
-                      : null,
-                  showComments: !mediaTop,
-                  onWrite: _writeComment,
-                  onComments: mediaTop
-                      ? () => _tabs.animateTo(1)
-                      : () => widget.onComments(resource.id),
-                  onLike: !model.canReact ? null : () => _react(false),
-                  onFavorite: !model.canReact ? null : () => _react(true),
-                  onDownload: _hasDownloads ? _openDownloads : null,
-                  onShare: resource.publicUrl == null ? null : _share,
-                  liked: resource.isLiked,
-                  favorited: model.favorited,
-                  likes: resource.likes,
-                  favorites: resource.favorites,
-                  comments: resource.comments,
-                ),
-        ),
+          );
+        },
       );
-    },
-  );
+}
+
+class _ModelSliceBuilder<T> extends StatefulWidget {
+  const _ModelSliceBuilder({
+    required this.listenable,
+    required this.selector,
+    required this.builder,
+  });
+
+  final Listenable listenable;
+  final T Function() selector;
+  final Widget Function(BuildContext context, T slice) builder;
+
+  @override
+  State<_ModelSliceBuilder<T>> createState() => _ModelSliceBuilderState<T>();
+}
+
+class _ModelSliceBuilderState<T> extends State<_ModelSliceBuilder<T>> {
+  late T _slice;
+
+  @override
+  void initState() {
+    super.initState();
+    _slice = widget.selector();
+    widget.listenable.addListener(_onChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ModelSliceBuilder<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.listenable, widget.listenable)) {
+      oldWidget.listenable.removeListener(_onChanged);
+      widget.listenable.addListener(_onChanged);
+    }
+    _slice = widget.selector();
+  }
+
+  @override
+  void dispose() {
+    widget.listenable.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  void _onChanged() {
+    final next = widget.selector();
+    if (next != _slice) {
+      setState(() => _slice = next);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _slice);
 }
 
 class _SettingsSliceBuilder<T> extends StatefulWidget {
