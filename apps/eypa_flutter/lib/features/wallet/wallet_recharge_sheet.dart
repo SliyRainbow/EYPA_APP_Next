@@ -128,8 +128,7 @@ class _WalletRechargeSheetState extends State<WalletRechargeSheet> {
   void _onPaymentCallback(Uri uri) {
     final active = _pending;
     if (active == null || !_sessionValid) return;
-    final callbackPayNo = uri.queryParameters['payNo'];
-    if (callbackPayNo == null || callbackPayNo == active.payNo) {
+    if (matchesPaymentCallbackPayNo(uri, active.payNo)) {
       unawaited(_syncRecharge(automatic: true));
     }
   }

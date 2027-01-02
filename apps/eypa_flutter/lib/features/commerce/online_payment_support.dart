@@ -66,3 +66,11 @@ Future<OnlinePaymentChannelsResult> loadOnlinePaymentChannels(
   }
   return (channels: channels, selectedChannel: selectedChannel);
 }
+
+/// Returns whether a payment return callback [uri] matches [expectedPayNo].
+/// Callbacks that omit the `payNo` query parameter match by default so callers
+/// still re-sync the active recharge.
+bool matchesPaymentCallbackPayNo(Uri uri, String expectedPayNo) {
+  final callbackPayNo = uri.queryParameters['payNo'];
+  return callbackPayNo == null || callbackPayNo == expectedPayNo;
+}
