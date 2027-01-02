@@ -370,41 +370,46 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
     }
   }
 
-  Widget _buildFilterControls(BuildContext context) {
-    final model = widget.model;
-    final scheme = Theme.of(context).colorScheme;
-    return ResourceFilterBar(
-      controller: _search,
-      hintText: '搜索收藏作品标题或标签…',
-      showClear: model.keyword != null,
-      selectedType: model.selectedType,
-      kinds: ResourceKind.values,
-      onChanged: _onSearchChanged,
-      onSubmitted: _onSearchSubmitted,
-      onClear: _clearSearch,
-      onSelectType: _selectType,
-      searchFieldKey: const ValueKey('collections-search-field'),
-      allChipKey: const ValueKey('collection-type-chip-all'),
-      kindChipKeyBuilder: (kind) =>
-          ValueKey('collection-type-chip-${kind.name}'),
-      searchPadding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-      chipsPadding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-      showDivider: true,
-      backgroundColor: scheme.surface,
-    );
-  }
+  Widget _buildFilterControls() =>
+      ValueListenableBuilder<CollectionsFilterState>(
+        valueListenable: widget.model.filtersListenable,
+        builder: (context, filters, _) {
+          final scheme = Theme.of(context).colorScheme;
+          return ResourceFilterBar(
+            controller: _search,
+            hintText: '搜索收藏作品标题或标签…',
+            showClear: filters.keyword != null,
+            selectedType: filters.selectedType,
+            kinds: ResourceKind.values,
+            onChanged: _onSearchChanged,
+            onSubmitted: _onSearchSubmitted,
+            onClear: _clearSearch,
+            onSelectType: _selectType,
+            searchFieldKey: const ValueKey('collections-search-field'),
+            allChipKey: const ValueKey('collection-type-chip-all'),
+            kindChipKeyBuilder: (kind) =>
+                ValueKey('collection-type-chip-${kind.name}'),
+            searchPadding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            chipsPadding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+            showDivider: true,
+            backgroundColor: scheme.surface,
+          );
+        },
+      );
 
-  List<Widget> _appBarActions() {
-    if (!widget.model.canManageFolders) return const [];
-    return [
-      IconButton(
-        key: const ValueKey('collections-create-folder-action'),
-        tooltip: '新建收藏夹',
-        onPressed: widget.model.mutatingFolder ? null : _createFolder,
-        icon: const Icon(Icons.create_new_folder_outlined),
-      ),
-    ];
-  }
+  Widget _buildCreateFolderAction() =>
+      ValueListenableBuilder<CollectionsAppBarActionState>(
+        valueListenable: widget.model.appBarActionListenable,
+        builder: (context, actionState, _) {
+          if (!actionState.canManageFolders) return const SizedBox.shrink();
+          return IconButton(
+            key: const ValueKey('collections-create-folder-action'),
+            tooltip: '新建收藏夹',
+            onPressed: actionState.mutatingFolder ? null : _createFolder,
+            icon: const Icon(Icons.create_new_folder_outlined),
+          );
+        },
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -416,102 +421,123 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
       if (showTopics) '帖子',
       if (showProducts) '商品',
     ];
-    if (tabLabels.length == 1) {
-      return ListenableBuilder(
-        listenable: widget.model,
-        builder: (context, _) => Scaffold(
-          appBar: AppBar(title: Text(_title), actions: _appBarActions()),
-          body: _buildBody(showTopics: false, showProducts: false),
-        ),
-      );
-    }
-    return DefaultTabController(
-      length: tabLabels.length,
-      child: ListenableBuilder(
-        listenable: widget.model,
-        builder: (context, _) => Scaffold(
-          appBar: AppBar(
-            title: Text(_title),
-            actions: _appBarActions(),
-            bottom: widget.model.canViewCollections
-                ? TabBar(
-                    tabs: [for (final label in tabLabels) Tab(text: label)],
-                  )
-                : null,
-          ),
-          body: _buildBody(showTopics: showTopics, showProducts: showProducts),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildFolderStrip(BuildContext context) {
-    final model = widget.model;
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    if (model.folders.isEmpty &&
-        !model.foldersLoading &&
-        model.foldersError == null) {
-      return const SizedBox.shrink();
-    }
-    return Material(
-      color: scheme.surface,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-            child: Row(
+    return ValueListenableBuilder<bool>(
+      valueListenable: widget.model.canViewCollectionsListenable,
+      builder: (context, canViewCollections, _) {
+        if (!canViewCollections) {
+          return Scaffold(
+            appBar: AppBar(title: Text(_title)),
+            body: StatePanel(
+              message: '登录后查看收藏',
+              icon: Icons.bookmark_outline,
+              actionLabel: '登录',
+              action: widget.onLogin,
+            ),
+          );
+        }
+        final worksTab = _buildWorksTab();
+        if (tabLabels.length == 1) {
+          return Scaffold(
+            appBar: AppBar(
+              title: Text(_title),
+              actions: [_buildCreateFolderAction()],
+            ),
+            body: worksTab,
+          );
+        }
+        return DefaultTabController(
+          length: tabLabels.length,
+          child: Scaffold(
+            appBar: AppBar(
+              title: Text(_title),
+              actions: [_buildCreateFolderAction()],
+              bottom: TabBar(
+                tabs: [for (final label in tabLabels) Tab(text: label)],
+              ),
+            ),
+            body: TabBarView(
               children: [
-                ChoiceChip(
-                  key: const ValueKey('collection-folder-chip-all'),
-                  label: const Text('全部'),
-                  selected: model.selectedFolderId == null,
-                  onSelected: (_) => model.selectFolder(null),
-                ),
-                for (final folder in model.folders) ...[
-                  const SizedBox(width: 8),
-                  ChoiceChip(
-                    key: ValueKey('collection-folder-chip-${folder.id}'),
-                    avatar: Icon(
-                      folder.isPublic ? Icons.public : Icons.lock_outline,
-                      size: 16,
-                    ),
-                    label: Text('${folder.name} (${folder.itemCount})'),
-                    selected: model.selectedFolderId == folder.id,
-                    onSelected: (_) => model.selectFolder(folder.id),
-                  ),
-                ],
-                if (model.foldersLoading) ...[
-                  const SizedBox(width: 12),
-                  const SizedBox.square(
-                    dimension: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                ],
-                if (model.foldersError != null) ...[
-                  const SizedBox(width: 8),
-                  ActionChip(
-                    avatar: const Icon(Icons.refresh, size: 16),
-                    label: const Text('重试加载收藏夹'),
-                    onPressed: model.loadFolders,
-                  ),
-                ],
+                worksTab,
+                if (showTopics) _buildTopicsTab(context),
+                if (showProducts) _buildProductsTab(context),
               ],
             ),
           ),
-          if (model.selectedFolder != null)
-            _buildSelectedFolderBar(context, model.selectedFolder!),
-          Divider(
-            height: 1,
-            color: scheme.outlineVariant.withValues(alpha: 0.4),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
+
+  Widget _buildFolderStrip() => ListenableBuilder(
+    listenable: widget.model.foldersListenable,
+    builder: (context, _) {
+      final model = widget.model;
+      final theme = Theme.of(context);
+      final scheme = theme.colorScheme;
+      if (model.folders.isEmpty &&
+          !model.foldersLoading &&
+          model.foldersError == null) {
+        return const SizedBox.shrink();
+      }
+      return Material(
+        color: scheme.surface,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+              child: Row(
+                children: [
+                  ChoiceChip(
+                    key: const ValueKey('collection-folder-chip-all'),
+                    label: const Text('全部'),
+                    selected: model.selectedFolderId == null,
+                    onSelected: (_) => model.selectFolder(null),
+                  ),
+                  for (final folder in model.folders) ...[
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      key: ValueKey('collection-folder-chip-${folder.id}'),
+                      avatar: Icon(
+                        folder.isPublic ? Icons.public : Icons.lock_outline,
+                        size: 16,
+                      ),
+                      label: Text('${folder.name} (${folder.itemCount})'),
+                      selected: model.selectedFolderId == folder.id,
+                      onSelected: (_) => model.selectFolder(folder.id),
+                    ),
+                  ],
+                  if (model.foldersLoading) ...[
+                    const SizedBox(width: 12),
+                    const SizedBox.square(
+                      dimension: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ],
+                  if (model.foldersError != null) ...[
+                    const SizedBox(width: 8),
+                    ActionChip(
+                      avatar: const Icon(Icons.refresh, size: 16),
+                      label: const Text('重试加载收藏夹'),
+                      onPressed: model.loadFolders,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            if (model.selectedFolder != null)
+              _buildSelectedFolderBar(context, model.selectedFolder!),
+            Divider(
+              height: 1,
+              color: scheme.outlineVariant.withValues(alpha: 0.4),
+            ),
+          ],
+        ),
+      );
+    },
+  );
 
   Widget _buildSelectedFolderBar(
     BuildContext context,
@@ -639,185 +665,176 @@ class _CollectionsScreenState extends State<CollectionsScreen> {
     );
   }
 
-  Widget _buildBody({
-    required bool showTopics,
-    required bool showProducts,
-  }) => ListenableBuilder(
-    listenable: widget.model,
-    builder: (context, _) {
-      if (!widget.model.canViewCollections) {
-        return StatePanel(
-          message: '登录后查看收藏',
-          icon: Icons.bookmark_outline,
-          actionLabel: '登录',
-          action: widget.onLogin,
-        );
-      }
-      final emptyMsg = widget.model.hasActiveFilter
-          ? '没有找到符合条件的收藏作品'
-          : (widget.model.selectedFolder == null
-                ? (widget.model.isPublicProfileView ? '暂无公开收藏的作品' : '还没有收藏的资源')
-                : '该收藏夹还没有作品');
-      final worksTab = Column(
-        children: [
-          _buildFolderStrip(context),
-          _buildFilterControls(context),
-          Expanded(
-            child: ResourceFeed(
+  Widget _buildWorksTab() => Column(
+    children: [
+      _buildFolderStrip(),
+      _buildFilterControls(),
+      Expanded(
+        child: ValueListenableBuilder<CollectionsFeedQuery>(
+          valueListenable: widget.model.feedQueryListenable,
+          builder: (context, query, _) {
+            final hasActiveFilter =
+                query.selectedType != null || query.keyword != null;
+            final emptyMsg = hasActiveFilter
+                ? '没有找到符合条件的收藏作品'
+                : (!query.hasSelectedFolder
+                      ? (widget.model.isPublicProfileView
+                            ? '暂无公开收藏的作品'
+                            : '还没有收藏的资源')
+                      : '该收藏夹还没有作品');
+            return ResourceFeed(
               model: widget.model.resources,
               images: widget.images,
               onOpen: widget.openResource,
               emptyMessage: emptyMsg,
-              emptyActionLabel: widget.model.hasActiveFilter ? '重置筛选' : null,
-              emptyAction: widget.model.hasActiveFilter ? _resetFilters : null,
-              onFeedbackMenu: widget.model.canManageFolders
-                  ? _openItemMenu
-                  : null,
+              emptyActionLabel: hasActiveFilter ? '重置筛选' : null,
+              emptyAction: hasActiveFilter ? _resetFilters : null,
+              onFeedbackMenu: query.canManageFolders ? _openItemMenu : null,
               feedbackMenuTooltip: '更多操作',
               queryKey: (
-                widget.model.selectedFolderId,
-                widget.model.selectedType,
-                widget.model.keyword,
+                query.selectedFolderId,
+                query.selectedType,
+                query.keyword,
               ),
               storageKey:
-                  'favorites-${widget.model.ownerId ?? 'me'}-${widget.model.selectedFolderId ?? 'all'}',
+                  'favorites-${widget.model.ownerId ?? 'me'}-${query.selectedFolderId ?? 'all'}',
+            );
+          },
+        ),
+      ),
+    ],
+  );
+
+  Widget _buildTopicsTab(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 880),
+        child: PagedList<CommunityPost>(
+          model: widget.model.topics,
+          emptyMessage: '还没有收藏的帖子',
+          skeletonBuilder: (_) => const ForumPostSkeleton(),
+          itemBuilder: (context, post) => Card(
+            child: InkWell(
+              onTap: () => widget.openTopic?.call(post),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        UserAvatar(
+                          source: post.avatar,
+                          images: widget.images,
+                          size: 32,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            '${post.author} · ${post.plate}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ),
+                        Text(
+                          post.date,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      post.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium,
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
-        ],
-      );
-      if (!showTopics && !showProducts) return worksTab;
-      final theme = Theme.of(context);
-      final scheme = theme.colorScheme;
-      return TabBarView(
-        children: [
-          worksTab,
-          if (showTopics)
-            Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 880),
-                child: PagedList<CommunityPost>(
-                  model: widget.model.topics,
-                  emptyMessage: '还没有收藏的帖子',
-                  skeletonBuilder: (_) => const ForumPostSkeleton(),
-                  itemBuilder: (context, post) => Card(
-                    child: InkWell(
-                      onTap: () => widget.openTopic?.call(post),
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                UserAvatar(
-                                  source: post.avatar,
-                                  images: widget.images,
-                                  size: 32,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildProductsTab(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 880),
+        child: PagedList<StorefrontProduct>(
+          model: widget.model.products,
+          emptyMessage: '还没有收藏的商品',
+          skeletonBuilder: (_) => const ProductCardSkeleton(),
+          itemBuilder: (context, product) => Card(
+            child: InkWell(
+              onTap: () => widget.openProduct?.call(product),
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: SizedBox(
+                        width: 64,
+                        height: 64,
+                        child: product.coverUrl.isNotEmpty
+                            ? MediaImage(
+                                source: product.coverUrl,
+                                cache: widget.images,
+                                fit: BoxFit.cover,
+                              )
+                            : ColoredBox(
+                                color: scheme.surfaceContainerHighest,
+                                child: Icon(
+                                  Icons.shopping_bag_outlined,
+                                  color: scheme.onSurfaceVariant,
                                 ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Text(
-                                    '${post.author} · ${post.plate}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: theme.textTheme.bodySmall,
-                                  ),
-                                ),
-                                Text(
-                                  post.date,
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                            Text(
-                              post.title,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.titleMedium,
-                            ),
-                          ],
-                        ),
+                              ),
                       ),
                     ),
-                  ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            product.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            product.priceLabel,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: scheme.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
-          if (showProducts)
-            Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 880),
-                child: PagedList<StorefrontProduct>(
-                  model: widget.model.products,
-                  emptyMessage: '还没有收藏的商品',
-                  skeletonBuilder: (_) => const ProductCardSkeleton(),
-                  itemBuilder: (context, product) => Card(
-                    child: InkWell(
-                      onTap: () => widget.openProduct?.call(product),
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Row(
-                          children: [
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(12),
-                              child: SizedBox(
-                                width: 64,
-                                height: 64,
-                                child: product.coverUrl.isNotEmpty
-                                    ? MediaImage(
-                                        source: product.coverUrl,
-                                        cache: widget.images,
-                                        fit: BoxFit.cover,
-                                      )
-                                    : ColoredBox(
-                                        color: scheme.surfaceContainerHighest,
-                                        child: Icon(
-                                          Icons.shopping_bag_outlined,
-                                          color: scheme.onSurfaceVariant,
-                                        ),
-                                      ),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    product.title,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: theme.textTheme.titleSmall?.copyWith(
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    product.priceLabel,
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w800,
-                                      color: scheme.primary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      );
-    },
-  );
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 enum _CollectionItemAction { remove, move }
