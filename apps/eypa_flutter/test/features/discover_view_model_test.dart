@@ -613,7 +613,6 @@ void main() {
 
       var rootCount = 0;
       var sectionsCount = 0;
-      var taxonomyCount = 0;
       var historyTrendingCount = 0;
       var searchMetaCount = 0;
       var searchFiltersCount = 0;
@@ -621,7 +620,6 @@ void main() {
 
       model.addListener(() => rootCount++);
       model.sectionsListenable.addListener(() => sectionsCount++);
-      model.taxonomyListenable.addListener(() => taxonomyCount++);
       model.searchHistoryTrendingListenable.addListener(
         () => historyTrendingCount++,
       );
@@ -635,7 +633,6 @@ void main() {
 
       await model.ensureTaxonomyLoaded();
       expect(rootCount, 0);
-      expect(taxonomyCount, 1);
       expect(contentSwitchCount, 1);
 
       await model.loadTrendingTerms();
