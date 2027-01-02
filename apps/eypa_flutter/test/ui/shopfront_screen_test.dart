@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'package:eypa/core/auth/session.dart';
 import 'package:eypa/core/network/api_client.dart';
 import 'package:eypa/data/demo/demo_repositories.dart';
+import 'package:eypa/data/demo/memory_token_store.dart';
 import 'package:eypa/design_system/app_theme.dart';
 import 'package:eypa/design_system/components/shimmer_skeleton.dart';
 import 'package:eypa/domain/models/commerce.dart';
@@ -18,6 +20,9 @@ class _ShopfrontTestCommerce extends DemoCommerceRepository {
     this.shopError,
     this.shopCompleter,
     this.productsCompleter,
+    this.pageCompleters = const {},
+    this.catalogPages,
+    this.contactCompleter,
     this.offersResult,
     this.catalog = const [],
   });
@@ -26,6 +31,9 @@ class _ShopfrontTestCommerce extends DemoCommerceRepository {
   Object? shopError;
   Completer<StorefrontShop?>? shopCompleter;
   Completer<PageSlice<StorefrontProduct>>? productsCompleter;
+  Map<int, Completer<PageSlice<StorefrontProduct>>> pageCompleters;
+  Map<int, PageSlice<StorefrontProduct>>? catalogPages;
+  Completer<ShopContactTarget?>? contactCompleter;
   ShopOffers? offersResult;
   List<StorefrontProduct> catalog;
 
@@ -56,6 +64,16 @@ class _ShopfrontTestCommerce extends DemoCommerceRepository {
   Future<ShopOffers?> shopOffers(int merchantId) async => offersResult;
 
   @override
+  Future<ShopContactTarget?> shopContact(
+    int merchantId, {
+    int? productId,
+    int? orderId,
+  }) async {
+    if (contactCompleter != null) return contactCompleter!.future;
+    return null;
+  }
+
+  @override
   Future<PageSlice<StorefrontProduct>> products(
     int page, {
     int? categoryId,
@@ -73,7 +91,13 @@ class _ShopfrontTestCommerce extends DemoCommerceRepository {
       keyword: keyword,
       sort: sort,
     ));
+    if (pageCompleters.containsKey(page)) {
+      return pageCompleters[page]!.future;
+    }
     if (productsCompleter != null) return productsCompleter!.future;
+    if (catalogPages != null) {
+      return catalogPages![page] ?? PageSlice(const [], false);
+    }
     if (page > 1) return PageSlice(const [], false);
     final q = keyword?.trim().toLowerCase() ?? '';
     final filtered = catalog.where((p) {
@@ -499,4 +523,463 @@ void main() {
       expect(find.byType(SkeletonBlock), findsAtLeastNWidgets(2));
     },
   );
+
+  group('ShopfrontViewModel focused ValueNotifier slices', () {
+    test(
+      'loadShop, contact, query changes, and pagination notify only their focused slices',
+      () async {
+        final session = Session(AccountFixture(), MemoryTokenStore());
+        await session.login('first');
+        final contactGate = Completer<ShopContactTarget?>();
+        final repo = _ShopfrontTestCommerce(
+          shopResult: const StorefrontShop(
+            id: 7,
+            displayName: '夜流的小铺',
+            summary: '同人周边',
+          ),
+          contactCompleter: contactGate,
+          catalogPages: {
+            1: PageSlice([
+              _sampleProduct(id: 1, title: '第一页商品', minPriceAmount: '25.00'),
+            ], true),
+            2: PageSlice([
+              _sampleProduct(id: 2, title: '第二页商品', minPriceAmount: '35.00'),
+            ], false),
+          },
+        );
+        final model = ShopfrontViewModel(repo, merchantId: 7, session: session);
+        addTearDown(model.dispose);
+
+        var catalogNotifications = 0;
+        var shopNotifications = 0;
+        var contactingNotifications = 0;
+        var queryNotifications = 0;
+        model.addListener(() => catalogNotifications++);
+        model.shopStateListenable.addListener(() => shopNotifications++);
+        model.contactingListenable.addListener(() => contactingNotifications++);
+        model.queryListenable.addListener(() => queryNotifications++);
+
+        // 1. loadShop updates only shopStateListenable (loading -> loaded).
+        await model.loadShop();
+        expect(shopNotifications, 2);
+        expect(catalogNotifications, 0);
+        expect(contactingNotifications, 0);
+        expect(queryNotifications, 0);
+        expect(model.shop?.displayName, '夜流的小铺');
+
+        // 2. Catalog refresh + loadNext notify only catalog ChangeNotifier.
+        await model.refresh();
+        await model.loadNext();
+        expect(model.items.map((item) => item.id), [1, 2]);
+        expect(catalogNotifications, greaterThan(0));
+        expect(shopNotifications, 2);
+        expect(contactingNotifications, 0);
+        expect(queryNotifications, 0);
+
+        // 3. contact() toggles only contactingListenable.
+        final catalogBeforeContact = catalogNotifications;
+        final pendingContact = model.contact();
+        expect(model.contacting, isTrue);
+        expect(contactingNotifications, 1);
+        expect(catalogNotifications, catalogBeforeContact);
+        expect(shopNotifications, 2);
+        expect(queryNotifications, 0);
+
+        contactGate.complete(
+          const ShopContactTarget(
+            userId: 99,
+            displayName: '夜流客服',
+            shopName: '夜流的小铺',
+          ),
+        );
+        final target = await pendingContact;
+        expect(target?.userId, 99);
+        expect(model.contacting, isFalse);
+        expect(contactingNotifications, 2);
+        expect(catalogNotifications, catalogBeforeContact);
+        expect(shopNotifications, 2);
+        expect(queryNotifications, 0);
+
+        // 4. Sort, keyword, and filter updates notify queryListenable.
+        await model.selectSort(StorefrontSort.salesDesc);
+        expect(queryNotifications, 1);
+        expect(model.queryListenable.value.sort, StorefrontSort.salesDesc);
+
+        await model.applyKeyword('徽章');
+        expect(queryNotifications, 2);
+        expect(model.queryListenable.value.keyword, '徽章');
+
+        const filter = StorefrontFilter(inStockOnly: true);
+        await model.applyFilter(filter);
+        expect(queryNotifications, 3);
+        expect(model.queryListenable.value.filter, filter);
+
+        await model.resetFilters();
+        expect(queryNotifications, 4);
+        expect(model.queryListenable.value.filter, StorefrontFilter.empty);
+        expect(shopNotifications, 2);
+        expect(contactingNotifications, 2);
+      },
+    );
+
+    test(
+      'in-flight loadShop and contact ignore completion after dispose',
+      () async {
+        final session = Session(AccountFixture(), MemoryTokenStore());
+        await session.login('first');
+        final shopGate = Completer<StorefrontShop?>();
+        final contactGate = Completer<ShopContactTarget?>();
+        final repo = _ShopfrontTestCommerce(
+          shopCompleter: shopGate,
+          contactCompleter: contactGate,
+        );
+        final model = ShopfrontViewModel(repo, merchantId: 7, session: session);
+
+        final pendingShop = model.loadShop();
+        final pendingContact = model.contact();
+        model.dispose();
+
+        shopGate.complete(
+          const StorefrontShop(id: 7, displayName: '夜流的小铺', summary: '同人周边'),
+        );
+        contactGate.complete(
+          const ShopContactTarget(userId: 99, displayName: '夜流客服'),
+        );
+
+        await expectLater(pendingShop, completes);
+        await expectLater(pendingContact, completes);
+      },
+    );
+  });
+
+  group('ShopfrontScreen narrow rebuild isolation', () {
+    testWidgets(
+      'catalog pagination updates grid/footer without rebuilding Scaffold, AppBar, merchant header, or filter toolbar',
+      (tester) async {
+        final deps = testDependencies();
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          deps.dispose();
+        });
+
+        final page2Gate = Completer<PageSlice<StorefrontProduct>>();
+        final repo = _ShopfrontTestCommerce(
+          shopResult: const StorefrontShop(
+            id: 7,
+            displayName: '夜流的小铺',
+            summary: '专注小马同人亚克力与金属周边制作',
+          ),
+          catalogPages: {
+            1: PageSlice([
+              _sampleProduct(id: 1, title: '云宝金属徽章', minPriceAmount: '35.00'),
+              _sampleProduct(id: 2, title: '紫悦立牌', minPriceAmount: '45.00'),
+            ], true),
+          },
+          pageCompleters: {2: page2Gate},
+        );
+        final model = ShopfrontViewModel(
+          repo,
+          merchantId: 7,
+          session: deps.session,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: ShopfrontScreen(
+              model: model,
+              images: deps.images,
+              onOpenProduct: (_) {},
+              onContactSeller: (_, _, _) {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('云宝金属徽章'), findsOneWidget);
+
+        final scaffoldBefore = tester.widget<Scaffold>(find.byType(Scaffold));
+        final appBarBefore = tester.widget<AppBar>(find.byType(AppBar));
+        final refreshBefore = tester.widget<RefreshIndicator>(
+          find.byType(RefreshIndicator),
+        );
+        final headerBefore = tester.widget<DecoratedBox>(
+          find.byKey(const ValueKey('shopfront-header')),
+        );
+        final sortControlsBefore = tester.widget<StorefrontSortControls>(
+          find.byType(StorefrontSortControls),
+        );
+        final gridBefore = tester.widget<StorefrontCatalogGridSliver>(
+          find.byType(StorefrontCatalogGridSliver),
+        );
+
+        // Trigger page 2 pagination -> loading footer appears while shell/header/toolbar stay identical.
+        final pendingPage2 = model.loadNext();
+        await tester.pump();
+
+        expect(find.byType(StorefrontCatalogFooterSliver), findsOneWidget);
+        expect(
+          identical(
+            tester.widget<Scaffold>(find.byType(Scaffold)),
+            scaffoldBefore,
+          ),
+          isTrue,
+        );
+        expect(
+          identical(tester.widget<AppBar>(find.byType(AppBar)), appBarBefore),
+          isTrue,
+        );
+        expect(
+          identical(
+            tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)),
+            refreshBefore,
+          ),
+          isTrue,
+        );
+        expect(
+          identical(
+            tester.widget<DecoratedBox>(
+              find.byKey(const ValueKey('shopfront-header')),
+            ),
+            headerBefore,
+          ),
+          isTrue,
+        );
+        expect(
+          identical(
+            tester.widget<StorefrontSortControls>(
+              find.byType(StorefrontSortControls),
+            ),
+            sortControlsBefore,
+          ),
+          isTrue,
+        );
+
+        // Complete page 2 -> new item renders, grid rebuilds, shell/header/toolbar remain identical.
+        page2Gate.complete(
+          PageSlice([
+            _sampleProduct(id: 3, title: '碧琪限定挂件', minPriceAmount: '29.00'),
+          ], false),
+        );
+        await pendingPage2;
+        await tester.pumpAndSettle();
+
+        expect(find.text('碧琪限定挂件'), findsOneWidget);
+        expect(find.byType(StorefrontCatalogFooterSliver), findsNothing);
+        expect(
+          identical(
+            tester.widget<StorefrontCatalogGridSliver>(
+              find.byType(StorefrontCatalogGridSliver),
+            ),
+            gridBefore,
+          ),
+          isFalse,
+        );
+        expect(
+          identical(
+            tester.widget<Scaffold>(find.byType(Scaffold)),
+            scaffoldBefore,
+          ),
+          isTrue,
+        );
+        expect(
+          identical(tester.widget<AppBar>(find.byType(AppBar)), appBarBefore),
+          isTrue,
+        );
+        expect(
+          identical(
+            tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)),
+            refreshBefore,
+          ),
+          isTrue,
+        );
+        expect(
+          identical(
+            tester.widget<DecoratedBox>(
+              find.byKey(const ValueKey('shopfront-header')),
+            ),
+            headerBefore,
+          ),
+          isTrue,
+        );
+        expect(
+          identical(
+            tester.widget<StorefrontSortControls>(
+              find.byType(StorefrontSortControls),
+            ),
+            sortControlsBefore,
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    testWidgets(
+      'toggling contacting only rebuilds the contact button without rebuilding Scaffold, AppBar, merchant header, or catalog grid',
+      (tester) async {
+        final deps = testDependencies();
+        await deps.session.login('first');
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          deps.dispose();
+        });
+
+        final contactGate = Completer<ShopContactTarget?>();
+        final repo = _ShopfrontTestCommerce(
+          shopResult: const StorefrontShop(
+            id: 7,
+            displayName: '夜流的小铺',
+            summary: '专注小马同人亚克力与金属周边制作',
+          ),
+          contactCompleter: contactGate,
+          catalog: [
+            _sampleProduct(id: 1, title: '云宝金属徽章', minPriceAmount: '35.00'),
+          ],
+        );
+        final model = ShopfrontViewModel(
+          repo,
+          merchantId: 7,
+          session: deps.session,
+        );
+        final contacted = <(int, String, String)>[];
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light(),
+            home: ShopfrontScreen(
+              model: model,
+              images: deps.images,
+              onOpenProduct: (_) {},
+              onContactSeller: (userId, name, avatar) =>
+                  contacted.add((userId, name, avatar)),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final contactButtonFinder = find.byKey(
+          const ValueKey('shopfront-contact-button'),
+        );
+        final scaffoldBefore = tester.widget<Scaffold>(find.byType(Scaffold));
+        final appBarBefore = tester.widget<AppBar>(find.byType(AppBar));
+        final headerBefore = tester.widget<DecoratedBox>(
+          find.byKey(const ValueKey('shopfront-header')),
+        );
+        final sortControlsBefore = tester.widget<StorefrontSortControls>(
+          find.byType(StorefrontSortControls),
+        );
+        final gridBefore = tester.widget<StorefrontCatalogGridSliver>(
+          find.byType(StorefrontCatalogGridSliver),
+        );
+        final contactButtonBefore = tester.widget<FilledButton>(
+          contactButtonFinder,
+        );
+        expect(contactButtonBefore.onPressed, isNotNull);
+
+        // Tap contact -> contacting becomes true, button disables, nothing else rebuilds.
+        await tester.tap(contactButtonFinder);
+        await tester.pump();
+
+        final contactButtonWhileBusy = tester.widget<FilledButton>(
+          contactButtonFinder,
+        );
+        expect(contactButtonWhileBusy.onPressed, isNull);
+        expect(identical(contactButtonWhileBusy, contactButtonBefore), isFalse);
+        expect(
+          identical(
+            tester.widget<Scaffold>(find.byType(Scaffold)),
+            scaffoldBefore,
+          ),
+          isTrue,
+        );
+        expect(
+          identical(tester.widget<AppBar>(find.byType(AppBar)), appBarBefore),
+          isTrue,
+        );
+        expect(
+          identical(
+            tester.widget<DecoratedBox>(
+              find.byKey(const ValueKey('shopfront-header')),
+            ),
+            headerBefore,
+          ),
+          isTrue,
+        );
+        expect(
+          identical(
+            tester.widget<StorefrontSortControls>(
+              find.byType(StorefrontSortControls),
+            ),
+            sortControlsBefore,
+          ),
+          isTrue,
+        );
+        expect(
+          identical(
+            tester.widget<StorefrontCatalogGridSliver>(
+              find.byType(StorefrontCatalogGridSliver),
+            ),
+            gridBefore,
+          ),
+          isTrue,
+        );
+
+        // Complete contact -> button re-enables, callback fires, nothing else rebuilds.
+        contactGate.complete(
+          const ShopContactTarget(
+            userId: 88,
+            displayName: '夜流客服',
+            shopName: '夜流的小铺',
+            avatarUrl: 'https://example.com/avatar.png',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final contactButtonAfter = tester.widget<FilledButton>(
+          contactButtonFinder,
+        );
+        expect(contactButtonAfter.onPressed, isNotNull);
+        expect(identical(contactButtonAfter, contactButtonWhileBusy), isFalse);
+        expect(contacted, [(88, '夜流客服', 'https://example.com/avatar.png')]);
+        expect(
+          identical(
+            tester.widget<Scaffold>(find.byType(Scaffold)),
+            scaffoldBefore,
+          ),
+          isTrue,
+        );
+        expect(
+          identical(tester.widget<AppBar>(find.byType(AppBar)), appBarBefore),
+          isTrue,
+        );
+        expect(
+          identical(
+            tester.widget<DecoratedBox>(
+              find.byKey(const ValueKey('shopfront-header')),
+            ),
+            headerBefore,
+          ),
+          isTrue,
+        );
+        expect(
+          identical(
+            tester.widget<StorefrontSortControls>(
+              find.byType(StorefrontSortControls),
+            ),
+            sortControlsBefore,
+          ),
+          isTrue,
+        );
+        expect(
+          identical(
+            tester.widget<StorefrontCatalogGridSliver>(
+              find.byType(StorefrontCatalogGridSliver),
+            ),
+            gridBefore,
+          ),
+          isTrue,
+        );
+      },
+    );
+  });
 }
