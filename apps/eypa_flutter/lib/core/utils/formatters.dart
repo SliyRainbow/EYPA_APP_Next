@@ -156,3 +156,17 @@ int? parsePointsBalance(String? raw) {
   if (parsed == null || !parsed.isFinite) return null;
   return parsed.floor();
 }
+
+/// Formats a byte count into a human-readable `KB`/`MB`/`GB` string.
+///
+/// Returns `''` when [bytes] is non-positive.
+String formatByteSize(int bytes) {
+  if (bytes <= 0) return '';
+  if (bytes < 1024 * 1024) {
+    return '${(bytes / 1024).toStringAsFixed(0)} KB';
+  }
+  if (bytes < 1024 * 1024 * 1024) {
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+}

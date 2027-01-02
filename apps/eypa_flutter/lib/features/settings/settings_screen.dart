@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../app/app_settings.dart';
 import '../../core/auth/session.dart';
+import '../../core/utils/formatters.dart';
 import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/components/brand_emblem_badge.dart';
 import '../../design_system/components/confirm_dialog.dart';
@@ -73,10 +74,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   static String _formatCacheSize(int bytes) {
     if (bytes <= 0) return '当前无图片缓存占用';
-    if (bytes < 1024 * 1024) {
-      return '已缓存 ${(bytes / 1024).toStringAsFixed(0)} KB · 点击释放';
-    }
-    return '已缓存 ${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB · 点击释放';
+    return '已缓存 ${formatByteSize(bytes)} · 点击释放';
   }
 
   @override
