@@ -19,7 +19,7 @@
     - `flutter analyze --no-pub`
     - `flutter test --no-pub`
     - `cd android && ./gradlew :app:lintDevRelease --console=plain` (for native Android changes)
-  - Branch protection: Repository administrators must maintain a GitHub `main` ruleset matching `.github/rulesets/main-protection.json` (active enforcement targeting `~DEFAULT_BRANCH`, requiring only the `flutter-ci-gate` GitHub Actions status check, pull requests before merge, no force pushes, and no branch deletion; never require `shared-and-android` directly).
+  - Branch protection: Repository administrators must maintain a GitHub `main` ruleset matching `.github/rulesets/main-protection.json` (active enforcement targeting `~DEFAULT_BRANCH`, requiring only the `flutter-ci-gate` GitHub Actions status check, pull requests before merge, no force pushes, and no branch deletion; never require `shared-checks`, `android-preview`, or `shared-and-android` directly).
     - Apply initially: `gh api --method POST /repos/SliyRainbow/EYPA_APP_Next/rulesets --input .github/rulesets/main-protection.json`
     - Update an existing ruleset: `gh api --method PUT /repos/SliyRainbow/EYPA_APP_Next/rulesets/<ruleset_id> --input .github/rulesets/main-protection.json`
     - Check for drift (read-only; optionally set `GITHUB_TOKEN` to avoid unauthenticated rate limits): `node tools/check_branch_protection.cjs`
