@@ -19,61 +19,84 @@ class CartViewModel extends SessionViewModel {
   CartItemAction? busyAction;
   String? error;
 
-  List<CartItem> get availableItems =>
-      items.where((item) => item.available).toList(growable: false);
+  List<CartItem> _availableItems = const [];
+  bool _allSelected = false;
+  double _selectedAmount = 0;
+  bool _hasSelectedAmount = false;
+  int _selectedPoints = 0;
+  bool _hasSelectedPoints = false;
+  String _selectedSubtotalLabel = '¥0.00';
 
-  bool get allSelected {
-    final available = availableItems;
-    return available.isNotEmpty &&
-        available.every((item) => selectedIds.contains(item.itemId));
-  }
+  List<CartItem> get availableItems => _availableItems;
 
-  double get selectedAmount {
+  bool get allSelected => _allSelected;
+
+  double get selectedAmount => _selectedAmount;
+
+  bool get hasSelectedAmount => _hasSelectedAmount;
+
+  int get selectedPoints => _selectedPoints;
+
+  bool get hasSelectedPoints => _hasSelectedPoints;
+
+  String get selectedSubtotalLabel => _selectedSubtotalLabel;
+
+  void _recomputeSelectionSummary({bool itemsChanged = false}) {
+    final available = itemsChanged ? <CartItem>[] : null;
+    var allAvailableSelected = true;
     var totalCents = 0;
+    var hasAmount = false;
+    var totalPoints = 0;
+    var hasPoints = false;
+
     for (final item in items) {
-      if (!selectedIds.contains(item.itemId)) continue;
-      final parsed = double.tryParse((item.priceAmount ?? '').trim());
-      if (parsed != null) {
-        totalCents += (parsed * 100).round() * item.quantity;
+      final isSelected = selectedIds.contains(item.itemId);
+      if (item.available) {
+        available?.add(item);
+        if (!isSelected) {
+          allAvailableSelected = false;
+        }
+      }
+      if (isSelected) {
+        final parsed = double.tryParse((item.priceAmount ?? '').trim());
+        if (parsed != null) {
+          hasAmount = true;
+          totalCents += (parsed * 100).round() * item.quantity;
+        }
+        if (item.pricePoints != null) {
+          hasPoints = true;
+          totalPoints += item.pricePoints! * item.quantity;
+        }
       }
     }
-    return totalCents / 100.0;
-  }
 
-  bool get hasSelectedAmount => items.any(
-    (item) =>
-        selectedIds.contains(item.itemId) &&
-        double.tryParse((item.priceAmount ?? '').trim()) != null,
-  );
-
-  int get selectedPoints {
-    var total = 0;
-    for (final item in items) {
-      if (!selectedIds.contains(item.itemId)) continue;
-      if (item.pricePoints != null) {
-        total += item.pricePoints! * item.quantity;
-      }
+    if (itemsChanged) {
+      _availableItems = available!.isEmpty
+          ? const []
+          : List<CartItem>.unmodifiable(available);
     }
-    return total;
-  }
+    _allSelected = _availableItems.isNotEmpty && allAvailableSelected;
+    _selectedAmount = totalCents / 100.0;
+    _hasSelectedAmount = hasAmount;
+    _selectedPoints = totalPoints;
+    _hasSelectedPoints = hasPoints;
 
-  bool get hasSelectedPoints => items.any(
-    (item) => selectedIds.contains(item.itemId) && item.pricePoints != null,
-  );
-
-  String get selectedSubtotalLabel {
-    if (selectedIds.isEmpty) return '¥0.00';
-    final parts = <String>[
-      if (hasSelectedAmount) '¥${selectedAmount.toStringAsFixed(2)}',
-      if (hasSelectedPoints) '$selectedPoints 积分',
-    ];
-    return parts.isEmpty ? '¥0.00' : parts.join(' / ');
+    if (selectedIds.isEmpty) {
+      _selectedSubtotalLabel = '¥0.00';
+    } else {
+      final parts = <String>[
+        if (hasAmount) '¥${_selectedAmount.toStringAsFixed(2)}',
+        if (hasPoints) '$totalPoints 积分',
+      ];
+      _selectedSubtotalLabel = parts.isEmpty ? '¥0.00' : parts.join(' / ');
+    }
   }
 
   @override
   void onIdentityChanged() {
     items = const [];
     selectedIds = {};
+    _recomputeSelectionSummary(itemsChanged: true);
     loading = busy = false;
     busyItemId = null;
     busyAction = null;
@@ -95,6 +118,7 @@ class CartViewModel extends SessionViewModel {
         for (final item in loaded)
           if (item.available) item.itemId,
       };
+      _recomputeSelectionSummary(itemsChanged: true);
     } catch (e) {
       if (token == revision) {
         error = formatUserError(e, fallback: '加载购物车失败，请稍后重试');
@@ -115,24 +139,22 @@ class CartViewModel extends SessionViewModel {
         !items.contains(item)) {
       return;
     }
-    if (value) {
-      selectedIds.add(item.itemId);
-    } else {
-      selectedIds.remove(item.itemId);
-    }
+    final changed = value
+        ? selectedIds.add(item.itemId)
+        : selectedIds.remove(item.itemId);
+    if (!changed) return;
+    _recomputeSelectionSummary();
     notifyListeners();
   }
 
   void toggleSelectAll(bool value) {
     if (disposed || busy || loading) return;
     if (value) {
-      selectedIds = {
-        for (final item in items)
-          if (item.available) item.itemId,
-      };
+      selectedIds = {for (final item in _availableItems) item.itemId};
     } else {
       selectedIds = {};
     }
+    _recomputeSelectionSummary();
     notifyListeners();
   }
 
@@ -162,6 +184,7 @@ class CartViewModel extends SessionViewModel {
         if (token != revision) return null;
         items = items.where((row) => row.itemId != item.itemId).toList();
         selectedIds.remove(item.itemId);
+        _recomputeSelectionSummary(itemsChanged: true);
       } else {
         final updated = await repository.updateCartQuantity(
           item.itemId,
@@ -172,6 +195,7 @@ class CartViewModel extends SessionViewModel {
           for (final row in items) row.itemId == item.itemId ? updated : row,
         ];
         if (!updated.available) selectedIds.remove(item.itemId);
+        _recomputeSelectionSummary(itemsChanged: true);
       }
     } catch (e) {
       if (token == revision) {
@@ -211,6 +235,7 @@ class CartViewModel extends SessionViewModel {
       if (restored.available) {
         selectedIds.add(restored.itemId);
       }
+      _recomputeSelectionSummary(itemsChanged: true);
       return null;
     } catch (e) {
       if (token == revision) {
