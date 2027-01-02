@@ -69,12 +69,12 @@ class _AppShellState extends State<AppShell> {
   Widget _destinationIcon(int index, {required bool selected}) {
     final icon = Icon(selected ? _selectedIcons[index] : _icons[index]);
     if (index != 3) return icon;
-    return ListenableBuilder(
-      listenable: _messagesModel,
-      builder: (context, _) {
-        final unread = _messagesModel.totalUnread;
-        if (unread <= 0) return icon;
-        return Badge.count(count: unread, child: icon);
+    return ValueListenableBuilder<int>(
+      valueListenable: _messagesModel.totalUnreadListenable,
+      child: icon,
+      builder: (context, unread, child) {
+        if (unread <= 0) return child!;
+        return Badge.count(count: unread, child: child);
       },
     );
   }
