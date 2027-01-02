@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+
 import '../../app/app_settings.dart';
 import '../../core/media/media_image_cache.dart';
+import '../../core/utils/formatters.dart';
 import '../../design_system/components/media_image.dart';
 import '../../design_system/components/mode_toggle_chip.dart';
 import '../../platform/playback/playback_adapter.dart';
@@ -247,13 +250,6 @@ class _MusicPlayerPanelState extends State<MusicPlayerPanel> {
     widget.player.removeListener(_onPlayback);
     _lyricsScroll.dispose();
     super.dispose();
-  }
-
-  static String _formatTime(Duration time) {
-    final totalSeconds = time.inSeconds.clamp(0, 359999);
-    final minutes = (totalSeconds ~/ 60).toString().padLeft(2, '0');
-    final seconds = (totalSeconds % 60).toString().padLeft(2, '0');
-    return '$minutes:$seconds';
   }
 
   Duration _effectiveDuration(PlaybackAdapter player) {
@@ -1175,7 +1171,7 @@ class _MusicPlayerPanelState extends State<MusicPlayerPanel> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                _formatTime(displayPos),
+                formatPlaybackDuration(displayPos),
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w600,
@@ -1184,7 +1180,7 @@ class _MusicPlayerPanelState extends State<MusicPlayerPanel> {
                 ),
               ),
               Text(
-                _formatTime(effectiveDur),
+                formatPlaybackDuration(effectiveDur),
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w600,
