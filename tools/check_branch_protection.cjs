@@ -7,7 +7,9 @@ const REPO_ROOT = path.resolve(__dirname, '..')
 const DEFAULT_REPO = 'SliyRainbow/EYPA_APP_Next'
 const DEFAULT_API_BASE = 'https://api.github.com'
 const DEFAULT_MANIFEST = path.join(REPO_ROOT, '.github', 'rulesets', 'main-protection.json')
-const FORBIDDEN_DIRECT_CHECK_CONTEXTS = new Set(['shared-and-android', 'shared-checks', 'android-preview'])
+const DEFAULT_WORKFLOW = path.join(REPO_ROOT, '.github', 'workflows', 'flutter.yml')
+const REQUIRED_GATE_NEEDS = ['changes', 'shared-checks', 'web-preview', 'android-preview']
+const FORBIDDEN_DIRECT_CHECK_CONTEXTS = new Set(['shared-and-android', 'shared-checks', 'web-preview', 'android-preview'])
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 
 function readJsonFile(filePath) {
@@ -29,6 +31,58 @@ function loadManifest(manifestPath = DEFAULT_MANIFEST) {
   const manifest = readJsonFile(manifestPath)
   validateManifest(manifest, manifestPath)
   return manifest
+}
+
+function parseGateNeeds(workflowContent, sourceLabel = 'workflow') {
+  const lines = String(workflowContent || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n')
+  const gateIndex = lines.findIndex(line => /^  flutter-ci-gate:\s*$/.test(line))
+  if (gateIndex === -1) {
+    throw new Error(`Invalid Flutter workflow in ${sourceLabel}: missing "flutter-ci-gate" job`)
+  }
+  const gateLines = []
+  for (let i = gateIndex + 1; i < lines.length; i += 1) {
+    const line = lines[i]
+    if (/^  [A-Za-z0-9_-]+:\s*$/.test(line) || /^[A-Za-z0-9_-]+:/.test(line)) {
+      break
+    }
+    gateLines.push(line)
+  }
+  for (let i = 0; i < gateLines.length; i += 1) {
+    const inlineMatch = gateLines[i].match(/^    needs:\s*\[([^\]]*)\]/)
+    if (inlineMatch) {
+      return inlineMatch[1]
+        .split(',')
+        .map(item => item.trim().replace(/^['"]|['"]$/g, ''))
+        .filter(Boolean)
+    }
+    if (/^    needs:\s*$/.test(gateLines[i])) {
+      const items = []
+      for (let j = i + 1; j < gateLines.length; j += 1) {
+        const itemMatch = gateLines[j].match(/^      -\s+([^\s#]+)/)
+        if (!itemMatch) break
+        items.push(itemMatch[1].replace(/^['"]|['"]$/g, ''))
+      }
+      if (items.length > 0) return items
+    }
+  }
+  throw new Error(`Invalid Flutter workflow in ${sourceLabel}: "flutter-ci-gate" job is missing "needs"`)
+}
+
+function validateWorkflowGate(workflowContent, sourceLabel = 'workflow') {
+  const needs = parseGateNeeds(workflowContent, sourceLabel)
+  for (const requiredJob of REQUIRED_GATE_NEEDS) {
+    if (!needs.includes(requiredJob)) {
+      throw new Error(
+        `Invalid Flutter workflow in ${sourceLabel}: "flutter-ci-gate" needs must include "${requiredJob}"`,
+      )
+    }
+  }
+  return needs
+}
+
+function loadAndValidateWorkflowGate(workflowPath = DEFAULT_WORKFLOW) {
+  const content = fs.readFileSync(workflowPath, 'utf8')
+  return validateWorkflowGate(content, workflowPath)
 }
 
 function validateManifest(manifest, sourceLabel = 'manifest') {
@@ -310,11 +364,15 @@ async function checkBranchProtection({
   repo = DEFAULT_REPO,
   apiBase = DEFAULT_API_BASE,
   manifestPath = DEFAULT_MANIFEST,
+  workflowPath = DEFAULT_WORKFLOW,
   liveFile = null,
   token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '',
   fetchImpl = fetch,
 } = {}) {
   const manifest = loadManifest(manifestPath)
+  if (workflowPath) {
+    loadAndValidateWorkflowGate(workflowPath)
+  }
   const liveRulesets = liveFile
     ? readJsonFile(liveFile)
     : await fetchLiveRulesets({ repo, apiBase, token, fetchImpl })
@@ -389,12 +447,17 @@ module.exports = {
   DEFAULT_API_BASE,
   DEFAULT_MANIFEST,
   DEFAULT_REPO,
+  DEFAULT_WORKFLOW,
+  REQUIRED_GATE_NEEDS,
   buildGitHubHeaders,
   checkBranchProtection,
   compareRulesets,
   fetchLiveRulesets,
+  loadAndValidateWorkflowGate,
   loadManifest,
   parseCliArgs,
+  parseGateNeeds,
   runCli,
   validateManifest,
+  validateWorkflowGate,
 }

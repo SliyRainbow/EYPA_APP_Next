@@ -7,12 +7,15 @@ const os = require('node:os')
 const path = require('node:path')
 const {
   DEFAULT_MANIFEST,
+  DEFAULT_WORKFLOW,
   checkBranchProtection,
   compareRulesets,
   fetchLiveRulesets,
+  loadAndValidateWorkflowGate,
   loadManifest,
   parseCliArgs,
   validateManifest,
+  validateWorkflowGate,
 } = require('./check_branch_protection.cjs')
 
 function clone(value) {
@@ -106,7 +109,7 @@ test('compareRulesets detects missing flutter-ci-gate or wrong integration_id', 
 
 test('compareRulesets rejects conditional Flutter jobs as direct required status checks', () => {
   const manifest = loadManifest(DEFAULT_MANIFEST)
-  for (const forbiddenContext of ['shared-and-android', 'shared-checks', 'android-preview']) {
+  for (const forbiddenContext of ['shared-and-android', 'shared-checks', 'web-preview', 'android-preview']) {
     const live = makeLiveRuleset()
     const statusRule = live.rules.find(rule => rule.type === 'required_status_checks')
     statusRule.parameters.required_status_checks.push({
@@ -134,7 +137,7 @@ test('compareRulesets detects missing deletion, non_fast_forward, or pull_reques
 })
 
 test('validateManifest rejects manifest that requires conditional Flutter jobs directly', () => {
-  for (const forbiddenContext of ['shared-and-android', 'shared-checks', 'android-preview']) {
+  for (const forbiddenContext of ['shared-and-android', 'shared-checks', 'web-preview', 'android-preview']) {
     const invalid = clone(loadManifest(DEFAULT_MANIFEST))
     const statusRule = invalid.rules.find(rule => rule.type === 'required_status_checks')
     statusRule.parameters.required_status_checks.push({
@@ -216,4 +219,23 @@ test('checkBranchProtection supports --live-file snapshots and parseCliArgs vali
   assert.equal(parsed.repo, 'owner/repo')
   assert.equal(parsed.json, true)
   assert.throws(() => parseCliArgs(['--bogus']), /Unknown argument/)
+})
+
+test('validateWorkflowGate verifies flutter-ci-gate needs includes web-preview alongside shared-checks and android-preview', () => {
+  const needs = loadAndValidateWorkflowGate(DEFAULT_WORKFLOW)
+  assert.ok(needs.includes('changes'))
+  assert.ok(needs.includes('shared-checks'))
+  assert.ok(needs.includes('web-preview'))
+  assert.ok(needs.includes('android-preview'))
+
+  const missingWebPreview = `
+jobs:
+  flutter-ci-gate:
+    needs: [changes, shared-checks, android-preview]
+    if: always()
+`
+  assert.throws(
+    () => validateWorkflowGate(missingWebPreview, 'test-workflow.yml'),
+    /"flutter-ci-gate" needs must include "web-preview"/,
+  )
 })
