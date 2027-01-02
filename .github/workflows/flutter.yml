@@ -129,6 +129,13 @@ jobs:
           cache-dependency-path: |
             apps/eypa_flutter/android/**/*.gradle*
             apps/eypa_flutter/android/gradle/wrapper/gradle-wrapper.properties
+      - name: Cache Gradle build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: gradle-build-cache-${{ runner.os }}-${{ hashFiles('apps/eypa_flutter/android/**/*.gradle*', 'apps/eypa_flutter/android/gradle.properties', 'apps/eypa_flutter/android/gradle/wrapper/gradle-wrapper.properties', 'apps/eypa_flutter/pubspec.lock') }}
+          restore-keys: |
+            gradle-build-cache-${{ runner.os }}-
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -178,13 +185,69 @@ jobs:
           mkdir -p build/dependency-audit
           (cd android && ./gradlew :app:dependencies --configuration devReleaseRuntimeClasspath --console=plain > ../build/dependency-audit/gradle-dependencies.txt)
           node ../../tools/audit_dependencies.cjs --gradle-deps build/dependency-audit/gradle-dependencies.txt --output build/dependency-audit/osv-audit.json
-      - name: Upload dependency audit report
+      - name: Summarize dependency audit
         if: always()
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+            if (!summaryPath) process.exit(0);
+            const reportPath = "build/dependency-audit/osv-audit.json";
+            const esc = value => String(value ?? "").replace(/[|\r\n]/g, " ").trim();
+            const lines = ["## Dependency Audit Summary (OSV)", ""];
+            if (!fs.existsSync(reportPath)) {
+              lines.push("OSV audit report was not generated.");
+            } else {
+              const raw = fs.readFileSync(reportPath, "utf8");
+              if (!raw.trim()) {
+                lines.push("OSV audit report file was empty.");
+              } else {
+                let data;
+                try {
+                  data = JSON.parse(raw);
+                } catch (error) {
+                  lines.push(`Failed to parse OSV audit report JSON: ${esc(error && error.message ? error.message : error)}`);
+                  lines.push("");
+                  fs.appendFileSync(summaryPath, lines.join("\n"));
+                  process.exit(0);
+                }
+                const ecosystems = data.ecosystems && typeof data.ecosystems === "object" ? data.ecosystems : {};
+                const matches = Array.isArray(data.matches) ? data.matches : [];
+                const notAffected = Array.isArray(data.notAffected) ? data.notAffected : [];
+                const blocking = Array.isArray(data.blocking) ? data.blocking : [];
+                lines.push("| Metric | Value |");
+                lines.push("| --- | --- |");
+                lines.push(`| Checked at | \`${esc(data.queriedAt || "unknown")}\` |`);
+                lines.push(`| Components audited | ${Number(data.components || 0)} (Pub: ${Number(ecosystems.Pub || 0)}, Maven: ${Number(ecosystems.Maven || 0)}) |`);
+                lines.push(`| Affected components | ${matches.length} |`);
+                lines.push(`| Verified not-affected assessments | ${notAffected.length} |`);
+                lines.push(`| Blocking advisories | **${blocking.length}** |`);
+                if (blocking.length > 0) {
+                  lines.push("", "### Blocking Advisories", "", "| Advisory ID | Component | Sources |", "| --- | --- | --- |");
+                  for (const item of blocking) {
+                    const sources = Array.isArray(item.sources) ? item.sources.join(", ") : "";
+                    lines.push(`| \`${esc(item.id)}\` | \`${esc(item.component)}\` | ${esc(sources)} |`);
+                  }
+                }
+                if (notAffected.length > 0) {
+                  lines.push("", "### Verified Not-Affected Assessments", "", "| Advisory ID | Component | Review By |", "| --- | --- | --- |");
+                  for (const item of notAffected) {
+                    lines.push(`| \`${esc(item.id)}\` | \`${esc(item.component)}\` | ${esc(item.reviewBy)} |`);
+                  }
+                }
+              }
+            }
+            lines.push("");
+            fs.appendFileSync(summaryPath, lines.join("\n"));
+          '
+      - name: Upload dependency audit report
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dependency-audit
           path: apps/eypa_flutter/build/dependency-audit/osv-audit.json
-          retention-days: 14
+          retention-days: 3
+          compression-level: 9
           if-no-files-found: ignore
       - name: Upload Android preview artifact
         if: github.event_name != 'pull_request'
