@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/auth/session.dart';
 import '../../core/auth/session_generation_listener_mixin.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../domain/models/active_session.dart';
@@ -56,13 +57,6 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen>
     }
   }
 
-  void _showFeedback(String message) {
-    final messenger = ScaffoldMessenger.of(context);
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
-  }
-
   Future<void> _confirmRevokeSession(ActiveSession session) async {
     if (session.current) return;
     final confirmed = await showDialog<bool>(
@@ -85,7 +79,7 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen>
     if (confirmed != true || !mounted) return;
     final error = await _model.revokeSession(session);
     if (!mounted) return;
-    _showFeedback(error ?? '已下线该设备会话');
+    showAppSnackBar(context, error ?? '已下线该设备会话', replaceCurrent: true);
   }
 
   Future<void> _confirmRevokeOthers() async {
@@ -111,14 +105,14 @@ class _AccountSecurityScreenState extends State<AccountSecurityScreen>
     if (confirmed != true || !mounted) return;
     final error = await _model.revokeOtherSessions();
     if (!mounted) return;
-    _showFeedback(error ?? '已下线所有其他设备');
+    showAppSnackBar(context, error ?? '已下线所有其他设备', replaceCurrent: true);
   }
 
   Future<void> _openWebSecurityCenter() async {
     final error = await _model.openWebSecurityPage();
     if (!mounted) return;
     if (error != null) {
-      _showFeedback(error);
+      showAppSnackBar(context, error, replaceCurrent: true);
     }
   }
 

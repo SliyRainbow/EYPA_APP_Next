@@ -4,6 +4,7 @@ import '../../core/auth/session.dart';
 import '../../core/auth/session_generation_listener_mixin.dart';
 import '../../core/media/media_image_cache.dart';
 import '../../core/utils/error_formatter.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/components/shimmer_skeleton.dart';
 import '../../design_system/components/state_panel.dart';
 import '../../design_system/components/user_avatar.dart';
@@ -160,10 +161,9 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen>
       });
     } catch (exception) {
       if (!mounted || owner != widget.session.generation) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(formatUserError(exception, fallback: '加载失败，请稍后重试')),
-        ),
+      showAppSnackBar(
+        context,
+        formatUserError(exception, fallback: '加载失败，请稍后重试'),
       );
     } finally {
       if (mounted && owner == widget.session.generation) {
@@ -215,15 +215,12 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen>
         };
         _mutedTags = updatedMutedTags;
       });
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('已保存兴趣偏好')));
+      showAppSnackBar(context, '已保存兴趣偏好');
     } catch (exception) {
       if (!mounted || owner != widget.session.generation) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(formatUserError(exception, fallback: '保存兴趣偏好失败，请稍后重试')),
-        ),
+      showAppSnackBar(
+        context,
+        formatUserError(exception, fallback: '保存兴趣偏好失败，请稍后重试'),
       );
     } finally {
       if (mounted && owner == widget.session.generation) {
@@ -298,15 +295,12 @@ class _FeedPreferencesScreenState extends State<FeedPreferencesScreen>
         _hasMoreDismissedArticles = false;
         _dismissedPage = 1;
       });
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('已恢复 $restored 条内容')));
+      showAppSnackBar(context, '已恢复 $restored 条内容');
     } catch (exception) {
       if (!mounted || owner != widget.session.generation) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(formatUserError(exception, fallback: '恢复全部内容失败，请稍后重试')),
-        ),
+      showAppSnackBar(
+        context,
+        formatUserError(exception, fallback: '恢复全部内容失败，请稍后重试'),
       );
     } finally {
       if (mounted && owner == widget.session.generation) {

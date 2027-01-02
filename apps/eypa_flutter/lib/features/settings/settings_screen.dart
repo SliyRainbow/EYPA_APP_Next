@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../app/app_settings.dart';
 import '../../core/auth/session.dart';
+import '../../core/utils/snackbar_utils.dart';
 import '../../design_system/components/brand_emblem_badge.dart';
 import 'open_source_licenses_screen.dart';
 import 'settings_screen_helpers.dart';
@@ -63,15 +64,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     try {
       await activeSession.logout();
       if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('已退出当前账号')));
+        showAppSnackBar(context, '已退出当前账号');
       }
     } catch (_) {
       if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('本机登录凭据清理失败，请重试')));
+        showAppSnackBar(context, '本机登录凭据清理失败，请重试');
       }
     }
   }
@@ -81,9 +78,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (clear == null) return;
     clear();
     setState(() {});
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('已清理图片与列表缓存')));
+    showAppSnackBar(context, '已清理图片与列表缓存');
   }
 
   static String _formatCacheSize(int bytes) {
